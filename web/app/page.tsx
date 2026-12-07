@@ -245,17 +245,15 @@ function Setup() {
             Setup
           </h2>
           <p>
-            FloorPoV runs on Windows 10 and 11. FFmpeg and the Node.js parser come with it, so
-            you don&apos;t need to install either one.
+            FloorPoV runs on Windows 10 and 11. You don&apos;t need to install anything else.
           </p>
           <p>
-            Once it&apos;s installed, pick your World of Warcraft folder in Settings. Combat
-            logging has to be on in the game. Detection, automatic recording, and live uploads
-            all read{" "}
-            <code className="rounded-sm bg-white/5 px-1.5 py-0.5 text-base text-neutral-300">
+            Once it&apos;s installed, pick your World of Warcraft folder in Settings and turn on
+            combat logging in the game. FloorPoV reads <code
+              className="rounded-sm bg-white/5 px-1.5 py-0.5 text-base text-neutral-300"
+            >
               Logs\WoWCombatLog*.txt
-            </code>
-            .
+            </code> for timeline markers, automatic recording, and live uploads.
           </p>
           <p className="rounded-sm border border-amber-200/20 bg-amber-200/5 px-4 py-3 text-base leading-7 text-amber-100/80">
             FloorPoV is in beta and some parts are unfinished. If you find a bug you can
