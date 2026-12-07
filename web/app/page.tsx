@@ -6,6 +6,9 @@ import { HeroShot, MotionRoot, PressableLink, Reveal, SectionNav, Stagger, Stagg
 const REPO_URL = "https://github.com/RobDeFlop/FloorPoV";
 const ISSUES_URL = `${REPO_URL}/issues`;
 const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
+const DOWNLOAD_VERSION = "0.2.2";
+const DOWNLOAD_URL =
+  `${REPO_URL}/releases/download/v${DOWNLOAD_VERSION}/FloorPoV_${DOWNLOAD_VERSION}_x64-setup.exe`;
 
 interface Screenshot {
   src: string;
@@ -45,7 +48,8 @@ const SHOWCASE_ITEMS: ShowcaseItem[] = [
 
 const PRIMARY_BUTTON =
   "inline-flex min-h-10 items-center gap-2 rounded-sm border border-emerald-300/35 " +
-  "bg-emerald-500/12 px-4 text-sm text-emerald-100";
+  "bg-emerald-500/12 px-4 text-sm text-emerald-100 transition-colors " +
+  "hover:border-emerald-300/60 hover:bg-emerald-500/20";
 const SECONDARY_BUTTON =
   "inline-flex min-h-10 items-center rounded-sm border border-white/15 bg-black/20 px-4 " +
   "text-sm text-neutral-300 transition-colors hover:border-emerald-300/40 " +
@@ -53,10 +57,10 @@ const SECONDARY_BUTTON =
 
 function DownloadButton() {
   return (
-    <button type="button" disabled className={`${PRIMARY_BUTTON} cursor-not-allowed`}>
+    <PressableLink href={DOWNLOAD_URL} className={PRIMARY_BUTTON}>
       Download for Windows
-      <span className="text-xs text-emerald-300/70">coming soon</span>
-    </button>
+      <span className="text-xs text-emerald-300/70">v{DOWNLOAD_VERSION}</span>
+    </PressableLink>
   );
 }
 
@@ -275,7 +279,7 @@ function Closing() {
     <section className="border-t border-white/10 px-6 py-24">
       <Reveal className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
         <p className="text-lg text-neutral-300">
-          Downloads aren&apos;t open yet. The code is on GitHub.
+          Download FloorPoV for Windows. The code is on GitHub.
         </p>
         <div className="flex flex-wrap gap-3">
           <DownloadButton />
