@@ -28,8 +28,7 @@ jobs:
       - name: Lint pull request title
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: printf '%s
-' "$PR_TITLE" | bun run commitlint -- --verbose
+        run: echo "$PR_TITLE" | bun run commitlint -- --verbose
 
       - name: Lint commit messages
         run: >-
