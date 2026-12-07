@@ -1117,7 +1117,7 @@ mod tests {
 
     #[test]
     fn slack_covers_minute_precision_filenames() {
-        assert!(MATCH_SLACK_SECONDS >= 60.0);
+        const { assert!(MATCH_SLACK_SECONDS >= 60.0) };
     }
 
     #[test]

@@ -66,6 +66,20 @@ To validate a range manually:
 bun run commitlint -- --from <base-sha> --to <head-sha> --verbose
 ```
 
+## Checks and merging
+
+Every pull request runs these checks. `main` accepts a pull request only after `frontend`, `rust`, and `commitlint` pass.
+
+| Check | Commands |
+| --- | --- |
+| `frontend` | `bunx tsc --noEmit`, `bun test`, `bun run build` |
+| `rust` (in `src-tauri`) | `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` |
+| `commitlint` | Validates the pull request title and every commit |
+
+Pull requests are squash merged. The title becomes the commit message on `main`, so it must follow the commit message format above.
+
+CI, releases, and local builds use the Rust version in `rust-toolchain.toml` and the Bun version in `.bun-version`. To upgrade, change the file in its own pull request and fix any new warnings there. `rustup` picks up the Rust version automatically. Install the matching Bun version yourself.
+
 ## Branches and pull requests
 
 Use a branch prefix that describes the change:

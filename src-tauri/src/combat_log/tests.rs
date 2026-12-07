@@ -251,6 +251,7 @@ fn ignores_interrupt_dispel_and_party_kill() {
     assert!(snapshot.important_events.is_empty());
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_spell_cast_success_line(
     source_guid: &str,
     source_name: &str,
