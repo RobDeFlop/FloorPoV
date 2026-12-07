@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { AppDemo } from "./app-demo";
+import { AppDemo, HeroEventChip, HeroTimeline } from "./app-demo";
 import { FeatureExplorer, WowFolderDemo } from "./feature-demos";
 import { HeroShot, MotionRoot, PressableLink, Reveal, SectionNav, Stagger, StaggerItem } from "./motion";
 
@@ -142,33 +142,47 @@ function Header() {
 function Hero() {
   return (
     <section id="top" className="px-6 pt-10 sm:pt-14">
-      <Stagger onLoad className="mx-auto max-w-7xl">
-        <StaggerItem>
-          <p className="flex items-center gap-2 text-sm text-neutral-400">
-            <span className="size-1.5 animate-pulse rounded-full bg-emerald-300" />
-            Beta for Windows 10 and 11
-          </p>
-        </StaggerItem>
-        <StaggerItem>
-          <h1 className="mt-5 max-w-3xl text-balance text-4xl font-semibold tracking-tight text-neutral-100 sm:text-6xl">
-            Record World of Warcraft with the combat log on the timeline
-          </h1>
-        </StaggerItem>
-        <StaggerItem>
-          <p className="mt-6 max-w-2xl text-pretty text-lg leading-8 text-neutral-400">
-            FloorPoV uses your combat log to mark your recordings. Player deaths, Bloodlust,
-            boss encounters, and the markers you set with a hotkey appear on the video
-            timeline, and clicking one takes you to that moment. It works for Mythic+, raids,
-            and PvP.
-          </p>
-        </StaggerItem>
-        <StaggerItem className="mt-8 flex flex-wrap items-center gap-3">
-          <DownloadButton />
-          <GitHubLink />
+      <Stagger
+        onLoad
+        className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-2 lg:gap-x-14"
+      >
+        <div>
+          <StaggerItem>
+            <h1 className="text-4xl font-semibold tracking-tight text-neutral-100 sm:text-6xl lg:text-5xl xl:text-6xl">
+              <span className="block">Record</span>{" "}
+              <span className="block">World of Warcraft</span>{" "}
+              <span className="block">with the combat log</span>{" "}
+              <span className="block">on the timeline</span>
+            </h1>
+          </StaggerItem>
+        </div>
+        <div className="flex flex-col justify-between gap-8 lg:pb-1">
+          <StaggerItem>
+            <p className="max-w-2xl text-pretty text-lg leading-10 text-neutral-400">
+              FloorPoV uses your combat log to mark your recordings.{" "}
+              <HeroEventChip type="death">Player deaths</HeroEventChip>,{" "}
+              <HeroEventChip type="bloodlust">Bloodlust</HeroEventChip>,{" "}
+              <HeroEventChip type="encounterStart">boss encounters</HeroEventChip>, and the{" "}
+              <HeroEventChip type="manual">markers</HeroEventChip> you set with a hotkey appear on
+              the video timeline, and clicking one takes you to that moment. It works for Mythic+,
+              raids, and PvP.
+            </p>
+          </StaggerItem>
+          <StaggerItem className="flex flex-wrap items-center gap-3">
+            <DownloadButton />
+            <GitHubLink />
+            <p className="flex items-center gap-2 text-sm text-neutral-400">
+              <span className="size-1.5 animate-pulse rounded-full bg-emerald-300" />
+              Beta for Windows 10 and 11
+            </p>
+          </StaggerItem>
+        </div>
+        <StaggerItem className="lg:col-span-2">
+          <HeroTimeline />
         </StaggerItem>
       </Stagger>
-      <HeroShot className="mx-auto mt-16 max-w-7xl">
-        <div className="hidden md:block">
+      <HeroShot className="mx-auto mt-8 max-w-7xl">
+        <div id="app-demo" className="hidden md:block">
           <AppDemo />
           <p className="mt-4 text-center text-sm text-neutral-500">
             Try it: click an event or the timeline, switch tabs, or press M to add a marker.

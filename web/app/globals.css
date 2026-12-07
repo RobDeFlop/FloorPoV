@@ -51,6 +51,20 @@ body::after {
   background-size: 3px 3px;
 }
 
+/* Tailwind leaves buttons on the arrow cursor, which hides what the demos let visitors click. */
+@layer base {
+  button:not(:disabled),
+  [role="button"],
+  [role="tab"],
+  [role="switch"],
+  [role="slider"],
+  select:not(:disabled),
+  label:has(input:not(:disabled)),
+  input:is([type="checkbox"], [type="radio"], [type="range"]):not(:disabled) {
+    cursor: pointer;
+  }
+}
+
 :focus-visible {
   outline: 2px solid var(--color-emerald-300);
   outline-offset: 2px;
