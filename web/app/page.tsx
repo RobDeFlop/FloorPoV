@@ -1,7 +1,7 @@
 import Image from "next/image";
 import { AppDemo, HeroEventChip, HeroTimeline } from "./app-demo";
 import { FeatureExplorer, WowFolderDemo } from "./feature-demos";
-import { HeroShot, MotionRoot, PressableLink, Reveal, SectionNav, Stagger, StaggerItem } from "./motion";
+import { MotionRoot, SectionNav } from "./motion";
 
 const REPO_URL = "https://github.com/RobDeFlop/FloorPoV";
 const ISSUES_URL = `${REPO_URL}/issues`;
@@ -48,27 +48,27 @@ const SHOWCASE_ITEMS: ShowcaseItem[] = [
 
 const PRIMARY_BUTTON =
   "inline-flex min-h-10 items-center gap-2 rounded-sm border border-emerald-300/35 " +
-  "bg-emerald-500/12 px-4 text-sm text-emerald-100 transition-colors " +
+  "bg-emerald-500/12 px-4 text-sm text-emerald-100 transition-colors active:scale-[0.98] " +
   "hover:border-emerald-300/60 hover:bg-emerald-500/20";
 const SECONDARY_BUTTON =
   "inline-flex min-h-10 items-center rounded-sm border border-white/15 bg-black/20 px-4 " +
-  "text-sm text-neutral-300 transition-colors hover:border-emerald-300/40 " +
+  "text-sm text-neutral-300 transition-colors active:scale-[0.98] hover:border-emerald-300/40 " +
   "hover:bg-emerald-500/10 hover:text-emerald-100";
 
 function DownloadButton() {
   return (
-    <PressableLink href={DOWNLOAD_URL} className={PRIMARY_BUTTON}>
+    <a href={DOWNLOAD_URL} className={PRIMARY_BUTTON}>
       Download for Windows
       <span className="text-xs text-emerald-300/70">v{DOWNLOAD_VERSION}</span>
-    </PressableLink>
+    </a>
   );
 }
 
 function GitHubLink() {
   return (
-    <PressableLink href={REPO_URL} className={SECONDARY_BUTTON}>
+    <a href={REPO_URL} className={SECONDARY_BUTTON}>
       Source on GitHub
-    </PressableLink>
+    </a>
   );
 }
 
@@ -78,7 +78,7 @@ function ScreenshotFrame({ screenshot, priority = false, sizes }: {
   sizes: string;
 }) {
   return (
-    <div className="overflow-hidden rounded-md bg-surface shadow-surface transition-transform duration-300 hover:-translate-y-0.5 hover:outline hover:outline-1 hover:outline-emerald-300/25">
+    <div className="overflow-hidden rounded-md bg-surface shadow-surface">
       <Image
         src={screenshot.src}
         alt={screenshot.alt}
@@ -106,7 +106,7 @@ function Header() {
         <div className="flex items-center gap-3">
           <a
             href="#top"
-            className="group inline-flex items-center gap-2.5 rounded-sm border border-white/15 bg-white/5 px-2.5 py-1.5 transition-colors hover:border-emerald-300/40 hover:bg-emerald-500/10"
+            className="inline-flex items-center gap-2.5 rounded-sm border border-white/15 bg-white/5 px-2.5 py-1.5 transition-colors hover:border-emerald-300/40 hover:bg-emerald-500/10"
           >
             <Image
               src="/floorpov-icon.png"
@@ -114,14 +114,14 @@ function Header() {
               width={20}
               height={20}
               priority
-              className="size-5 transition-transform duration-700 ease-out group-hover:rotate-[120deg] motion-reduce:transition-none"
+              className="size-5"
             />
             <span className="text-sm font-semibold uppercase tracking-[0.18em] text-neutral-100">
               FloorPoV
             </span>
           </a>
           <span className="hidden h-4 w-px bg-white/15 md:block" />
-          <span className="hidden text-[11px] uppercase tracking-[0.14em] text-neutral-500 md:block">
+          <span className="hidden text-[11px] uppercase tracking-[0.14em] text-neutral-400 md:block">
             Gameplay analyzer
           </span>
         </div>
@@ -142,56 +142,49 @@ function Header() {
 function Hero() {
   return (
     <section id="top" className="px-6 pt-10 sm:pt-14">
-      <Stagger
-        onLoad
-        className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-2 lg:gap-x-14"
-      >
+      <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-2 lg:gap-x-14">
         <div>
-          <StaggerItem>
-            <h1 className="text-4xl font-semibold tracking-tight text-neutral-100 sm:text-6xl lg:text-5xl xl:text-6xl">
-              <span className="block">Record</span>{" "}
-              <span className="block">World of Warcraft</span>{" "}
-              <span className="block">with the combat log</span>{" "}
-              <span className="block">on the timeline</span>
-            </h1>
-          </StaggerItem>
+          <h1 className="text-4xl font-semibold tracking-tight text-neutral-100 sm:text-6xl lg:text-5xl xl:text-6xl">
+            <span className="block">Record</span>{" "}
+            <span className="block">World of Warcraft</span>{" "}
+            <span className="block">with the combat log</span>{" "}
+            <span className="block">on the timeline</span>
+          </h1>
         </div>
         <div className="flex flex-col justify-between gap-8 lg:pb-1">
-          <StaggerItem>
-            <p className="max-w-2xl text-pretty text-lg leading-10 text-neutral-400">
-              FloorPoV uses your combat log to mark your recordings.{" "}
-              <HeroEventChip type="death">Player deaths</HeroEventChip>,{" "}
-              <HeroEventChip type="bloodlust">Bloodlust</HeroEventChip>,{" "}
-              <HeroEventChip type="encounterStart">boss encounters</HeroEventChip>, and the{" "}
-              <HeroEventChip type="manual">markers</HeroEventChip> you set with a hotkey appear on
-              the video timeline, and clicking one takes you to that moment. It works for Mythic+,
-              raids, and PvP.
-            </p>
-          </StaggerItem>
-          <StaggerItem className="flex flex-wrap items-center gap-3">
+          <p className="max-w-2xl text-pretty text-lg leading-10 text-neutral-400">
+            FloorPoV uses your combat log to mark your recordings.{" "}
+            <HeroEventChip type="death">Player deaths</HeroEventChip>,{" "}
+            <HeroEventChip type="bloodlust">Bloodlust</HeroEventChip>,{" "}
+            <HeroEventChip type="encounterStart">boss encounters</HeroEventChip>, and the{" "}
+            <HeroEventChip type="manual">markers</HeroEventChip> you set with a hotkey appear on
+            the video timeline, and clicking one takes you to that moment. It works for Mythic+,
+            raids, and PvP.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
             <DownloadButton />
             <GitHubLink />
             <p className="flex items-center gap-2 text-sm text-neutral-400">
-              <span className="size-1.5 animate-pulse rounded-full bg-emerald-300" />
+              <span className="size-1.5 rounded-full bg-emerald-300" />
               Beta for Windows 10 and 11
             </p>
-          </StaggerItem>
+          </div>
         </div>
-        <StaggerItem className="lg:col-span-2">
+        <div className="lg:col-span-2">
           <HeroTimeline />
-        </StaggerItem>
-      </Stagger>
-      <HeroShot className="mx-auto mt-8 max-w-7xl">
+        </div>
+      </div>
+      <div className="mx-auto mt-8 max-w-7xl">
         <div id="app-demo" className="hidden md:block">
           <AppDemo />
-          <p className="mt-4 text-center text-sm text-neutral-500">
+          <p className="mt-4 text-center text-sm text-neutral-400">
             Try it: click an event or the timeline, switch tabs, or press M to add a marker.
           </p>
         </div>
         <div className="md:hidden">
           <ScreenshotFrame screenshot={VIDEO_ANALYSIS} priority sizes="100vw" />
         </div>
-      </HeroShot>
+      </div>
     </section>
   );
 }
@@ -207,26 +200,21 @@ function Screenshots() {
               key={item.title}
               className="grid items-center gap-8 lg:grid-cols-[2fr_3fr] lg:gap-14"
             >
-              <Reveal className={imageFirst ? "lg:order-2" : undefined}>
+              <div className={imageFirst ? "lg:order-2" : undefined}>
                 <h2 className="text-2xl font-semibold tracking-tight text-neutral-100 sm:text-3xl">
                   {item.title}
                 </h2>
                 <p className="mt-4 text-pretty text-lg leading-8 text-neutral-400">{item.body}</p>
-              </Reveal>
-              <Reveal delay={0.1} className={imageFirst ? "lg:order-1" : undefined}>
+              </div>
+              <div className={imageFirst ? "lg:order-1" : undefined}>
                 <ScreenshotFrame
                   screenshot={item.screenshot}
                   sizes="(min-width: 1024px) 640px, 100vw"
                 />
-              </Reveal>
+              </div>
             </div>
           );
         })}
-        <Reveal>
-          <div className="flex min-h-40 items-center justify-center rounded-md border border-dashed border-white/15 text-sm text-neutral-500">
-            More screenshots soon.
-          </div>
-        </Reveal>
       </div>
     </section>
   );
@@ -236,15 +224,13 @@ function Features() {
   return (
     <section id="features" className="scroll-mt-20 border-t border-white/10 px-6 py-28">
       <div className="mx-auto max-w-7xl">
-        <Reveal>
-          <h2 className="text-2xl font-semibold tracking-tight text-neutral-100 sm:text-3xl">
-            Features
-          </h2>
-          <p className="mt-3 text-lg text-neutral-400">Pick a feature to try it.</p>
-        </Reveal>
-        <Reveal delay={0.1} className="mt-10">
+        <h2 className="text-2xl font-semibold tracking-tight text-neutral-100 sm:text-3xl">
+          Features
+        </h2>
+        <p className="mt-3 text-lg text-neutral-400">Pick a feature to try it.</p>
+        <div className="mt-10">
           <FeatureExplorer />
-        </Reveal>
+        </div>
       </div>
     </section>
   );
@@ -254,11 +240,11 @@ function Setup() {
   return (
     <section id="setup" className="scroll-mt-20 border-t border-white/10 px-6 py-28">
       <div className="mx-auto grid max-w-7xl items-center gap-10 lg:grid-cols-2 lg:gap-14">
-        <Reveal className="space-y-5 text-lg leading-8 text-neutral-400">
+        <div className="space-y-5 text-lg leading-8 text-neutral-400">
           <h2 className="text-2xl font-semibold tracking-tight text-neutral-100 sm:text-3xl">
             Setup
           </h2>
-          <p>
+          <p className="text-pretty">
             FloorPoV runs on Windows 10 and 11. You don&apos;t need to install anything else.
           </p>
           <p>
@@ -277,11 +263,11 @@ function Setup() {
             </a>
             .
           </p>
-        </Reveal>
-        <Reveal delay={0.1}>
+        </div>
+        <div>
           <WowFolderDemo />
-          <p className="mt-3 text-sm text-neutral-500">Try Browse to see what Settings shows.</p>
-        </Reveal>
+          <p className="mt-3 text-sm text-neutral-400">Try Browse to see what Settings shows.</p>
+        </div>
       </div>
     </section>
   );
@@ -290,7 +276,7 @@ function Setup() {
 function Closing() {
   return (
     <section className="border-t border-white/10 px-6 py-24">
-      <Reveal className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
+      <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
         <p className="text-lg text-neutral-300">
           Download FloorPoV for Windows. The code is on GitHub.
         </p>
@@ -298,7 +284,7 @@ function Closing() {
           <DownloadButton />
           <GitHubLink />
         </div>
-      </Reveal>
+      </div>
     </section>
   );
 }
@@ -306,7 +292,7 @@ function Closing() {
 function Footer() {
   return (
     <footer className="border-t border-white/10 px-6 py-8">
-      <div className="mx-auto flex max-w-7xl flex-col justify-between gap-4 text-sm text-neutral-500 sm:flex-row">
+      <div className="mx-auto flex max-w-7xl flex-col justify-between gap-4 text-sm text-neutral-400 sm:flex-row">
         <p>FloorPoV is licensed under GPLv3.</p>
         <div className="flex gap-6">
           <a href={REPO_URL} className="transition-colors hover:text-neutral-200">

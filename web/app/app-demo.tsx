@@ -36,10 +36,9 @@ import {
 import {
   AnimatePresence,
   motion,
+  motionValue,
   useInView,
-  useMotionValue,
   useMotionValueEvent,
-  useReducedMotion,
   useTransform,
   type MotionValue,
 } from "motion/react";
@@ -50,11 +49,13 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
 } from "react";
 import { HomeView, SessionsView, SettingsView, UploadView } from "./demo-pages";
+import { EASE_OUT } from "./motion";
 
 // The demo reuses markup and classes from the desktop app's Layout, TitleBar, Sidebar,
 // PageHeader, TabControls, VideoPlayer, and PlaybackEventList components.
@@ -72,6 +73,7 @@ interface DemoEvent {
 }
 
 // The app is laid out at a fixed desktop size and scaled to fit, so proportions match the app.
+// CSS does the scaling, so the size is already right before the page hydrates.
 const DESIGN_WIDTH = 1440;
 const DESIGN_HEIGHT = 900;
 const DURATION_SECONDS = 392;
@@ -81,6 +83,13 @@ const EVENT_SEEK_OFFSET_SECONDS = 5;
 const SKIP_SEEK_SECONDS = 10;
 const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
 const APP_VERSION = "0.2.2";
+
+// Shared by the demo and the hero timeline, so both show the same moment of the recording.
+const playbackTime = motionValue(START_SECONDS);
+// Tells a seek apart from playback, because a slow drag moves in steps as small as playback does.
+const lastTimeChange = { wasSeek: false };
+// Recording seconds per second: 0 while the demo is not playing.
+const playbackSpeed = motionValue(0);
 
 // From the raid recording in the README screenshots. The log lists 20 deaths; these are the
 // ones visible in the screenshots.
@@ -288,7 +297,7 @@ function RecordingBox({ isRecording, onToggle }: { isRecording: boolean; onToggl
     >
       <span className="flex items-start gap-1.5">
         <Circle
-          className={`mt-0.5 h-3 w-3 shrink-0 ${isRecording ? "animate-pulse text-rose-300" : "text-emerald-300"}`}
+          className={`mt-0.5 h-3 w-3 shrink-0 ${isRecording ? "animate-pulse text-rose-300 motion-reduce:animate-none" : "text-emerald-300"}`}
           fill="currentColor"
         />
         <span>
@@ -376,19 +385,22 @@ const EventListItems = memo(function EventListItems({ events, playbackTime, onSe
   );
 });
 
-function useFitScale(): [React.RefObject<HTMLDivElement | null>, number] {
-  const frameRef = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
-  useEffect(() => {
-    const frame = frameRef.current;
-    if (!frame) return;
-    const observer = new ResizeObserver(([entry]) => {
-      setScale(entry.contentRect.width / DESIGN_WIDTH);
-    });
-    observer.observe(frame);
-    return () => observer.disconnect();
-  }, []);
-  return [frameRef, scale];
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+function subscribeToReducedMotion(onChange: () => void) {
+  const query = window.matchMedia(REDUCED_MOTION_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+// Motion's useReducedMotion already knows the preference during hydration, which the static
+// HTML cannot. This reports false until hydration is done, so the play button matches.
+function useHydratedReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeToReducedMotion,
+    () => window.matchMedia(REDUCED_MOTION_QUERY).matches,
+    () => false,
+  );
 }
 
 const DEMO_COMMAND = "floorpov-demo-command";
@@ -417,47 +429,138 @@ const TIMELINE_CLUSTERS = RECORDED_EVENTS.reduce<{ event: DemoEvent; count: numb
   [],
 );
 
-const SWEEP_DELAY_SECONDS = 0.5;
-const SWEEP_SECONDS = 1.6;
+// A longer step is a background tab catching up, not an arrival the visitor watched.
+const MAX_PLAYED_STEP_SECONDS = 1;
+
+function HeroMarker({ event, count }: { event: DemoEvent; count: number }) {
+  const [isReached, setIsReached] = useState(event.timestamp <= START_SECONDS);
+  const [arrivalCount, setArrivalCount] = useState(0);
+  const lastTimeRef = useRef(START_SECONDS);
+  useMotionValueEvent(playbackTime, "change", (time) => {
+    const lastTime = lastTimeRef.current;
+    lastTimeRef.current = time;
+    setIsReached(event.timestamp <= time);
+    const wasPlayedInto =
+      !lastTimeChange.wasSeek && lastTime < event.timestamp && event.timestamp <= time && time - lastTime < MAX_PLAYED_STEP_SECONDS;
+    if (wasPlayedInto) setArrivalCount((value) => value + 1);
+  });
+
+  const name = count > 1 ? `${count} ${FILTER_LABELS[event.type].toLowerCase()}` : EVENT_LIST_LABELS[event.type];
+  const label = `${name} at ${formatTime(event.timestamp)}`;
+  const dimmed = isReached ? "" : "md:opacity-65";
+
+  return (
+    <div
+      className="absolute top-1 -ml-3 flex size-6 items-center justify-center"
+      style={{ left: `${(event.timestamp / DURATION_SECONDS) * 100}%` }}
+    >
+      {arrivalCount > 0 && (
+        <motion.span
+          key={arrivalCount}
+          aria-hidden="true"
+          className="pointer-events-none absolute size-4 rounded-full border border-emerald-100 motion-reduce:hidden"
+          initial={{ opacity: 1, scale: 1 }}
+          animate={{ opacity: 0, scale: 2.4 }}
+          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1], opacity: { duration: 0.7, ease: "easeIn" } }}
+        />
+      )}
+      <span className="md:hidden" role="img" aria-label={label}>
+        <EventMarker type={event.type} />
+      </span>
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        onClick={() => sendDemoCommand({ action: "seek", timestamp: event.timestamp })}
+        className="group relative hidden size-6 items-center justify-center md:flex"
+      >
+        <EventMarker
+          type={event.type}
+          className={`transition-[opacity,scale] duration-200 group-hover:scale-125 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none ${dimmed}`}
+        />
+      </button>
+    </div>
+  );
+}
+
+const MAX_DRIFT_SECONDS = 0.25;
+
+// The playhead moves about 3px a second. Set from script each frame, browsers can round that to
+// whole pixels and it stutters, so a compositor animation moves it and only follows the demo.
+function useSyncedTimelineAnimation(keyframes: Keyframe[]) {
+  const elementRef = useRef<HTMLDivElement>(null);
+  const animationRef = useRef<Animation | null>(null);
+
+  useEffect(() => {
+    const animation = elementRef.current?.animate(keyframes, {
+      duration: DURATION_SECONDS * 1000,
+      fill: "both",
+    });
+    if (!animation) return;
+    animation.pause();
+    animationRef.current = animation;
+
+    function follow() {
+      const time = playbackTime.get() * 1000;
+      const speed = playbackSpeed.get();
+      const drift = Math.abs(Number(animation?.currentTime ?? 0) - time);
+      if (speed === 0) {
+        animation?.pause();
+        if (animation) animation.currentTime = time;
+        return;
+      }
+      if (animation && drift > MAX_DRIFT_SECONDS * 1000 * speed) animation.currentTime = time;
+      animation?.updatePlaybackRate(speed);
+      if (animation?.playState !== "running" && time < DURATION_SECONDS * 1000) animation?.play();
+    }
+
+    follow();
+    const unsubscribeTime = playbackTime.on("change", follow);
+    const unsubscribeSpeed = playbackSpeed.on("change", follow);
+    return () => {
+      unsubscribeTime();
+      unsubscribeSpeed();
+      animation.cancel();
+    };
+  }, [keyframes]);
+
+  return elementRef;
+}
+
+const FILL_KEYFRAMES: Keyframe[] = [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }];
+// Firefox snaps upright layers to whole pixels, even while they animate. The invisible tilt stops that.
+const playheadTransform = (progress: number) => `translateX(${progress * 100}%) rotate(0.02deg)`;
+const PLAYHEAD_KEYFRAMES: Keyframe[] = [{ transform: playheadTransform(0) }, { transform: playheadTransform(1) }];
+const START_PROGRESS = START_SECONDS / DURATION_SECONDS;
 
 export function HeroTimeline() {
+  const fillRef = useSyncedTimelineAnimation(FILL_KEYFRAMES);
+  const playheadRef = useSyncedTimelineAnimation(PLAYHEAD_KEYFRAMES);
+
   return (
     <div className="relative h-8">
       <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-white/10" />
-      <motion.div
-        className="absolute inset-x-0 top-1/2 -mt-0.5 h-1 origin-left rounded-full bg-emerald-300/60"
-        initial={{ scaleX: 0 }}
-        animate={{ scaleX: 1 }}
-        transition={{ delay: SWEEP_DELAY_SECONDS, duration: SWEEP_SECONDS, ease: "linear" }}
-      />
       {/* Inset by half a marker so markers at either end stay flush with the track. */}
       <div className="absolute inset-x-2 inset-y-0">
-        {TIMELINE_CLUSTERS.map(({ event, count }) => {
-          const position = event.timestamp / DURATION_SECONDS;
-          const name = count > 1 ? `${count} ${FILTER_LABELS[event.type].toLowerCase()}` : EVENT_LIST_LABELS[event.type];
-          const label = `${name} at ${formatTime(event.timestamp)}`;
-          return (
-            <motion.button
-              key={event.id}
-              type="button"
-              aria-label={label}
-              title={label}
-              onClick={() => sendDemoCommand({ action: "seek", timestamp: event.timestamp })}
-              className="group absolute top-1 -ml-3 flex size-6 items-center justify-center max-md:pointer-events-none"
-              style={{ left: `${position * 100}%` }}
-              initial={{ opacity: 0, scale: 0 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{
-                type: "spring",
-                stiffness: 500,
-                damping: 18,
-                delay: SWEEP_DELAY_SECONDS + position * SWEEP_SECONDS,
-              }}
-            >
-              <EventMarker type={event.type} className="transition-transform group-hover:scale-125" />
-            </motion.button>
-          );
-        })}
+        {/* Below md there is no demo to follow, so the timeline shows no position. */}
+        <div className="absolute inset-0 overflow-x-clip [overflow-clip-margin:2px] max-md:hidden" aria-hidden="true">
+          <div
+            ref={fillRef}
+            className="absolute inset-x-0 top-1/2 -mt-0.5 h-1 origin-left bg-emerald-300/60 will-change-transform"
+            style={{ transform: `scaleX(${START_PROGRESS})` }}
+          />
+          <div
+            ref={playheadRef}
+            className="pointer-events-none absolute inset-0 will-change-transform"
+            style={{ transform: playheadTransform(START_PROGRESS) }}
+          >
+            {/* Soft edges keep the width steady while the line sits between two pixels. */}
+            <span className="absolute left-0 top-1/2 -ml-0.5 -mt-3 h-6 w-1 bg-[linear-gradient(90deg,transparent,var(--color-emerald-100)_1.5px,var(--color-emerald-100)_2.5px,transparent)]" />
+          </div>
+        </div>
+        {TIMELINE_CLUSTERS.map(({ event, count }) => (
+          <HeroMarker key={event.id} event={event} count={count} />
+        ))}
       </div>
     </div>
   );
@@ -474,31 +577,28 @@ export function HeroEventChip({ type, children }: { type: DemoEventType; childre
         <EventMarker type={type} />
         {children}
       </span>
-      <motion.button
+      <button
         type="button"
         title={first ? "Show in the demo" : "Add a marker in the demo"}
         onClick={() =>
           sendDemoCommand(first ? { action: "seek", timestamp: first.timestamp } : { action: "mark" })
         }
-        className={`hidden cursor-pointer transition-colors hover:border-emerald-300/60 hover:bg-emerald-500/15 md:inline-flex ${chip}`}
-        whileHover={{ y: -1 }}
-        whileTap={{ scale: 0.98 }}
+        className={`hidden cursor-pointer transition-colors hover:border-emerald-300/60 hover:bg-emerald-500/15 active:scale-[0.98] md:inline-flex ${chip}`}
       >
         <EventMarker type={type} />
         {children}
-      </motion.button>
+      </button>
     </>
   );
 }
 
 export function AppDemo() {
-  const [frameRef, scale] = useFitScale();
-  const isInView = useInView(frameRef, { amount: 0.3 });
-  const prefersReducedMotion = useReducedMotion();
+  const frameRef = useRef<HTMLDivElement>(null);
+  const isInView = useInView(frameRef, { amount: "some" });
+  const prefersReducedMotion = useHydratedReducedMotion();
 
   // Playback time lives in a motion value so the seek bar moves every frame without
   // re-rendering the whole app copy. React state only follows the displayed whole second.
-  const playbackTime = useMotionValue(START_SECONDS);
   const timelineRef = useRef<HTMLDivElement>(null);
   useMotionValueEvent(playbackTime, "change", (value) => {
     timelineRef.current?.setAttribute("aria-valuenow", String(Math.round(value)));
@@ -542,6 +642,10 @@ export function AppDemo() {
   );
 
   useEffect(() => {
+    playbackSpeed.set(effectivelyPlaying ? playbackRate : 0);
+  }, [effectivelyPlaying, playbackRate]);
+
+  useEffect(() => {
     if (!effectivelyPlaying) return;
     let frameId = 0;
     let lastFrame = performance.now();
@@ -549,6 +653,7 @@ export function AppDemo() {
       const elapsedSeconds = ((now - lastFrame) / 1000) * playbackRate;
       lastFrame = now;
       const nextTime = playbackTime.get() + elapsedSeconds;
+      lastTimeChange.wasSeek = false;
       if (nextTime >= DURATION_SECONDS) {
         playbackTime.set(DURATION_SECONDS);
         setPlayMode("paused");
@@ -559,7 +664,7 @@ export function AppDemo() {
     }
     frameId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frameId);
-  }, [effectivelyPlaying, playbackRate, playbackTime]);
+  }, [effectivelyPlaying, playbackRate]);
 
   function openAnalysis() {
     setActiveView("Raid");
@@ -574,6 +679,7 @@ export function AppDemo() {
   }
 
   function seek(time: number) {
+    lastTimeChange.wasSeek = true;
     playbackTime.set(Math.min(DURATION_SECONDS, Math.max(0, time)));
   }
 
@@ -623,8 +729,29 @@ export function AppDemo() {
     seek(((pointerEvent.clientX - bounds.left) / bounds.width) * DURATION_SECONDS);
   }
 
+  function setVolumeFromPointer(pointerEvent: PointerEvent<HTMLDivElement>) {
+    const bounds = pointerEvent.currentTarget.getBoundingClientRect();
+    setVolume(Math.min(1, Math.max(0, (pointerEvent.clientX - bounds.left) / bounds.width)));
+  }
+
+  function handleVolumeKeyDown(keyEvent: KeyboardEvent<HTMLDivElement>) {
+    const nextVolumes: Record<string, number> = {
+      ArrowLeft: volume - 0.05,
+      ArrowDown: volume - 0.05,
+      ArrowRight: volume + 0.05,
+      ArrowUp: volume + 0.05,
+      Home: 0,
+      End: 1,
+    };
+    if (!(keyEvent.key in nextVolumes)) return;
+    // Keeps the demo's own arrow shortcuts from seeking at the same time.
+    keyEvent.preventDefault();
+    keyEvent.stopPropagation();
+    setVolume(Math.min(1, Math.max(0, nextVolumes[keyEvent.key])));
+  }
+
   function handleKeyDown(keyEvent: KeyboardEvent<HTMLDivElement>) {
-    if (!showsAnalysis) return;
+    if (!showsAnalysis || keyEvent.ctrlKey || keyEvent.metaKey || keyEvent.altKey) return;
     const key = keyEvent.key.toLowerCase();
     const isOnControl =
       keyEvent.target instanceof HTMLElement && keyEvent.target.closest("button") !== null;
@@ -653,14 +780,23 @@ export function AppDemo() {
   const volumeProgress = volume * 100;
 
   return (
-    <div ref={frameRef} className="relative w-full" style={{ height: DESIGN_HEIGHT * scale }}>
+    <div
+      ref={frameRef}
+      className="relative w-full [container-type:inline-size]"
+      style={{ aspectRatio: `${DESIGN_WIDTH} / ${DESIGN_HEIGHT}` }}
+    >
       <div
         tabIndex={0}
         role="region"
         aria-label="Interactive FloorPoV demo"
         onKeyDown={handleKeyDown}
         className={`absolute left-0 top-0 flex origin-top-left flex-col overflow-hidden rounded-md border border-white/10 bg-neutral-950 text-neutral-100 ${SURFACE_GLOW} focus-visible:outline-none`}
-        style={{ width: DESIGN_WIDTH, height: DESIGN_HEIGHT, transform: `scale(${scale})` }}
+        style={{
+          width: DESIGN_WIDTH,
+          height: DESIGN_HEIGHT,
+          // atan2 turns the ratio of two lengths into the plain number that scale() needs.
+          transform: `scale(tan(atan2(100cqw, ${DESIGN_WIDTH}px)))`,
+        }}
       >
         <div className={`flex h-10 shrink-0 items-stretch justify-between border-b border-white/10 ${SURFACE_1} backdrop-blur-md select-none`}>
           <div className="flex h-full min-w-0 flex-1 items-center gap-3 px-3">
@@ -716,7 +852,7 @@ export function AppDemo() {
                     className="mt-1.5 flex w-full items-center justify-between rounded-sm border border-emerald-300/35 bg-emerald-500/12 px-3 py-2 text-xs text-emerald-100 hover:bg-emerald-500/20"
                   >
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300 motion-reduce:animate-none" />
                       Live log active
                     </span>
                     <span className="font-medium">Stop</span>
@@ -815,7 +951,7 @@ export function AppDemo() {
                       initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={prefersReducedMotion ? undefined : { opacity: 0, y: -4 }}
-                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      transition={{ duration: 0.2, ease: EASE_OUT }}
                     >
                       {activeTab === "video-analysis" ? (
                         <div className="flex h-full min-h-0 overflow-hidden">
@@ -842,11 +978,19 @@ export function AppDemo() {
                                     {volume === 0 ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
                                   </ControlIconButton>
                                   <div
-                                    className="group relative h-2 w-20 cursor-pointer rounded-full border border-white/15 bg-neutral-700/80"
+                                    className="group relative h-2 w-20 cursor-pointer touch-none rounded-full border border-white/15 bg-neutral-700/80"
                                     onPointerDown={(pointerEvent) => {
-                                      const bounds = pointerEvent.currentTarget.getBoundingClientRect();
-                                      setVolume(Math.min(1, Math.max(0, (pointerEvent.clientX - bounds.left) / bounds.width)));
+                                      if (!pointerEvent.isPrimary) return;
+                                      pointerEvent.currentTarget.setPointerCapture(pointerEvent.pointerId);
+                                      setVolumeFromPointer(pointerEvent);
                                     }}
+                                    onPointerMove={(pointerEvent) => {
+                                      if (pointerEvent.currentTarget.hasPointerCapture(pointerEvent.pointerId)) {
+                                        setVolumeFromPointer(pointerEvent);
+                                      }
+                                    }}
+                                    onKeyDown={handleVolumeKeyDown}
+                                    tabIndex={0}
                                     role="slider"
                                     aria-label="Volume"
                                     aria-valuemin={0}
@@ -864,6 +1008,7 @@ export function AppDemo() {
                                 <div
                                   className="group relative h-3 min-w-0 flex-1 cursor-pointer overflow-visible rounded-full border border-white/15 bg-neutral-700/80 touch-none"
                                   onPointerDown={(pointerEvent) => {
+                                    if (!pointerEvent.isPrimary) return;
                                     pointerEvent.currentTarget.setPointerCapture(pointerEvent.pointerId);
                                     seekFromPointer(pointerEvent);
                                   }}
@@ -872,6 +1017,7 @@ export function AppDemo() {
                                       seekFromPointer(pointerEvent);
                                     }
                                   }}
+                                  tabIndex={0}
                                   role="slider"
                                   aria-label="Timeline"
                                   aria-valuemin={0}
@@ -904,7 +1050,7 @@ export function AppDemo() {
                                         initial={{ opacity: 0, y: 4, scale: 0.98 }}
                                         animate={{ opacity: 1, y: 0, scale: 1 }}
                                         exit={{ opacity: 0, y: 4, scale: 0.98 }}
-                                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                                        transition={{ duration: 0.16, ease: EASE_OUT }}
                                       >
                                         <div className="font-medium">
                                           {hoveredEvent.type === "manual" ? hoveredEvent.name : TOOLTIP_LABELS[hoveredEvent.type]}

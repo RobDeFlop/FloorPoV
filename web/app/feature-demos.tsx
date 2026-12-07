@@ -17,6 +17,7 @@ import {
 import { AnimatePresence, motion, useInView, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { EventMarker, type DemoEventType } from "./app-demo";
+import { EASE_OUT } from "./motion";
 
 // Every widget here reuses classes and copy from the desktop app's Sidebar, Settings,
 // GameModePage, and VideoPlayer components.
@@ -28,7 +29,6 @@ const SIDEBAR_DEFAULT =
   "border-l-2 border-l-transparent text-neutral-300 hover:border-white/20 hover:bg-white/5 hover:text-neutral-100";
 const SECONDARY_BUTTON =
   "inline-flex items-center justify-center gap-2 rounded-sm border border-white/20 bg-white/6 px-4 py-2 text-sm text-neutral-100 transition-colors hover:bg-white/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45";
-const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 function formatTime(totalSeconds: number): string {
   const wholeSeconds = Math.max(0, Math.floor(totalSeconds));
@@ -169,7 +169,7 @@ function AutoRecordDemo() {
       <div className="max-w-56">
         <RecordingStatus isRecording={isRecording} seconds={seconds} />
       </div>
-      <p className="h-4 text-xs text-neutral-500">
+      <p className="h-4 text-xs text-neutral-400">
         {!isEnabled
           ? "Auto recording is off."
           : isRecording
@@ -210,6 +210,7 @@ function CombatMarkersDemo() {
   const containerRef = useRef<HTMLDivElement>(null);
   const isInView = useInView(containerRef, { once: true, amount: 0.6 });
   const [runId, setRunId] = useState(0);
+  const prefersReducedMotion = useReducedMotion();
 
   return (
     <div ref={containerRef} className="space-y-5">
@@ -221,9 +222,9 @@ function CombatMarkersDemo() {
                 key={`${runId}-${idx}`}
                 className="absolute top-1/2 -ml-2 -translate-y-1/2"
                 style={{ left: `${marker.position}%` }}
-                initial={{ opacity: 0, y: -18, scale: 0.6 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ type: "spring", stiffness: 420, damping: 22, delay: 0.15 + idx * 0.18 }}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.16, delay: prefersReducedMotion ? 0 : 0.15 + idx * 0.18, ease: EASE_OUT }}
               >
                 <EventMarker type={marker.type} />
               </motion.span>
@@ -270,6 +271,7 @@ function ManualMarkerDemo() {
     function handleKeyDown(keyEvent: KeyboardEvent) {
       const target = keyEvent.target;
       if (target instanceof HTMLElement && target.closest("input, textarea, [role=region]")) return;
+      if (keyEvent.ctrlKey || keyEvent.metaKey || keyEvent.altKey) return;
       if (keyEvent.key.toLowerCase() === "m") addMarker();
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -295,10 +297,10 @@ function ManualMarkerDemo() {
                 key={marker.id}
                 className="absolute top-1/2 -ml-2 -translate-y-1/2"
                 style={{ left: `${marker.position}%` }}
-                initial={{ opacity: 0, scale: 0.4 }}
+                initial={{ opacity: 0, scale: 0.8 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.4 }}
-                transition={{ type: "spring", stiffness: 500, damping: 24 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16, ease: EASE_OUT }}
               >
                 <EventMarker type="manual" />
               </motion.span>
@@ -319,7 +321,7 @@ function ManualMarkerDemo() {
             M
           </kbd>
         </motion.button>
-        <span className="text-xs text-neutral-500">
+        <span className="text-xs text-neutral-400">
           {markers.length === 0
             ? "Press M anywhere on the page."
             : `Marker at ${formatTime((markers[markers.length - 1].position / 100) * LOOP_SECONDS)}`}
@@ -329,9 +331,10 @@ function ManualMarkerDemo() {
   );
 }
 
+const AUDIO_LEVELS = [0.4, 0.9, 0.6, 0.75, 0.35];
+
 function VideoAudioDemo() {
   const [isSystemAudioOn, setIsSystemAudioOn] = useState(true);
-  const prefersReducedMotion = useReducedMotion();
   return (
     <div className="space-y-4">
       <div className="inline-flex items-center gap-2 text-sm font-semibold text-neutral-200">
@@ -351,20 +354,11 @@ function VideoAudioDemo() {
             <SettingsToggle label="Enable system audio" checked={isSystemAudioOn} onChange={setIsSystemAudioOn} />
           </div>
           <div className="flex h-8 items-end gap-1" aria-hidden="true">
-            {[0, 1, 2, 3, 4].map((bar) => (
-              <motion.span
-                key={bar}
-                className="h-full w-1.5 origin-bottom rounded-full bg-emerald-400/85"
-                animate={
-                  isSystemAudioOn && !prefersReducedMotion
-                    ? { scaleY: [0.2, 0.9, 0.4, 0.7, 0.2] }
-                    : { scaleY: 0.12 }
-                }
-                transition={
-                  isSystemAudioOn && !prefersReducedMotion
-                    ? { duration: 1.1 + bar * 0.17, repeat: Infinity, ease: "easeInOut" }
-                    : { duration: 0.3 }
-                }
+            {AUDIO_LEVELS.map((level) => (
+              <span
+                key={level}
+                className="h-full w-1.5 origin-bottom rounded-full bg-emerald-400/85 transition-transform duration-200 ease-out motion-reduce:transition-none"
+                style={{ transform: `scaleY(${isSystemAudioOn ? level : 0.12})` }}
               />
             ))}
           </div>
@@ -475,7 +469,7 @@ function WarcraftLogsDemo() {
                 className="inline-flex items-center justify-between overflow-hidden rounded-sm border border-emerald-300/35 bg-emerald-500/12 px-3 py-2 text-xs text-emerald-100 transition-colors hover:bg-emerald-500/20"
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300 motion-reduce:animate-none" />
                   Live log active
                 </span>
                 <span className="font-medium text-emerald-50">Stop</span>
@@ -512,17 +506,14 @@ function MetadataDemo() {
           Recording summary
         </h3>
         <div className="mt-2 grid grid-cols-1 gap-2 text-xs text-neutral-300 sm:grid-cols-2">
-          {fields.map(([label, value], idx) => (
-            <motion.div
+          {fields.map(([label, value]) => (
+            <div
               key={label}
               className="rounded-sm border border-white/10 bg-black/20 px-2 py-1.5"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: idx * 0.06, ease: EASE_OUT }}
             >
-              <div className="text-[10px] uppercase tracking-[0.09em] text-neutral-500">{label}</div>
+              <div className="text-[10px] uppercase tracking-[0.09em] text-neutral-400">{label}</div>
               <div className="mt-1 truncate text-neutral-100">{value}</div>
-            </motion.div>
+            </div>
           ))}
         </div>
       </section>
@@ -670,7 +661,7 @@ export function WowFolderDemo() {
           readOnly
           value={folder}
           placeholder="No folder selected"
-          className="min-w-0 flex-1 rounded-sm border border-white/20 bg-black/20 px-3 py-2 text-sm text-neutral-300 placeholder:text-neutral-500"
+          className="min-w-0 flex-1 rounded-sm border border-white/20 bg-black/20 px-3 py-2 text-sm text-neutral-300 placeholder:text-neutral-400"
         />
         <button type="button" onClick={browse} className={SECONDARY_BUTTON}>
           <Folder className="h-4 w-4" />
@@ -681,7 +672,7 @@ export function WowFolderDemo() {
         Select your WoW client folder. FloorPoV reads{" "}
         <span className="font-mono">Logs\WoWCombatLog*.txt</span>.
       </p>
-      <div className="mt-2 h-7">
+      <div className="mt-2 h-7" role="status">
         <AnimatePresence>
           {folder && !isChecking && (
             <motion.p

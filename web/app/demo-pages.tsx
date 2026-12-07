@@ -247,7 +247,7 @@ export function HomeView({ onOpenFootage }: { onOpenFootage: () => void }) {
         className="group relative h-[360px] shrink-0 overflow-hidden bg-neutral-950"
       >
         <span className="absolute inset-y-0 left-1/2 aspect-video -translate-x-1/2 bg-[url(/screenshots/video-analysis.webp)] bg-[length:152.4%_auto] bg-[position:45.3%_70.7%] opacity-70 transition-opacity group-hover:opacity-100" />
-        <span className="absolute left-1/2 top-1/2 flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/25 bg-black/70 transition-transform group-hover:scale-110">
+        <span className="absolute left-1/2 top-1/2 flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/25 bg-black/70 transition-transform group-hover:scale-110 motion-reduce:transition-none">
           <Play className="size-6 translate-x-0.5 text-white" />
         </span>
       </button>
@@ -358,7 +358,12 @@ export function SessionsView({ mode, onOpenFootage }: {
         )}
       </div>
       {pendingDelete && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/70">
+        <div
+          className="absolute inset-0 z-10 flex items-center justify-center bg-black/70"
+          onKeyDown={(keyEvent) => {
+            if (keyEvent.key === "Escape") setPendingDelete(null);
+          }}
+        >
           <div role="alertdialog" aria-label="Delete recording?" className="w-[26rem] rounded-sm border border-white/15 bg-neutral-900 p-4">
             <p className="text-sm font-semibold text-neutral-100">Delete recording?</p>
             <p className="mt-2 text-sm text-neutral-400">
