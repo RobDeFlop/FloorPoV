@@ -60,9 +60,7 @@ impl RecordingMetadataAccumulator {
             self.note_last_damage(&sample);
         }
 
-        let Some(mut parsed_event) = parse_important_combat_event(line, &mut self.context) else {
-            return None;
-        };
+        let mut parsed_event = parse_important_combat_event(line, &mut self.context)?;
 
         if parsed_event.event_type == "UNIT_DIED" {
             if let Some(dest_guid) = parsed_event.dest_guid.as_ref() {
