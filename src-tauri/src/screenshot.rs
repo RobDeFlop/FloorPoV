@@ -9,10 +9,7 @@ use tauri::AppHandle;
 
 use crate::recording::{resolve_ffmpeg_binary_path, CREATE_NO_WINDOW};
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
-
 const SCREENSHOTS_FOLDER_NAME: &str = "screenshots";
-const MAX_SCREENSHOT_BYTES: usize = 25 * 1024 * 1024;
 const DEFAULT_STEM: &str = "screenshot";
 
 #[tauri::command]
@@ -154,69 +151,6 @@ fn screenshots_dir(output_folder: &str) -> Result<PathBuf, String> {
     Ok(Path::new(trimmed_folder).join(SCREENSHOTS_FOLDER_NAME))
 }
 
-fn write_playback_screenshot(
-    screenshots_dir: &Path,
-    file_stem: Option<&str>,
-    data_url: &str,
-    timestamp: &str,
-) -> Result<PathBuf, String> {
-    let decoded = decode_image_data_url(data_url)?;
-    let stem = sanitize_screenshot_stem(file_stem.unwrap_or(DEFAULT_STEM));
-    let file_name = format!("{stem}_{timestamp}.{}", decoded.extension);
-
-    if Path::new(&file_name).components().count() != 1 {
-        return Err("Invalid screenshot file name.".to_string());
-    }
-
-    let file_path = unique_screenshot_path(&screenshots_dir.join(file_name));
-    if file_path.parent() != Some(screenshots_dir) {
-        return Err("Screenshot path escaped the screenshots folder.".to_string());
-    }
-
-    std::fs::write(&file_path, decoded.bytes)
-        .map_err(|error| format!("Could not write the screenshot: {error}"))?;
-
-    Ok(file_path)
-}
-
-#[derive(Debug)]
-struct DecodedScreenshot {
-    extension: &'static str,
-    bytes: Vec<u8>,
-}
-
-fn decode_image_data_url(data_url: &str) -> Result<DecodedScreenshot, String> {
-    let trimmed_data_url = data_url.trim();
-    let (header, payload) = trimmed_data_url
-        .split_once(',')
-        .ok_or_else(|| "Screenshot data is not a valid image data URL.".to_string())?;
-
-    let normalized_header = header.to_ascii_lowercase();
-    let extension = if normalized_header.starts_with("data:image/png;base64") {
-        "png"
-    } else if normalized_header.starts_with("data:image/jpeg;base64")
-        || normalized_header.starts_with("data:image/jpg;base64")
-    {
-        "jpeg"
-    } else {
-        return Err("Screenshots must be PNG or JPEG.".to_string());
-    };
-
-    let bytes = STANDARD
-        .decode(payload.trim())
-        .map_err(|_| "Screenshot data could not be decoded.".to_string())?;
-
-    if bytes.is_empty() {
-        return Err("Screenshot data is empty.".to_string());
-    }
-
-    if bytes.len() > MAX_SCREENSHOT_BYTES {
-        return Err("Screenshot is too large to save.".to_string());
-    }
-
-    Ok(DecodedScreenshot { extension, bytes })
-}
-
 fn sanitize_screenshot_stem(input: &str) -> String {
     let mut sanitized = String::new();
     let mut last_was_separator = false;
@@ -274,12 +208,10 @@ fn unique_screenshot_path(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_image_data_url, sanitize_screenshot_stem, screenshots_dir, validate_recording_path,
-        validate_timestamp, write_playback_screenshot,
+        sanitize_screenshot_stem, screenshots_dir, unique_screenshot_path, validate_recording_path,
+        validate_timestamp,
     };
     use std::time::{SystemTime, UNIX_EPOCH};
-
-    const ONE_PIXEL_PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
     fn unique_temp_directory() -> std::path::PathBuf {
         let timestamp_nanos = SystemTime::now()
@@ -290,10 +222,6 @@ mod tests {
             "floorpov_screenshot_test_{}_{timestamp_nanos}",
             std::process::id()
         ))
-    }
-
-    fn png_data_url() -> String {
-        format!("data:image/png;base64,{ONE_PIXEL_PNG_BASE64}")
     }
 
     #[test]
@@ -312,20 +240,6 @@ mod tests {
     }
 
     #[test]
-    fn decodes_png_data_url() {
-        let decoded = decode_image_data_url(&png_data_url()).expect("png data url should decode");
-        assert_eq!(decoded.extension, "png");
-        assert!(!decoded.bytes.is_empty());
-    }
-
-    #[test]
-    fn rejects_non_image_data_url() {
-        let error = decode_image_data_url("data:text/plain;base64,YQ==")
-            .expect_err("non-image data url should fail");
-        assert!(error.contains("PNG or JPEG"));
-    }
-
-    #[test]
     fn sanitizes_path_traversal_stems() {
         assert_eq!(sanitize_screenshot_stem(".."), "screenshot");
         assert_eq!(sanitize_screenshot_stem("../evil"), "evil");
@@ -336,80 +250,17 @@ mod tests {
     }
 
     #[test]
-    fn writes_png_into_screenshots_folder() {
-        let temp_directory = unique_temp_directory();
-        let screenshots_dir = temp_directory.join("screenshots");
-        std::fs::create_dir_all(&screenshots_dir)
-            .expect("Failed to create temporary screenshots directory");
-
-        let saved_path = write_playback_screenshot(
-            &screenshots_dir,
-            Some("key_recording"),
-            &png_data_url(),
-            "20260101_120000_000",
-        )
-        .expect("Expected screenshot write to succeed");
-
-        assert_eq!(
-            saved_path.file_name().and_then(|name| name.to_str()),
-            Some("key_recording_20260101_120000_000.png")
-        );
-        assert_eq!(saved_path.parent(), Some(screenshots_dir.as_path()));
-        assert!(saved_path.is_file());
-
-        std::fs::remove_dir_all(&temp_directory)
-            .expect("Failed to remove temporary screenshots directory");
-    }
-
-    #[test]
-    fn writes_unique_path_when_file_already_exists() {
-        let temp_directory = unique_temp_directory();
-        let screenshots_dir = temp_directory.join("screenshots");
-        std::fs::create_dir_all(&screenshots_dir)
-            .expect("Failed to create temporary screenshots directory");
-
-        let first_path = write_playback_screenshot(
-            &screenshots_dir,
-            Some("key_recording"),
-            &png_data_url(),
-            "20260101_120000_000",
-        )
-        .expect("Expected first screenshot write to succeed");
-        let second_path = write_playback_screenshot(
-            &screenshots_dir,
-            Some("key_recording"),
-            &png_data_url(),
-            "20260101_120000_000",
-        )
-        .expect("Expected unique screenshot write to succeed");
-
-        assert_ne!(first_path, second_path);
-        assert!(second_path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.contains("_2.")));
-
-        std::fs::remove_dir_all(&temp_directory)
-            .expect("Failed to remove temporary screenshots directory");
-    }
-
-    #[test]
-    fn surfaces_write_failures() {
+    fn picks_unique_path_when_file_already_exists() {
         let temp_directory = unique_temp_directory();
         std::fs::create_dir_all(&temp_directory)
             .expect("Failed to create temporary screenshots directory");
-        let blocking_file = temp_directory.join("screenshots");
-        std::fs::write(&blocking_file, b"not-a-directory").expect("Failed to create blocking file");
+        let existing_path = temp_directory.join("key_recording.png");
+        std::fs::write(&existing_path, b"taken").expect("Failed to create existing screenshot");
 
-        let error = write_playback_screenshot(
-            &blocking_file,
-            Some("key_recording"),
-            &png_data_url(),
-            "20260101_120000_000",
-        )
-        .expect_err("writing into a file path should fail");
-
-        assert!(error.contains("Could not write the screenshot"));
+        assert_eq!(
+            unique_screenshot_path(&existing_path),
+            temp_directory.join("key_recording_2.png")
+        );
 
         std::fs::remove_dir_all(&temp_directory)
             .expect("Failed to remove temporary screenshots directory");
