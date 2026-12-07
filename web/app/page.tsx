@@ -37,8 +37,8 @@ const SHOWCASE_ITEMS: ShowcaseItem[] = [
   {
     title: "Count what happened in a pull",
     body:
-      "Log analysis reads the same combat log and shows how often each event happened and " +
-      "when. Deaths and Bloodlust are two of the things it tracks.",
+      "Log analysis shows how often each event in a recording happened and when, including " +
+      "deaths and Bloodlust.",
     screenshot: {
       src: "/screenshots/log-analysis.webp",
       alt: "Log analysis of an encounter with event counts and timestamps for deaths and Bloodlust",
@@ -156,9 +156,10 @@ function Hero() {
         </StaggerItem>
         <StaggerItem>
           <p className="mt-6 max-w-2xl text-pretty text-lg leading-8 text-neutral-400">
-            FloorPoV reads your combat log while it records. Deaths, Bloodlust, boss
-            encounters, and the markers you set with a hotkey show up on the video, and
-            clicking one takes you to that moment. It works for Mythic+, raids, and PvP.
+            FloorPoV uses your combat log to mark your recordings. Player deaths, Bloodlust,
+            boss encounters, and the markers you set with a hotkey appear on the video
+            timeline, and clicking one takes you to that moment. It works for Mythic+, raids,
+            and PvP.
           </p>
         </StaggerItem>
         <StaggerItem className="mt-8 flex flex-wrap items-center gap-3">

@@ -542,14 +542,14 @@ const FEATURES: FeatureItem[] = [
   {
     label: "Auto recording",
     title: "Recording starts on its own",
-    body: "FloorPoV watches the combat log and starts recording when Mythic+, raid, or PvP combat begins.",
+    body: "Turn on auto recording and FloorPoV starts recording when a Mythic+ key, raid boss pull, or PvP match begins.",
     icon: Circle,
     demo: () => <AutoRecordDemo />,
   },
   {
     label: "Combat log markers",
     title: "Markers from the combat log",
-    body: "Deaths, kills, interrupts, dispels, and boss encounters are marked on the timeline for you.",
+    body: "Player deaths, Bloodlust, and boss encounters are marked on the timeline for you.",
     icon: Swords,
     demo: () => <CombatMarkersDemo />,
   },
@@ -563,7 +563,7 @@ const FEATURES: FeatureItem[] = [
   {
     label: "Video and audio",
     title: "Hardware encoding and game audio",
-    body: "Recordings use your GPU encoder when there is one. Desktop and game audio come through WASAPI loopback if you turn it on.",
+    body: "Recordings use your GPU encoder when there is one. If you turn on system audio, you can record only WoW or your entire desktop.",
     icon: Video,
     demo: () => <VideoAudioDemo />,
   },
