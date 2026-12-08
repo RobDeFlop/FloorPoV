@@ -181,6 +181,8 @@ const SHORTCUTS = [
   { keys: "N", action: "Add a note" },
 ];
 
+const NOTICE_MS = 4000;
+
 const SURFACE_0 = "bg-[rgba(10,10,11,0.88)]";
 const SURFACE_1 = "bg-[rgba(14,14,16,0.9)]";
 const SURFACE_2 = "bg-[rgba(20,20,22,0.92)]";
@@ -447,7 +449,7 @@ function HeroMarker({ event, count }: { event: DemoEvent; count: number }) {
 
   const name = count > 1 ? `${count} ${FILTER_LABELS[event.type].toLowerCase()}` : EVENT_LIST_LABELS[event.type];
   const label = `${name} at ${formatTime(event.timestamp)}`;
-  const dimmed = isReached ? "" : "md:opacity-65";
+  const dimmed = isReached ? "" : "xl:opacity-65";
 
   return (
     <div
@@ -464,7 +466,7 @@ function HeroMarker({ event, count }: { event: DemoEvent; count: number }) {
           transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1], opacity: { duration: 0.7, ease: "easeIn" } }}
         />
       )}
-      <span className="md:hidden" role="img" aria-label={label}>
+      <span className="xl:hidden" role="img" aria-label={label}>
         <EventMarker type={event.type} />
       </span>
       <button
@@ -472,7 +474,7 @@ function HeroMarker({ event, count }: { event: DemoEvent; count: number }) {
         aria-label={label}
         title={label}
         onClick={() => sendDemoCommand({ action: "seek", timestamp: event.timestamp })}
-        className="group relative hidden size-6 items-center justify-center md:flex"
+        className="group relative hidden size-6 items-center justify-center xl:flex"
       >
         <EventMarker
           type={event.type}
@@ -542,8 +544,8 @@ export function HeroTimeline() {
       <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-white/10" />
       {/* Inset by half a marker so markers at either end stay flush with the track. */}
       <div className="absolute inset-x-2 inset-y-0">
-        {/* Below md there is no demo to follow, so the timeline shows no position. */}
-        <div className="absolute inset-0 overflow-x-clip [overflow-clip-margin:2px] max-md:hidden" aria-hidden="true">
+        {/* Below xl there is no demo to follow, so the timeline shows no position. */}
+        <div className="absolute inset-0 overflow-x-clip [overflow-clip-margin:2px] max-xl:hidden" aria-hidden="true">
           <div
             ref={fillRef}
             className="absolute inset-x-0 top-1/2 -mt-0.5 h-1 origin-left bg-emerald-300/60 will-change-transform"
@@ -567,13 +569,11 @@ export function HeroTimeline() {
 }
 
 export function HeroEventChip({ type, children }: { type: DemoEventType; children: ReactNode }) {
-  const chip =
-    "items-center gap-1.5 whitespace-nowrap rounded-sm border border-white/15 bg-white/5 px-1.5 " +
-    "align-baseline text-base leading-7 text-neutral-100";
+  const chip = "items-center gap-1 whitespace-nowrap rounded-sm align-baseline leading-7 text-neutral-100";
   const first = RECORDED_EVENTS.find((event) => event.type === type);
   return (
     <>
-      <span className={`inline-flex md:hidden ${chip}`}>
+      <span className={`inline-flex xl:hidden ${chip}`}>
         <EventMarker type={type} />
         {children}
       </span>
@@ -583,7 +583,7 @@ export function HeroEventChip({ type, children }: { type: DemoEventType; childre
         onClick={() =>
           sendDemoCommand(first ? { action: "seek", timestamp: first.timestamp } : { action: "mark" })
         }
-        className={`hidden cursor-pointer transition-colors hover:border-emerald-300/60 hover:bg-emerald-500/15 active:scale-[0.98] md:inline-flex ${chip}`}
+        className={`hidden cursor-pointer underline decoration-neutral-500 decoration-dotted underline-offset-4 transition-colors hover:text-emerald-200 hover:decoration-emerald-300 active:scale-[0.98] xl:inline-flex ${chip}`}
       >
         <EventMarker type={type} />
         {children}
@@ -624,6 +624,13 @@ export function AppDemo() {
   const [hoveredEvent, setHoveredEvent] = useState<DemoEvent | null>(null);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [showShortcutHelp, setShowShortcutHelp] = useState(false);
+  // Controls that need the desktop app say what they do there.
+  const [appOnlyNotice, setAppOnlyNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!appOnlyNotice) return;
+    const timeoutId = window.setTimeout(() => setAppOnlyNotice(null), NOTICE_MS);
+    return () => window.clearTimeout(timeoutId);
+  }, [appOnlyNotice]);
 
   const isPlaying = playMode === "playing" || (playMode === "auto" && !prefersReducedMotion);
   const effectivelyPlaying =
@@ -748,6 +755,33 @@ export function AppDemo() {
     keyEvent.preventDefault();
     keyEvent.stopPropagation();
     setVolume(Math.min(1, Math.max(0, nextVolumes[keyEvent.key])));
+  }
+
+  function handleTimelineKeyDown(keyEvent: KeyboardEvent<HTMLDivElement>) {
+    // The event markers sit inside the slider and keep their own keys.
+    if (keyEvent.target !== keyEvent.currentTarget) return;
+    if (keyEvent.ctrlKey || keyEvent.metaKey || keyEvent.altKey) return;
+    const time = playbackTime.get();
+    const nextTimes: Record<string, number> = {
+      ArrowLeft: time - 5,
+      ArrowDown: time - 5,
+      ArrowRight: time + 5,
+      ArrowUp: time + 5,
+      Home: 0,
+      End: DURATION_SECONDS,
+    };
+    if (!(keyEvent.key in nextTimes)) return;
+    keyEvent.preventDefault();
+    keyEvent.stopPropagation();
+    seek(nextTimes[keyEvent.key]);
+  }
+
+  // Focus goes back to the button that opened the popup, because the popup's content unmounts.
+  function handlePopupKeyDown(keyEvent: KeyboardEvent<HTMLDivElement>, close: () => void) {
+    if (keyEvent.key !== "Escape") return;
+    keyEvent.preventDefault();
+    close();
+    keyEvent.currentTarget.querySelector("button")?.focus();
   }
 
   function handleKeyDown(keyEvent: KeyboardEvent<HTMLDivElement>) {
@@ -962,6 +996,13 @@ export function AppDemo() {
                               </div>
                             </div>
 
+                            <p
+                              role="status"
+                              className={appOnlyNotice ? "absolute bottom-16 right-4 rounded-sm border border-amber-300/30 bg-neutral-900 px-3 py-2 text-xs text-amber-200" : "sr-only"}
+                            >
+                              {appOnlyNotice}
+                            </p>
+
                             <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-neutral-950/95 via-neutral-950/70 to-transparent p-4">
                               <div className="flex flex-row items-center gap-3">
                                 <div className="flex shrink-0 items-center gap-3">
@@ -1017,6 +1058,7 @@ export function AppDemo() {
                                       seekFromPointer(pointerEvent);
                                     }
                                   }}
+                                  onKeyDown={handleTimelineKeyDown}
                                   tabIndex={0}
                                   role="slider"
                                   aria-label="Timeline"
@@ -1037,7 +1079,7 @@ export function AppDemo() {
                                       onClick={() => seekToEvent(event.timestamp)}
                                       onMouseEnter={() => setHoveredEvent(event)}
                                       onMouseLeave={() => setHoveredEvent(null)}
-                                      aria-label={`Seek to ${event.type} at ${formatTime(event.timestamp)}`}
+                                      aria-label={`Seek to ${EVENT_LIST_LABELS[event.type]} at ${formatTime(event.timestamp)}`}
                                     >
                                       <EventMarker type={event.type} />
                                     </button>
@@ -1066,10 +1108,16 @@ export function AppDemo() {
                                   <ControlIconButton label="Add note (N)" onClick={() => addEvent("note")}>
                                     <StickyNote className="h-5 w-5" />
                                   </ControlIconButton>
-                                  <ControlIconButton label="Import combat log">
+                                  <ControlIconButton
+                                    label="Import combat log"
+                                    onClick={() => setAppOnlyNotice("In the app, this adds markers from a combat log file to the recording.")}
+                                  >
                                     <FileInput className="h-5 w-5" />
                                   </ControlIconButton>
-                                  <div className="relative">
+                                  <div
+                                    className="relative"
+                                    onKeyDown={(keyEvent) => handlePopupKeyDown(keyEvent, () => setShowSpeedMenu(false))}
+                                  >
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -1091,7 +1139,9 @@ export function AppDemo() {
                                             type="button"
                                             role="menuitemradio"
                                             aria-checked={rate === playbackRate}
-                                            onClick={() => {
+                                            onClick={(clickEvent) => {
+                                              const trigger = clickEvent.currentTarget.parentElement?.previousElementSibling;
+                                              if (trigger instanceof HTMLElement) trigger.focus();
                                               setPlaybackRate(rate);
                                               setShowSpeedMenu(false);
                                             }}
@@ -1105,10 +1155,16 @@ export function AppDemo() {
                                       </div>
                                     )}
                                   </div>
-                                  <ControlIconButton label="Save screenshot">
+                                  <ControlIconButton
+                                    label="Save screenshot"
+                                    onClick={() => setAppOnlyNotice("In the app, this saves the current frame to your output folder.")}
+                                  >
                                     <Camera className="h-5 w-5" />
                                   </ControlIconButton>
-                                  <div className="relative">
+                                  <div
+                                    className="relative"
+                                    onKeyDown={(keyEvent) => handlePopupKeyDown(keyEvent, () => setShowShortcutHelp(false))}
+                                  >
                                     <ControlIconButton
                                       label="Keyboard shortcuts"
                                       onClick={() => {
@@ -1136,10 +1192,10 @@ export function AppDemo() {
                                       </div>
                                     )}
                                   </div>
-                                  <ControlIconButton label="Event list">
-                                    <ListVideo className="h-5 w-5" />
-                                  </ControlIconButton>
-                                  <ControlIconButton label="Full screen">
+                                  <ControlIconButton
+                                    label="Full screen"
+                                    onClick={() => setAppOnlyNotice("In the app, this plays the recording in full screen.")}
+                                  >
                                     <Maximize className="h-5 w-5" />
                                   </ControlIconButton>
                                 </div>

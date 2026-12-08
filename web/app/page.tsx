@@ -142,17 +142,18 @@ function Header() {
 function Hero() {
   return (
     <section id="top" className="px-6 pt-10 sm:pt-14">
-      <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-2 lg:gap-x-14">
+      <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-2 lg:gap-x-14 xl:grid-cols-[minmax(0,1fr)_max-content]">
         <div>
-          <h1 className="text-4xl font-semibold tracking-tight text-neutral-100 sm:text-6xl lg:text-5xl xl:text-6xl">
+          <h1 className="text-[length:clamp(1.75rem,8.4vw,2.25rem)]/[1.11] font-semibold tracking-tight text-neutral-100 sm:text-6xl lg:text-5xl xl:text-6xl">
             <span className="block">Record</span>{" "}
             <span className="block">World of Warcraft</span>{" "}
             <span className="block">with the combat log</span>{" "}
             <span className="block">on the timeline</span>
           </h1>
         </div>
-        <div className="flex flex-col justify-between gap-8 lg:pb-1">
-          <p className="max-w-2xl text-pretty text-lg leading-10 text-neutral-400">
+        {/* From xl the button row sets this column's width, and the paragraph fills it. */}
+        <div className="flex flex-col justify-between gap-6 lg:pb-1">
+          <p className="max-w-xl text-pretty text-base leading-8 text-neutral-400 xl:w-0 xl:min-w-full xl:max-w-none xl:text-justify">
             FloorPoV uses your combat log to mark your recordings.{" "}
             <HeroEventChip type="death">Player deaths</HeroEventChip>,{" "}
             <HeroEventChip type="bloodlust">Bloodlust</HeroEventChip>,{" "}
@@ -161,7 +162,7 @@ function Hero() {
             the video timeline, and clicking one takes you to that moment. It works for Mythic+,
             raids, and PvP.
           </p>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 xl:justify-between">
             <DownloadButton />
             <GitHubLink />
             <p className="flex items-center gap-2 text-sm text-neutral-400">
@@ -175,13 +176,14 @@ function Hero() {
         </div>
       </div>
       <div className="mx-auto mt-8 max-w-7xl">
-        <div id="app-demo" className="hidden md:block">
+        {/* The demo is a scaled desktop window, too small to read or click below xl. */}
+        <div id="app-demo" className="hidden xl:block">
           <AppDemo />
           <p className="mt-4 text-center text-sm text-neutral-400">
             Try it: click an event or the timeline, switch tabs, or press M to add a marker.
           </p>
         </div>
-        <div className="md:hidden">
+        <div className="xl:hidden">
           <ScreenshotFrame screenshot={VIDEO_ANALYSIS} priority sizes="100vw" />
         </div>
       </div>

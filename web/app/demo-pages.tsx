@@ -28,7 +28,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 // Mockups of the desktop app's Home, game mode, Settings, and Upload pages. Class names and
 // copy follow those components. The sessions and the account are sample data.
@@ -301,6 +301,35 @@ export function SessionsView({ mode, onOpenFootage }: {
   const [deletedIds, setDeletedIds] = useState<string[]>([]);
   const [pendingDelete, setPendingDelete] = useState<Session | null>(null);
   const { notice, open } = useOpenSession(onOpenFootage);
+  const refreshRef = useRef<HTMLButtonElement>(null);
+  const deleteTriggerRef = useRef<HTMLElement | null>(null);
+
+  function requestDelete(session: Session) {
+    deleteTriggerRef.current = document.activeElement as HTMLElement | null;
+    setPendingDelete(session);
+  }
+
+  function cancelDelete() {
+    setPendingDelete(null);
+    deleteTriggerRef.current?.focus();
+  }
+
+  // The deleted row takes its button with it, so focus moves to Refresh, which brings it back.
+  function confirmDelete(session: Session) {
+    setDeletedIds((ids) => [...ids, session.id]);
+    setPendingDelete(null);
+    refreshRef.current?.focus();
+  }
+
+  function handleDialogKeyDown(keyEvent: React.KeyboardEvent<HTMLDivElement>) {
+    if (keyEvent.key === "Escape") cancelDelete();
+    if (keyEvent.key !== "Tab") return;
+    keyEvent.preventDefault();
+    const buttons = [...keyEvent.currentTarget.querySelectorAll("button")];
+    const step = keyEvent.shiftKey ? -1 : 1;
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    buttons[(current + step + buttons.length) % buttons.length]?.focus();
+  }
 
   const modeSessions = SESSIONS.filter((session) => session.mode === mode && !deletedIds.includes(session.id));
   const matches = modeSessions.filter(
@@ -323,7 +352,7 @@ export function SessionsView({ mode, onOpenFootage }: {
               Session filters
             </p>
             {/* Refresh also brings deleted samples back, so the demo can be replayed. */}
-            <button type="button" onClick={() => setDeletedIds([])} className={SMALL_BUTTON}>
+            <button ref={refreshRef} type="button" onClick={() => setDeletedIds([])} className={SMALL_BUTTON}>
               <RefreshCw className="h-3.5 w-3.5" />
               Refresh
             </button>
@@ -350,7 +379,7 @@ export function SessionsView({ mode, onOpenFootage }: {
             <AnimatePresence initial={false}>
               {matches.map((session) => (
                 <motion.li key={session.id} exit={{ opacity: 0, x: -24 }}>
-                  <SessionRow session={session} onOpen={() => open(session)} onDelete={() => setPendingDelete(session)} />
+                  <SessionRow session={session} onOpen={() => open(session)} onDelete={() => requestDelete(session)} />
                 </motion.li>
               ))}
             </AnimatePresence>
@@ -360,23 +389,22 @@ export function SessionsView({ mode, onOpenFootage }: {
       {pendingDelete && (
         <div
           className="absolute inset-0 z-10 flex items-center justify-center bg-black/70"
-          onKeyDown={(keyEvent) => {
-            if (keyEvent.key === "Escape") setPendingDelete(null);
+          onKeyDown={handleDialogKeyDown}
+          // A click on the backdrop would otherwise take focus, and the keys, out of the dialog.
+          onMouseDown={(mouseEvent) => {
+            if (mouseEvent.target === mouseEvent.currentTarget) mouseEvent.preventDefault();
           }}
         >
-          <div role="alertdialog" aria-label="Delete recording?" className="w-[26rem] rounded-sm border border-white/15 bg-neutral-900 p-4">
+          <div role="alertdialog" aria-modal="true" aria-label="Delete recording?" className="w-[26rem] rounded-sm border border-white/15 bg-neutral-900 p-4">
             <p className="text-sm font-semibold text-neutral-100">Delete recording?</p>
             <p className="mt-2 text-sm text-neutral-400">
               This will permanently delete <span className="font-medium text-neutral-100">{sessionTitle(pendingDelete)}</span>. This action cannot be undone.
             </p>
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" autoFocus onClick={() => setPendingDelete(null)} className={BUTTON_SECONDARY}>Cancel</button>
+              <button type="button" autoFocus onClick={cancelDelete} className={BUTTON_SECONDARY}>Cancel</button>
               <button
                 type="button"
-                onClick={() => {
-                  setDeletedIds((ids) => [...ids, pendingDelete.id]);
-                  setPendingDelete(null);
-                }}
+                onClick={() => confirmDelete(pendingDelete)}
                 className={BUTTON_DANGER}
               >
                 Delete
