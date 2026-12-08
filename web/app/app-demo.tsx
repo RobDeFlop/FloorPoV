@@ -388,19 +388,19 @@ const EventListItems = memo(function EventListItems({ events, playbackTime, onSe
 });
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+// From md to xl the hero timeline is shown without the demo. Matches the classes that show each.
+const TIMELINE_ONLY_QUERY = "(min-width: 48rem) and (not (min-width: 80rem))";
 
-function subscribeToReducedMotion(onChange: () => void) {
-  const query = window.matchMedia(REDUCED_MOTION_QUERY);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-
-// Motion's useReducedMotion already knows the preference during hydration, which the static
-// HTML cannot. This reports false until hydration is done, so the play button matches.
-function useHydratedReducedMotion(): boolean {
+// Reports false until hydration is done, because the static HTML cannot know the answer. Motion's
+// useReducedMotion knows it earlier, which made the play button differ from that HTML.
+function useHydratedMediaQuery(query: string): boolean {
   return useSyncExternalStore(
-    subscribeToReducedMotion,
-    () => window.matchMedia(REDUCED_MOTION_QUERY).matches,
+    (onChange) => {
+      const mediaQuery = window.matchMedia(query);
+      mediaQuery.addEventListener("change", onChange);
+      return () => mediaQuery.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(query).matches,
     () => false,
   );
 }
@@ -449,7 +449,7 @@ function HeroMarker({ event, count }: { event: DemoEvent; count: number }) {
 
   const name = count > 1 ? `${count} ${FILTER_LABELS[event.type].toLowerCase()}` : EVENT_LIST_LABELS[event.type];
   const label = `${name} at ${formatTime(event.timestamp)}`;
-  const dimmed = isReached ? "" : "xl:opacity-65";
+  const dimmed = isReached ? "" : "md:opacity-65";
 
   return (
     <div
@@ -544,8 +544,8 @@ export function HeroTimeline() {
       <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-white/10" />
       {/* Inset by half a marker so markers at either end stay flush with the track. */}
       <div className="absolute inset-x-2 inset-y-0">
-        {/* Below xl there is no demo to follow, so the timeline shows no position. */}
-        <div className="absolute inset-0 overflow-x-clip [overflow-clip-margin:2px] max-xl:hidden" aria-hidden="true">
+        {/* Phones show a still timeline with no position. */}
+        <div className="absolute inset-0 overflow-x-clip [overflow-clip-margin:2px] max-md:hidden" aria-hidden="true">
           <div
             ref={fillRef}
             className="absolute inset-x-0 top-1/2 -mt-0.5 h-1 origin-left bg-emerald-300/60 will-change-transform"
@@ -595,7 +595,8 @@ export function HeroEventChip({ type, children }: { type: DemoEventType; childre
 export function AppDemo() {
   const frameRef = useRef<HTMLDivElement>(null);
   const isInView = useInView(frameRef, { amount: "some" });
-  const prefersReducedMotion = useHydratedReducedMotion();
+  const prefersReducedMotion = useHydratedMediaQuery(REDUCED_MOTION_QUERY);
+  const isTimelineOnly = useHydratedMediaQuery(TIMELINE_ONLY_QUERY);
 
   // Playback time lives in a motion value so the seek bar moves every frame without
   // re-rendering the whole app copy. React state only follows the displayed whole second.
@@ -633,8 +634,9 @@ export function AppDemo() {
   }, [appOnlyNotice]);
 
   const isPlaying = playMode === "playing" || (playMode === "auto" && !prefersReducedMotion);
-  const effectivelyPlaying =
-    isPlaying && isInView && showsAnalysis && activeTab === "video-analysis";
+  const effectivelyPlaying = isTimelineOnly
+    ? !prefersReducedMotion
+    : isPlaying && isInView && showsAnalysis && activeTab === "video-analysis";
 
   const allEvents = useMemo(
     () => [...RECORDED_EVENTS, ...addedEvents].sort((a, b) => a.timestamp - b.timestamp),
