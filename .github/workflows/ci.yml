@@ -39,6 +39,9 @@ jobs:
 
   rust:
     runs-on: windows-latest
+    env:
+      # CI never attaches a debugger, so skip the cost of generating debug info.
+      CARGO_PROFILE_DEV_DEBUG: 0
     defaults:
       run:
         working-directory: src-tauri
@@ -54,6 +57,8 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # Pull requests restore the main cache. Their own copies would crowd it out.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
         run: cargo fmt --check
