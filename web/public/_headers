@@ -1,0 +1,10 @@
+# Next.js puts a content hash in these file names, so a changed file gets a new URL.
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# These names stay the same when the picture changes, so keep the lifetime short.
+/screenshots/*
+  Cache-Control: public, max-age=86400
+
+/floorpov-icon.png
+  Cache-Control: public, max-age=86400

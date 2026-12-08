@@ -79,13 +79,18 @@ function ScreenshotFrame({ screenshot, priority = false, sizes }: {
 }) {
   return (
     <div className="overflow-hidden rounded-md bg-surface shadow-surface">
-      <Image
+      {/* The static export cannot resize images, so each screenshot ships an 800px copy. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
         src={screenshot.src}
+        srcSet={`${screenshot.src.replace(".webp", "-800.webp")} 800w, ${screenshot.src} 1600w`}
+        sizes={sizes}
         alt={screenshot.alt}
         width={1600}
         height={1000}
-        priority={priority}
-        sizes={sizes}
+        loading={priority ? "eager" : "lazy"}
+        fetchPriority={priority ? "high" : "auto"}
+        decoding="async"
         className="h-auto w-full"
       />
     </div>
