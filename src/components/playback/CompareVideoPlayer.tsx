@@ -351,7 +351,7 @@ export function CompareVideoPlayer() {
                 <p className="min-w-0 truncate text-xs text-neutral-200" title={slot.title}>
                   {slot.title}
                 </p>
-                <span className="shrink-0 font-mono text-[11px] text-neutral-400">
+                <span className="shrink-0 text-xs text-neutral-400">
                   {formatTime(slotState.currentTime)} / {formatTime(slotState.duration)}
                 </span>
               </div>
@@ -449,7 +449,7 @@ export function CompareVideoPlayer() {
               <SkipForward className="h-5 w-5" />
             </ControlIconButton>
 
-            <span className="font-mono text-xs text-white">
+            <span className="text-xs text-white">
               {formatTime(sharedTime)} / {formatTime(sharedDuration)}
             </span>
           </div>
@@ -464,7 +464,7 @@ export function CompareVideoPlayer() {
               />
             </div>
           ) : (
-            <p className="text-[11px] text-neutral-400 md:min-w-0 md:flex-1">
+            <p className="text-xs text-neutral-400 md:min-w-0 md:flex-1">
               Dual seek is on. Scrub each recording with its own timeline.
             </p>
           )}

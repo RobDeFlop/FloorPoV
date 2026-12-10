@@ -185,7 +185,7 @@ export function ImportCombatLogControl() {
           >
             <h3
               id="import-combat-log-title"
-              className="text-sm font-semibold uppercase tracking-[0.11em] text-neutral-100"
+              className="text-base font-semibold text-neutral-100"
             >
               Import combat log
             </h3>

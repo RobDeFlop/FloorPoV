@@ -21,6 +21,7 @@ import {
   StartWclUploadPayload,
   useWclUpload,
 } from "../../contexts/WclUploadContext";
+import { PageHeader } from "../app/PageHeader";
 import { useSettings } from "../../contexts/SettingsContext";
 import { getErrorMessage } from "../../services/tauri";
 import { SettingsSection } from "../settings/SettingsSection";
@@ -757,17 +758,11 @@ export function WarcraftLogsUploadPage() {
 
   return (
     <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden bg-(--surface-0)">
-      <div className="flex shrink-0 items-center gap-4 border-b border-white/10 bg-(--surface-1) px-4 py-4 md:px-6">
-        <div>
-          <h1 className="inline-flex items-center gap-2 text-lg font-semibold text-neutral-100">
-            <UploadCloud className="h-4 w-4 text-neutral-300" />
-            WarcraftLogs upload
-          </h1>
-          <p className="text-xs uppercase tracking-[0.12em] text-neutral-500">
-            Upload combat logs to WarcraftLogs or upload live as you play.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        icon={UploadCloud}
+        title="WarcraftLogs upload"
+        description="Upload combat logs to WarcraftLogs or upload live as you play."
+      />
 
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 pb-10 [scrollbar-gutter:stable] md:px-6">
         <div className="w-full space-y-4">
@@ -839,7 +834,7 @@ export function WarcraftLogsUploadPage() {
                     </span>
                   )}
                   {loginFeedback && (
-                    <span className={isAuthenticated ? "mt-0.5 block text-[11px] opacity-90" : ""}>
+                    <span className={isAuthenticated ? "mt-0.5 block text-xs opacity-90" : ""}>
                       {loginFeedback.message}
                     </span>
                   )}
@@ -904,7 +899,7 @@ export function WarcraftLogsUploadPage() {
               savedLoginEmail &&
               email.trim().length > 0 &&
               !hasSavedCredentialsForCurrentEmail && (
-                <p className="mt-2 text-xs text-neutral-500">
+                <p className="mt-2 text-xs text-neutral-400">
                   Saved login is for {savedLoginEmail}. Enter password for this account or switch
                   back to use saved login.
                 </p>
@@ -977,7 +972,7 @@ export function WarcraftLogsUploadPage() {
                     {isLoadingGuilds ? "Loading guilds..." : "Refresh guilds"}
                   </Button>
                 </div>
-                <p className="mt-2 text-xs text-neutral-500">
+                <p className="mt-2 text-xs text-neutral-400">
                   Guilds load automatically when saved login matches the current email. Use refresh
                   after changing credentials. You can keep "No guild" for personal uploads.
                 </p>
@@ -1038,7 +1033,7 @@ export function WarcraftLogsUploadPage() {
                   />
                   <span>
                     <span className="block font-medium text-neutral-200">Include existing contents in live upload</span>
-                    <span className="block text-neutral-500">Upload existing entries from the latest WoW log before waiting for new entries.</span>
+                    <span className="block text-neutral-400">Upload existing entries from the latest WoW log before waiting for new entries.</span>
                   </span>
                 </label>
                 <div className="flex flex-wrap gap-2">
@@ -1063,7 +1058,7 @@ export function WarcraftLogsUploadPage() {
 
               <div className="rounded-sm border border-white/10 bg-black/20 p-3">
                 <div className="space-y-3">
-                  <p className="text-xs font-semibold uppercase tracking-[0.12em] text-neutral-400">
+                  <p className="text-xs font-medium text-neutral-400">
                     Upload status
                   </p>
                   <div
@@ -1085,7 +1080,7 @@ export function WarcraftLogsUploadPage() {
                     <span className="text-neutral-300" role="status" aria-live="polite">
                       {progressStatus ?? "Idle"}
                     </span>
-                    <span className="font-mono text-neutral-400">{progressPercent}%</span>
+                    <span className="text-neutral-400">{progressPercent}%</span>
                   </div>
 
                   {errorMessage && (
@@ -1168,7 +1163,7 @@ export function WarcraftLogsUploadPage() {
               {isConsoleExpanded && (
                 <div className="max-h-72 overflow-y-auto rounded-sm border border-white/10 bg-black/20 p-3 font-mono text-xs text-neutral-300">
                   {progressLines.length === 0 ? (
-                    <p className="text-neutral-500">Upload activity logs will appear here.</p>
+                    <p className="text-neutral-400">Upload activity logs will appear here.</p>
                   ) : (
                     progressLines.map((line, index) => (
                       <p key={`${line}-${index}`} className="leading-relaxed">

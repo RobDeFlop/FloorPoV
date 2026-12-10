@@ -19,6 +19,7 @@ import {
   Volume2,
   XCircle,
 } from "lucide-react";
+import { PageHeader } from "../app/PageHeader";
 import { useRecording } from "../../contexts/RecordingContext";
 import { useSettings } from "../../contexts/SettingsContext";
 import { installAvailableAppUpdate } from "../../services/app-updater";
@@ -165,33 +166,35 @@ function SettingsGroup({
         open ? "border-emerald-300/25" : "border-white/10"
       }`}
     >
-      <button
-        type="button"
-        aria-controls={contentId}
-        aria-expanded={open}
-        onClick={() => onOpenChange(!open)}
-        className={`flex min-h-16 w-full cursor-pointer items-center gap-3 border-l-2 border-transparent px-4 py-3 text-left hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-300/60 ${
-          open ? "border-l-emerald-300/70 bg-white/[0.04]" : ""
-        }`}
-      >
-        <span
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-white/5 text-neutral-300 ${
-            open ? "bg-emerald-300/10 text-emerald-200" : ""
+      <h2>
+        <button
+          type="button"
+          aria-controls={contentId}
+          aria-expanded={open}
+          onClick={() => onOpenChange(!open)}
+          className={`flex min-h-16 w-full cursor-pointer items-center gap-3 border-l-2 border-transparent px-4 py-3 text-left hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-300/60 ${
+            open ? "border-l-emerald-300/70 bg-white/[0.04]" : ""
           }`}
         >
-          {icon}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm font-semibold text-neutral-100">{title}</span>
-          <span className="mt-0.5 block text-xs text-neutral-500">{description}</span>
-        </span>
-        <ChevronDown
-          className={`h-4 w-4 shrink-0 text-neutral-400 transition-transform duration-150 motion-reduce:transition-none ${
-            open ? "rotate-180 text-emerald-200" : ""
-          }`}
-          aria-hidden="true"
-        />
-      </button>
+          <span
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-white/5 text-neutral-300 ${
+              open ? "bg-emerald-300/10 text-emerald-200" : ""
+            }`}
+          >
+            {icon}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-base font-semibold text-neutral-100">{title}</span>
+            <span className="mt-0.5 block text-xs text-neutral-400">{description}</span>
+          </span>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-neutral-400 transition-transform duration-150 motion-reduce:transition-none ${
+              open ? "rotate-180 text-emerald-200" : ""
+            }`}
+            aria-hidden="true"
+          />
+        </button>
+      </h2>
       <div
         id={contentId}
         hidden={!open}
@@ -602,25 +605,23 @@ export function Settings({
         className="m-0 flex min-h-0 flex-1 flex-col border-0 p-0"
         aria-label="Recording settings"
       >
-        <div className="flex shrink-0 flex-wrap items-center gap-4 border-b border-white/10 bg-(--surface-1) px-4 py-4 md:px-6">
-          <div>
-            <h1 className="inline-flex items-center gap-2 text-lg font-semibold text-neutral-100">
-              <Settings2 className="h-4 w-4 text-neutral-300" aria-hidden="true" />
-              Settings
-            </h1>
-            <p className="mt-1 text-sm text-neutral-400">Choose your recording settings.</p>
-          </div>
-          {(isRecording || hasChanges) && (
-            <div
-              className="ml-auto inline-flex items-center gap-2 rounded-sm border border-amber-300/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200"
-              role="status"
-              aria-live="polite"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-300" aria-hidden="true" />
-              {isRecording ? "Settings locked while recording" : "Unsaved changes"}
-            </div>
-          )}
-        </div>
+        <PageHeader
+          icon={Settings2}
+          title="Settings"
+          description="Choose your recording settings."
+          action={
+            (isRecording || hasChanges) && (
+              <div
+                className="inline-flex items-center gap-2 rounded-sm border border-amber-300/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-300" aria-hidden="true" />
+                {isRecording ? "Settings locked while recording" : "Unsaved changes"}
+              </div>
+            )
+          }
+        />
 
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 pb-10 [scrollbar-gutter:stable] md:px-6">
           <div className="w-full space-y-4">
@@ -639,8 +640,7 @@ export function Settings({
               >
             <div className="space-y-4">
               <div>
-                <label htmlFor={FIELD_IDS.captureSource} className="mb-2 inline-flex items-center gap-1.5 text-sm text-neutral-300">
-                  <AppWindow className="h-3.5 w-3.5" />
+                <label htmlFor={FIELD_IDS.captureSource} className="mb-2 block text-sm text-neutral-300">
                   Capture source
                 </label>
                 <SettingsSelect
@@ -723,15 +723,11 @@ export function Settings({
                   )}
                 </div>
               )}
-
-              {formData.captureSource === "monitor" && (
-                <p className="text-sm text-neutral-300">Records your primary monitor via desktop duplication.</p>
-              )}
             </div>
           </SettingsSection>
 
               <SettingsSection
-                title="Video & audio"
+                title="Video"
                 icon={<Video className="h-4 w-4" aria-hidden="true" />}
                 embedded
               >
@@ -776,16 +772,12 @@ export function Settings({
             </div>
           </SettingsSection>
 
-          <div className="mt-5 border-t border-white/10 pt-4">
-            <div className="mb-3 flex items-center gap-2 text-sm font-medium text-neutral-200">
-              <Volume2 className="h-4 w-4 text-neutral-400" aria-hidden="true" />
-              Audio
-            </div>
+          <SettingsSection
+                title="Audio"
+                icon={<Volume2 className="h-4 w-4" aria-hidden="true" />}
+                embedded
+              >
             <div className="space-y-4">
-              <p className="text-sm text-neutral-400">
-                WoW only keeps Discord and the browser out of the VOD.
-              </p>
-
               <SettingsToggleField
                 id={FIELD_IDS.enableSystemAudio}
                 checked={formData.enableSystemAudio}
@@ -800,8 +792,8 @@ export function Settings({
 
               {formData.enableSystemAudio && (
                 <div>
-                  <label htmlFor={FIELD_IDS.audioCaptureMode} className="mb-1 block text-sm text-neutral-200">
-                    Capture source
+                  <label htmlFor={FIELD_IDS.audioCaptureMode} className="mb-2 block text-sm text-neutral-300">
+                    Audio source
                   </label>
                   <SettingsSelect
                     id={FIELD_IDS.audioCaptureMode}
@@ -812,11 +804,15 @@ export function Settings({
                         setFormData({ ...formData, audioCaptureMode: nextValue });
                       }
                     }}
+                    ariaDescribedBy="settings-audio-source-help"
                   />
+                  <p id="settings-audio-source-help" className="mt-1 text-xs text-neutral-400">
+                    WoW only keeps Discord and the browser out of the VOD.
+                  </p>
                 </div>
               )}
             </div>
-          </div>
+              </SettingsSection>
             </SettingsGroup>
 
             <SettingsGroup
@@ -843,7 +839,7 @@ export function Settings({
                 <div className="mt-3 rounded-sm border border-white/10 bg-black/20 p-3">
                   <div className="mb-2 flex items-center justify-between text-xs text-neutral-300">
                     <span>Current usage</span>
-                    <span className="font-mono text-neutral-200">
+                    <span className="text-neutral-200">
                       {formatBytes(folderSize)} / {formData.maxStorageGB} GB ({usagePercentage.toFixed(0)}%)
                     </span>
                   </div>
@@ -1107,11 +1103,11 @@ export function Settings({
             </div>
           </SettingsSection>
 
-          <section>
-            <div className="flex items-center gap-2 text-sm font-semibold text-neutral-200">
+          <section className="border-t border-white/10 pt-5">
+            <div className="flex items-center gap-2 text-sm font-semibold text-neutral-100">
               <AlertTriangle className="h-4 w-4 text-neutral-400" aria-hidden="true" />
-              <h2 className="flex-1">Advanced & troubleshooting</h2>
-              <span className="text-xs font-normal text-neutral-500">Optional</span>
+              <h3 className="flex-1">Advanced & troubleshooting</h3>
+              <span className="text-xs font-normal text-neutral-400">Optional</span>
             </div>
             <div className="mt-3 space-y-4">
               <div>
@@ -1167,7 +1163,7 @@ export function Settings({
                 Recording folder set, but the app can't access it.
               </span>
             ) : (
-              <span className={`text-xs ${hasChanges ? "text-amber-200" : "text-neutral-500"}`}>
+              <span className={`text-xs ${hasChanges ? "text-amber-200" : "text-neutral-400"}`}>
                 {isSaving ? "Saving changes…" : hasChanges ? "Changes are not saved" : "All changes saved"}
               </span>
             )}

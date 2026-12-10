@@ -116,10 +116,10 @@ export function EventTypeFilter({ types = DEFAULT_EVENT_TYPE_FILTERS }: EventTyp
             type="button"
             aria-pressed={isVisible}
             onClick={() => toggleEventTypeVisibility(type)}
-            className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs transition-colors ${
               isVisible
                 ? "border-white/20 bg-black/20 text-neutral-200"
-                : "border-white/10 bg-transparent text-neutral-500"
+                : "border-white/10 bg-transparent text-neutral-400"
             }`}
           >
             <EventMarker type={type} variant="compact" className={isVisible ? undefined : "opacity-40"} />
