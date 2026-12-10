@@ -228,7 +228,7 @@ export function GameModeRecordingsBrowser({
             type="button"
             onClick={() => setIsFiltersOpen((open) => !open)}
             aria-expanded={isFiltersOpen}
-            className="inline-flex min-h-7 items-center gap-2 text-xs font-medium uppercase tracking-[0.09em] text-neutral-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60 md:pointer-events-none"
+            className="inline-flex min-h-7 items-center gap-2 text-sm font-semibold text-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60 md:pointer-events-none"
           >
             <Film className="h-3.5 w-3.5 text-neutral-400" aria-hidden="true" />
             Session filters
@@ -250,10 +250,10 @@ export function GameModeRecordingsBrowser({
           </button>
         </div>
         <div
-          className={`${isFiltersOpen ? "grid" : "hidden"} gap-2 md:grid md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]`}
+          className={`${isFiltersOpen ? "grid" : "hidden"} gap-2 md:grid md:grid-cols-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]`}
         >
-          <div className="min-w-0">
-            <label htmlFor="gamemode-filter-search" className="mb-1 block text-[10px] uppercase tracking-[0.09em] text-neutral-400">
+          <div className="min-w-0 md:col-span-3 xl:col-span-1">
+            <label htmlFor="gamemode-filter-search" className="mb-1 block text-xs text-neutral-400">
               Search
             </label>
               <Input
@@ -267,7 +267,7 @@ export function GameModeRecordingsBrowser({
             </div>
 
           <div>
-            <label htmlFor="gamemode-filter-zone" className="mb-1 block text-[10px] uppercase tracking-[0.09em] text-neutral-400">
+            <label htmlFor="gamemode-filter-zone" className="mb-1 block text-xs text-neutral-400">
               {copy.zoneLabel}
             </label>
             <SettingsSelect
@@ -285,7 +285,7 @@ export function GameModeRecordingsBrowser({
           </div>
 
           <div>
-            <label htmlFor="gamemode-filter-encounter" className="mb-1 block text-[10px] uppercase tracking-[0.09em] text-neutral-400">
+            <label htmlFor="gamemode-filter-encounter" className="mb-1 block text-xs text-neutral-400">
               {copy.encounterLabel}
             </label>
             <SettingsSelect
@@ -303,7 +303,7 @@ export function GameModeRecordingsBrowser({
           </div>
 
           <div>
-            <label htmlFor="gamemode-filter-date" className="mb-1 block text-[10px] uppercase tracking-[0.09em] text-neutral-400">
+            <label htmlFor="gamemode-filter-date" className="mb-1 block text-xs text-neutral-400">
               Date
             </label>
             <SettingsSelect

@@ -27,9 +27,9 @@ export function PageHeader({ icon: Icon, title, description, backAction, action 
         </button>
       )}
       <Icon className="h-4 w-4 shrink-0 text-neutral-300" aria-hidden="true" />
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1 basis-40">
         <h1 className="text-lg font-semibold text-neutral-100">{title}</h1>
-        {description && <p className="mt-1 truncate text-sm text-neutral-400">{description}</p>}
+        {description && <p className="mt-1 text-sm text-neutral-400">{description}</p>}
       </div>
       {action && <div className="ml-auto">{action}</div>}
     </header>

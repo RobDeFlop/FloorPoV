@@ -124,7 +124,7 @@ export function PlayerOverviewTable({ players }: PlayerOverviewTableProps) {
                 <td className="px-2 py-1.5 text-neutral-100">
                   <div className="inline-flex items-center gap-2">
                     <span
-                      className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[11px] font-medium ${getRoleBadgeClasses(role)}`}
+                      className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 text-xs font-medium ${getRoleBadgeClasses(role)}`}
                     >
                       {role}
                     </span>

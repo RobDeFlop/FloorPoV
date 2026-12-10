@@ -369,12 +369,12 @@ export function RecordingsList({
         ) : scopedRecordings.length === 0 && !isLoading ? (
           <div className="px-1 py-6">
             <p className="text-sm text-neutral-300">{emptyMessage ?? "No recordings in this folder yet"}</p>
-            <p className="mt-1 text-xs text-neutral-500">{settings.outputFolder}</p>
+            <p className="mt-1 text-xs text-neutral-400">{settings.outputFolder}</p>
           </div>
         ) : filteredRecordings.length === 0 && !isLoading ? (
           <div className="px-1 py-6">
             <p className="text-sm text-neutral-300">No recordings match your search</p>
-            <p className="mt-1 text-xs text-neutral-500">
+            <p className="mt-1 text-xs text-neutral-400">
               Try a different title, zone, encounter, or file name.
             </p>
           </div>
@@ -398,7 +398,7 @@ export function RecordingsList({
                     aria-label={selectedRecordingCount === filteredRecordings.length ? "Deselect all recordings" : "Select all recordings"}
                   />
                 </label>
-                <span className="text-[11px] text-neutral-400">
+                <span className="text-xs text-neutral-400">
                   {selectedRecordingCount > 0 ? `${selectedRecordingCount} selected` : ''}
                 </span>
               </div>
@@ -521,18 +521,18 @@ export function RecordingsList({
                             {displayTitle}
                           </span>
                           {!gameModeContext && inferRecordingMode(recording) && (
-                            <span className="shrink-0 rounded-full border border-emerald-300/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-emerald-200">
+                            <span className="shrink-0 rounded-full border border-emerald-300/25 bg-emerald-500/10 px-1.5 py-0.5 text-xs uppercase tracking-caps text-emerald-200">
                               {formatEncounterCategory(inferRecordingMode(recording) ?? undefined)}
                             </span>
                           )}
                         </span>
-                        <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-neutral-400 sm:hidden">
+                        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-neutral-400 sm:hidden">
                           <Clock3 className="h-3 w-3" />
                           {`${formatBytes(recording.size_bytes)} · ${formatDate(recording.created_at)}`}
                         </span>
                       </span>
                     </span>
-                    <span className="hidden shrink-0 items-center gap-1.5 text-[11px] text-neutral-400 sm:inline-flex">
+                    <span className="hidden shrink-0 items-center gap-1.5 text-xs text-neutral-400 sm:inline-flex">
                       <Clock3 className="h-3 w-3" />
                       {`${formatBytes(recording.size_bytes)} · ${formatDate(recording.created_at)}`}
                     </span>

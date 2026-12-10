@@ -11,6 +11,7 @@ import {
   Zap,
 } from "lucide-react";
 import { motion } from "motion/react";
+import { PageHeader } from "../app/PageHeader";
 import { ParseCombatLogDebugResult } from "../../types/events";
 import { formatBytes, getEventTypeLabel } from "../../utils/format";
 import { panelVariants, smoothTransition } from "../../lib/motion";
@@ -336,15 +337,11 @@ export function CombatLogDebug() {
       animate="animate"
       transition={smoothTransition}
     >
-      <div className="shrink-0 border-b border-white/10 bg-(--surface-1) px-4 py-4 md:px-6">
-        <h1 className="inline-flex items-center gap-2 text-lg font-semibold text-neutral-100">
-          <Bug className="h-4 w-4 text-amber-400" />
-          Combat log debug
-        </h1>
-        <p className="mt-1 text-xs uppercase tracking-[0.12em] text-neutral-500">
-          Select a combat log file and inspect parsed events
-        </p>
-      </div>
+      <PageHeader
+        icon={Bug}
+        title="Combat log debug"
+        description="Select a combat log file and inspect parsed events"
+      />
 
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 pb-10 [scrollbar-gutter:stable] md:px-6">
         <div className="space-y-4">
@@ -377,19 +374,19 @@ export function CombatLogDebug() {
             <>
               <section className="grid gap-3 md:grid-cols-4">
                 <div className="rounded-sm border border-white/12 bg-black/20 p-3">
-                  <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500">File size</div>
+                  <div className="text-xs text-neutral-400">File size</div>
                   <div className="mt-1 text-sm text-neutral-100">{formatBytes(parseResult.fileSizeBytes)}</div>
                 </div>
                 <div className="rounded-sm border border-white/12 bg-black/20 p-3">
-                  <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500">Lines scanned</div>
+                  <div className="text-xs text-neutral-400">Lines scanned</div>
                   <div className="mt-1 text-sm text-neutral-100">{parseResult.totalLines.toLocaleString()}</div>
                 </div>
                 <div className="rounded-sm border border-white/12 bg-black/20 p-3">
-                  <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500">Important events</div>
+                  <div className="text-xs text-neutral-400">Important events</div>
                   <div className="mt-1 text-sm text-neutral-100">{totalImportantEvents.toLocaleString()}</div>
                 </div>
                 <div className="rounded-sm border border-white/12 bg-black/20 p-3">
-                  <div className="text-[11px] uppercase tracking-[0.12em] text-neutral-500">Events shown</div>
+                  <div className="text-xs text-neutral-400">Events shown</div>
                   <div className="mt-1 text-sm text-neutral-100">
                     {parseResult.parsedEvents.length.toLocaleString()}
                     {parseResult.truncated ? " (truncated)" : ""}
@@ -398,7 +395,7 @@ export function CombatLogDebug() {
               </section>
 
               <section className="rounded-sm border border-white/10 bg-(--surface-1)/80 p-4">
-                <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-neutral-200">
+                <h2 className="text-sm font-semibold text-neutral-100">
                   Event counts
                 </h2>
                 <div className="mt-3 flex flex-wrap gap-2">
@@ -411,7 +408,7 @@ export function CombatLogDebug() {
                     </span>
                   ))}
                   {Object.keys(parseResult.eventCounts).length === 0 && (
-                    <span className="text-xs text-neutral-500">No important events found.</span>
+                    <span className="text-xs text-neutral-400">No important events found.</span>
                   )}
                 </div>
               </section>
@@ -421,10 +418,10 @@ export function CombatLogDebug() {
                 onMouseLeave={hideTimelineTooltip}
                 className="relative rounded-sm border border-white/10 bg-(--surface-1)/80 p-4"
               >
-                <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-neutral-200">
+                <h2 className="text-sm font-semibold text-neutral-100">
                   Encounter timeline
                 </h2>
-                <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-neutral-400">
+                <div className="mt-3 flex flex-wrap gap-2 text-xs text-neutral-400">
                   {ENCOUNTER_TIMELINE_LEGEND_TYPES.map((eventType) => {
                     const MarkerIcon = getEventMarkerIcon(eventType);
                     return (
@@ -446,7 +443,7 @@ export function CombatLogDebug() {
                   })}
                 </div>
                 {encounterTimeline.length === 0 ? (
-                  <p className="mt-3 text-xs text-neutral-500">No encounter segments detected in this log.</p>
+                  <p className="mt-3 text-xs text-neutral-400">No encounter segments detected in this log.</p>
                 ) : (
                   <div className="mt-3 space-y-3">
                     {encounterTimeline.map((segment) => {
@@ -478,7 +475,7 @@ export function CombatLogDebug() {
                           <div className="mb-2 flex items-center gap-2">
                             <span className="text-sm font-medium text-neutral-100">{segment.name}</span>
                             <span
-                              className={`rounded border px-1.5 py-0.5 text-[10px] uppercase tracking-[0.08em] ${getEncounterCategoryClassName(segment.category)}`}
+                              className={`rounded border px-1.5 py-0.5 text-xs uppercase tracking-caps ${getEncounterCategoryClassName(segment.category)}`}
                             >
                               {getEncounterCategoryLabel(segment.category)}
                             </span>
@@ -523,7 +520,7 @@ export function CombatLogDebug() {
                               );
                             })}
                           </div>
-                          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-neutral-400">
+                          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-neutral-400">
                             <span>
                               Lines: {segment.startLine} - {segment.endLine}
                             </span>
@@ -564,7 +561,7 @@ export function CombatLogDebug() {
               </section>
 
               <section className="rounded-sm border border-white/10 bg-(--surface-1)/80 p-4">
-                <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-neutral-200">
+                <h2 className="text-sm font-semibold text-neutral-100">
                   Important events
                 </h2>
                 <div className="mt-3 max-h-96 overflow-auto rounded-sm border border-white/10 bg-black/20">
@@ -595,7 +592,7 @@ export function CombatLogDebug() {
                               <span className="inline-flex items-center gap-1.5">
                                 <span>{event.target}</span>
                                 {event.targetKind && (
-                                  <span className="rounded border border-amber-300/35 bg-amber-500/12 px-1.5 py-0.5 text-[10px] uppercase tracking-[0.08em] text-amber-200">
+                                  <span className="rounded border border-amber-300/35 bg-amber-500/12 px-1.5 py-0.5 text-xs uppercase tracking-caps text-amber-200">
                                     {event.targetKind}
                                   </span>
                                 )}
@@ -606,10 +603,10 @@ export function CombatLogDebug() {
                           </td>
                           <td className="px-3 py-2 text-neutral-300">{event.abilityName || "-"}</td>
                           <td className="px-3 py-2 text-neutral-300">
-                            <span className="block text-[11px] text-neutral-400">
+                            <span className="block text-xs text-neutral-400">
                               Zone: {event.zoneName || "Unknown"}
                             </span>
-                            <span className="block text-[11px] text-neutral-500">
+                            <span className="block text-xs text-neutral-400">
                               Encounter: {event.encounterName || "None"}
                             </span>
                           </td>
@@ -617,7 +614,7 @@ export function CombatLogDebug() {
                       ))}
                       {parseResult.parsedEvents.length === 0 && (
                         <tr>
-                          <td className="px-3 py-3 text-neutral-500" colSpan={7}>
+                          <td className="px-3 py-3 text-neutral-400" colSpan={7}>
                             No important happenings found in this file.
                           </td>
                         </tr>
