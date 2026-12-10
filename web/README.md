@@ -14,6 +14,6 @@ bun run dev
 
 Open [http://localhost:3000](http://localhost:3000) to see the starter page. Edit `app/page.tsx` to change it.
 
-From `web/`, run `bun run lint` to check the code and `bun run build` to verify the production build. The starter fetches the Geist fonts from Google Fonts when it compiles.
+From `web/`, run `bun run lint` to check the code and `bun run build` to verify the production build. The site uses system fonts, so the build downloads none.
 
 The web app has its own dependencies and lockfile. It does not use the Tauri build or the Windows release workflow. Hosting and browser-based analysis are outside this starter's scope.

@@ -66,7 +66,7 @@ const MODE_PAGES: Record<GameModeView, { icon: LucideIcon; description: string; 
 const CARD = "rounded-sm border border-white/10 bg-[rgba(14,14,16,0.8)]";
 const FIELD =
   "w-full rounded-sm border border-white/20 bg-black/20 px-3 py-2 text-sm text-neutral-200 " +
-  "placeholder:text-neutral-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45";
+  "placeholder:text-neutral-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45";
 const BUTTON =
   "inline-flex items-center justify-center gap-2 rounded-sm border px-4 py-2 text-sm transition-colors " +
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 " +
@@ -183,7 +183,7 @@ function SessionRow({ session, onOpen, onDelete, showMode = false }: {
         <span className="flex items-center gap-2">
           <span className="truncate text-sm font-medium text-neutral-100">{sessionTitle(session)}</span>
           {showMode && (
-            <span className="shrink-0 rounded-full border border-emerald-300/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-emerald-200">
+            <span className="shrink-0 rounded-full border border-emerald-300/25 bg-emerald-500/10 px-1.5 py-0.5 text-xs uppercase tracking-caps text-emerald-200">
               {session.mode}
             </span>
           )}
@@ -347,7 +347,7 @@ export function SessionsView({ mode, onOpenFootage }: {
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         <div className="mb-3 rounded-sm border border-white/10 bg-black/20 p-2.5">
           <div className="mb-2 flex items-center justify-between">
-            <p className="inline-flex items-center gap-2 text-xs font-medium uppercase tracking-[0.09em] text-neutral-300">
+            <p className="inline-flex items-center gap-2 text-sm font-semibold text-neutral-200">
               <Film className="h-3.5 w-3.5 text-neutral-400" aria-hidden="true" />
               Session filters
             </p>
@@ -437,8 +437,8 @@ function SettingsGroup({ title, description, icon: Icon, defaultOpen = false, ch
           <Icon className="h-4 w-4" aria-hidden="true" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-sm font-semibold text-neutral-100">{title}</span>
-          <span className="mt-0.5 block text-xs text-neutral-500">{description}</span>
+          <span className="block text-base font-semibold text-neutral-100">{title}</span>
+          <span className="mt-0.5 block text-xs text-neutral-400">{description}</span>
         </span>
         <ChevronDown className={`h-4 w-4 text-neutral-400 transition-transform ${isOpen ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
@@ -524,7 +524,7 @@ export function SettingsView({ isRecording }: { isRecording: boolean }) {
           <div className="rounded-sm border border-white/10 bg-black/20 p-3">
             <div className="mb-2 flex justify-between text-xs text-neutral-300">
               <span>Current usage</span>
-              <span className="font-mono">{USED_STORAGE_GB} GB / {maxStorage || 0} GB ({usage.toFixed(0)}%)</span>
+              <span className="tabular-nums">{USED_STORAGE_GB} GB / {maxStorage || 0} GB ({usage.toFixed(0)}%)</span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-neutral-800">
               <div className="h-full rounded-full bg-emerald-400/80 transition-all" style={{ width: `${usage}%` }} />
@@ -558,7 +558,7 @@ export function SettingsView({ isRecording }: { isRecording: boolean }) {
         </SettingsGroup>
       </fieldset>
       <div className="flex shrink-0 items-center justify-between gap-3 border-t border-white/10 px-6 py-3">
-        <span className={`text-xs ${hasChanges ? "text-amber-200" : "text-neutral-500"}`}>
+        <span className={`text-xs ${hasChanges ? "text-amber-200" : "text-neutral-400"}`}>
           {hasChanges ? "Changes are not saved" : "All changes saved"}
         </span>
         <div className="flex gap-3">
@@ -662,19 +662,19 @@ export function UploadView({ isLive, onLiveChange }: {
             </button>
           </div>
           <div className="mt-4 rounded-sm border border-white/10 bg-black/20 p-3">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-neutral-400">Upload status</p>
+            <p className="mb-3 text-xs font-medium text-neutral-400">Upload status</p>
             <div className="h-2 overflow-hidden rounded-full bg-neutral-800">
               <div className="h-full rounded-full bg-emerald-400/85 transition-all" style={{ width: `${progress}%` }} />
             </div>
             <div className="mt-3 flex justify-between text-xs">
               <span role="status" className="text-neutral-300">{status}</span>
-              <span className="font-mono text-neutral-400">{progress}%</span>
+              <span className="tabular-nums text-neutral-400">{progress}%</span>
             </div>
           </div>
         </Card>
         <Card title="Activity console" icon={Terminal}>
           <div className="rounded-sm border border-white/10 bg-black/20 p-3 font-mono text-xs leading-relaxed text-neutral-300">
-            {!isUploading && !isLive && <p className="text-neutral-500">Upload activity logs will appear here.</p>}
+            {!isUploading && !isLive && <p className="text-neutral-400">Upload activity logs will appear here.</p>}
             {isUploading && <p>Reading {logFile}</p>}
             {isUploading && progress > 40 && <p>Sending combat log segments</p>}
             {isDone && <p>Upload complete</p>}

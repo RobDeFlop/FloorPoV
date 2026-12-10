@@ -245,7 +245,7 @@ function ControlIconButton({ label, onClick, children }: {
 
 function SidebarSectionLabel({ label }: { label: string }) {
   return (
-    <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-300">
+    <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-caps text-neutral-300">
       {label}
     </div>
   );
@@ -303,10 +303,7 @@ function RecordingBox({ isRecording, onToggle }: { isRecording: boolean; onToggl
           fill="currentColor"
         />
         <span>
-          <span className={`block text-[11px] uppercase tracking-[0.12em] ${isRecording ? "text-rose-200" : "text-emerald-300"}`}>
-            Recording
-          </span>
-          <span className="mt-1 block text-xs text-neutral-300">
+          <span className={`block text-sm font-medium tabular-nums ${isRecording ? "text-rose-100" : "text-emerald-200"}`}>
             {isRecording ? `Recording ${formatTime(seconds)}` : "Ready to record."}
           </span>
         </span>
@@ -320,7 +317,7 @@ function PlaybackClock({ playbackTime }: { playbackTime: MotionValue<number> }) 
   // Setting the same number bails out, so this renders once per displayed second.
   useMotionValueEvent(playbackTime, "change", (value) => setWholeSeconds(Math.floor(value)));
   return (
-    <span className="font-mono text-xs text-white">
+    <span className="text-xs tabular-nums text-white">
       {formatTime(wholeSeconds)} / {formatTime(DURATION_SECONDS)}
     </span>
   );
@@ -370,7 +367,7 @@ const EventListItems = memo(function EventListItems({ events, playbackTime, onSe
                     <span className="text-xs font-medium text-neutral-100">
                       {EVENT_LIST_LABELS[event.type]}
                     </span>
-                    <span className="font-mono text-[11px] text-neutral-400">
+                    <span className="text-xs tabular-nums text-neutral-400">
                       {formatTime(event.timestamp)}
                     </span>
                   </span>
@@ -843,7 +840,7 @@ export function AppDemo() {
               </span>
             </div>
             <div className="h-4 w-px bg-white/15" />
-            <div className="text-[11px] uppercase tracking-[0.14em] text-neutral-500">
+            <div className="text-xs uppercase tracking-caps text-neutral-400">
               Gameplay analyzer
             </div>
           </div>
@@ -906,7 +903,7 @@ export function AppDemo() {
                   </span>
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                 </div>
-                <p className="mt-2 text-center text-[10px] tracking-[0.08em] text-neutral-500">
+                <p className="mt-2 text-center text-xs tabular-nums text-neutral-400">
                   {APP_VERSION}
                 </p>
               </div>
@@ -1043,9 +1040,7 @@ export function AppDemo() {
                                     <div className="h-full rounded-full bg-emerald-400/85" style={{ width: `${volumeProgress}%` }} />
                                     <div className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full bg-emerald-100" style={{ left: `calc(${volumeProgress}% - 6px)` }} />
                                   </div>
-                                  <span className="font-mono text-xs text-white">
-                                    <PlaybackClock playbackTime={playbackTime} />
-                                  </span>
+                                  <PlaybackClock playbackTime={playbackTime} />
                                 </div>
 
                                 <div
@@ -1100,7 +1095,7 @@ export function AppDemo() {
                                           {hoveredEvent.type === "manual" ? hoveredEvent.name : TOOLTIP_LABELS[hoveredEvent.type]}
                                         </div>
                                         <div className="text-neutral-400">{getEventDescription(hoveredEvent)}</div>
-                                        <div className="text-neutral-500">{formatTime(hoveredEvent.timestamp)}</div>
+                                        <div className="tabular-nums text-neutral-400">{formatTime(hoveredEvent.timestamp)}</div>
                                       </motion.div>
                                     )}
                                   </AnimatePresence>
@@ -1178,13 +1173,13 @@ export function AppDemo() {
                                     </ControlIconButton>
                                     {showShortcutHelp && (
                                       <div className="absolute bottom-full right-0 mb-2 w-72 rounded border border-neutral-700 bg-neutral-900 px-3 py-2 shadow-lg">
-                                        <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.14em] text-neutral-400">
+                                        <p className="mb-2 text-xs font-medium text-neutral-400">
                                           Keyboard shortcuts
                                         </p>
                                         <ul className="space-y-1.5">
                                           {SHORTCUTS.map((shortcut) => (
                                             <li key={shortcut.keys} className="flex items-start justify-between gap-3 text-xs text-neutral-200">
-                                              <kbd className="shrink-0 rounded border border-white/15 bg-black/30 px-1.5 py-0.5 font-mono text-[11px] text-neutral-100">
+                                              <kbd className="shrink-0 rounded border border-white/15 bg-black/30 px-1.5 py-0.5 font-mono text-xs text-neutral-100">
                                                 {shortcut.keys}
                                               </kbd>
                                               <span className="text-right text-neutral-300">{shortcut.action}</span>
@@ -1207,7 +1202,7 @@ export function AppDemo() {
 
                           <aside className={`flex h-full w-72 shrink-0 flex-col border-l border-white/10 ${SURFACE_2}`}>
                             <div className="flex flex-col gap-2 border-b border-white/10 px-3 py-2">
-                              <div className="flex items-center gap-2 text-xs uppercase tracking-[0.12em] text-neutral-400">
+                              <div className="flex items-center gap-2 text-sm font-semibold text-neutral-200">
                                 <ListVideo className="h-3.5 w-3.5 text-neutral-300" />
                                 Events
                               </div>
@@ -1220,10 +1215,10 @@ export function AppDemo() {
                                       type="button"
                                       aria-pressed={isVisible}
                                       onClick={() => toggleFilter(type)}
-                                      className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] transition-colors ${
+                                      className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs transition-colors ${
                                         isVisible
                                           ? "border-white/20 bg-black/20 text-neutral-200"
-                                          : "border-white/10 bg-transparent text-neutral-500"
+                                          : "border-white/10 bg-transparent text-neutral-400"
                                       }`}
                                     >
                                       <EventMarker type={type} className={isVisible ? "" : "opacity-40"} />
@@ -1235,7 +1230,7 @@ export function AppDemo() {
                             </div>
                             <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
                               {listEvents.length === 0 ? (
-                                <p className="px-3 py-4 text-xs text-neutral-500">No events match the current filters.</p>
+                                <p className="px-3 py-4 text-xs text-neutral-400">No events match the current filters.</p>
                               ) : (
                                 <EventListItems events={listEvents} playbackTime={playbackTime} onSelect={seekToEvent} />
                               )}
@@ -1272,7 +1267,7 @@ function LogAnalysisPanel({ events }: { events: DemoEvent[] }) {
   return (
     <div className="h-full overflow-y-auto px-4 py-3 [scrollbar-gutter:stable]">
       <section className={PANEL_SECTION}>
-        <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-neutral-300">
+        <h3 className="text-sm font-semibold text-neutral-100">
           Encounter segments
         </h3>
         <ul className="mt-2 space-y-1.5">
@@ -1286,7 +1281,7 @@ function LogAnalysisPanel({ events }: { events: DemoEvent[] }) {
       </section>
 
       <section className={PANEL_SECTION}>
-        <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-neutral-300">
+        <h3 className="text-sm font-semibold text-neutral-100">
           Event counts
         </h3>
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1304,12 +1299,12 @@ function LogAnalysisPanel({ events }: { events: DemoEvent[] }) {
 
       <section className={`mt-3 rounded-sm border border-white/10 ${SURFACE_1}`}>
         <div className="flex w-full items-center gap-2 px-4 py-3">
-          <h3 className="text-sm font-semibold uppercase tracking-[0.12em] text-neutral-200">
+          <h3 className="text-sm font-semibold text-neutral-100">
             Important events
           </h3>
           <div className="ml-1 flex items-center gap-2">
             <div className="flex items-baseline gap-1.5">
-              <span className="text-[10px] uppercase tracking-[0.12em] text-neutral-500">Showing:</span>
+              <span className="text-xs text-neutral-400">Showing:</span>
               <span className="rounded border border-emerald-500/25 bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">
                 {loggedEvents.length}
               </span>
@@ -1322,19 +1317,19 @@ function LogAnalysisPanel({ events }: { events: DemoEvent[] }) {
               <thead className={`${SURFACE_2} text-neutral-400`}>
                 <tr>
                   {["Time", "Event", "Ability", "Source", "Target", "Amount"].map((heading) => (
-                    <th key={heading} className="px-2 py-1.5 font-medium">{heading}</th>
+                    <th key={heading} className={`px-2 py-1.5 font-medium ${heading === "Amount" ? "text-right" : ""}`}>{heading}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {loggedEvents.map((event) => (
                   <tr key={event.id} className="border-t border-white/10">
-                    <td className="px-2 py-1.5 text-neutral-200">{formatTime(event.timestamp)}</td>
+                    <td className="px-2 py-1.5 tabular-nums text-neutral-200">{formatTime(event.timestamp)}</td>
                     <td className="px-2 py-1.5 text-amber-200">{EVENT_LIST_LABELS[event.type]}</td>
                     <td className="px-2 py-1.5">-</td>
                     <td className="px-2 py-1.5">{event.type === "bloodlust" ? event.unit : "-"}</td>
                     <td className="px-2 py-1.5">{event.type === "death" ? event.unit : "-"}</td>
-                    <td className="px-2 py-1.5 font-mono">-</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums">-</td>
                   </tr>
                 ))}
               </tbody>
@@ -1360,7 +1355,7 @@ function MetadataPanel() {
         <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-neutral-300">
           {fields.map(([label, value]) => (
             <div key={label} className="rounded-sm border border-white/10 bg-black/20 px-2 py-1.5">
-              <div className="text-[10px] uppercase tracking-[0.09em] text-neutral-500">{label}</div>
+              <div className="text-xs text-neutral-400">{label}</div>
               <div className="mt-1 truncate text-neutral-100">{value}</div>
             </div>
           ))}

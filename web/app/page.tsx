@@ -126,7 +126,7 @@ function Header() {
             </span>
           </a>
           <span className="hidden h-4 w-px bg-white/15 md:block" />
-          <span className="hidden text-[11px] uppercase tracking-[0.14em] text-neutral-400 md:block">
+          <span className="hidden text-xs uppercase tracking-caps text-neutral-400 md:block">
             Gameplay analyzer
           </span>
         </div>
@@ -134,7 +134,7 @@ function Header() {
           <SectionNav links={NAV_LINKS} />
           <a
             href={REPO_URL}
-            className="ml-2 inline-flex items-center gap-2 rounded-sm border border-white/15 bg-black/20 px-3 py-1.5 text-xs uppercase tracking-[0.14em] text-neutral-300 transition-colors hover:border-emerald-300/40 hover:bg-emerald-500/10 hover:text-emerald-100"
+            className="ml-2 inline-flex items-center gap-2 rounded-sm border border-white/15 bg-black/20 px-3 py-1.5 text-sm text-neutral-300 transition-colors hover:border-emerald-300/40 hover:bg-emerald-500/10 hover:text-emerald-100"
           >
             GitHub
           </a>
@@ -210,7 +210,7 @@ function Screenshots() {
                 <h2 className="text-2xl font-semibold tracking-tight text-neutral-100 sm:text-3xl">
                   {item.title}
                 </h2>
-                <p className="mt-4 text-pretty text-lg leading-8 text-neutral-400">{item.body}</p>
+                <p className="mt-4 max-w-xl text-pretty text-lg leading-8 text-neutral-400">{item.body}</p>
               </div>
               <div className={imageFirst ? "lg:order-1" : undefined}>
                 <ScreenshotFrame
@@ -246,7 +246,7 @@ function Setup() {
   return (
     <section id="setup" className="scroll-mt-20 border-t border-white/10 px-6 py-28">
       <div className="mx-auto grid max-w-7xl items-center gap-10 lg:grid-cols-2 lg:gap-14">
-        <div className="space-y-5 text-lg leading-8 text-neutral-400">
+        <div className="max-w-xl space-y-5 text-lg leading-8 text-neutral-400">
           <h2 className="text-2xl font-semibold tracking-tight text-neutral-100 sm:text-3xl">
             Setup
           </h2>
@@ -261,7 +261,7 @@ function Setup() {
               Logs\WoWCombatLog*.txt
             </code> for timeline markers, automatic recording, and live uploads.
           </p>
-          <p className="rounded-sm border border-amber-200/20 bg-amber-200/5 px-4 py-3 text-base leading-7 text-amber-100/80">
+          <p className="max-w-lg rounded-sm border border-amber-200/20 bg-amber-200/5 px-4 py-3 text-base leading-7 text-amber-100/80">
             FloorPoV is in beta and some parts are unfinished. If you find a bug you can
             reproduce, please{" "}
             <a href={ISSUES_URL} className="text-amber-200 underline underline-offset-4">
@@ -298,6 +298,13 @@ function Closing() {
 function Footer() {
   return (
     <footer className="border-t border-white/10 px-6 py-8">
+      <p className="mx-auto mb-6 max-w-7xl text-sm text-neutral-400">
+        <span className="block max-w-prose">
+          FloorPoV is an independent project. It is not affiliated with, endorsed by, or sponsored by
+          Blizzard Entertainment. World of Warcraft and Blizzard Entertainment are trademarks or
+          registered trademarks of Blizzard Entertainment, Inc.
+        </span>
+      </p>
       <div className="mx-auto flex max-w-7xl flex-col justify-between gap-4 text-sm text-neutral-400 sm:flex-row">
         <p>FloorPoV is licensed under GPLv3.</p>
         <div className="flex gap-6">

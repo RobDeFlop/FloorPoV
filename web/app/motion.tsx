@@ -36,7 +36,7 @@ export function SectionNav({ links }: { links: NavLink[] }) {
             key={link.href}
             href={link.href}
             aria-current={isActive ? "true" : undefined}
-            className={`relative hidden rounded-sm px-3 py-1.5 text-xs uppercase tracking-[0.14em] transition-colors hover:bg-white/5 hover:text-neutral-100 sm:block ${
+            className={`relative hidden rounded-sm px-3 py-1.5 text-sm transition-colors hover:bg-white/5 hover:text-neutral-100 sm:block ${
               isActive ? "text-emerald-100" : "text-neutral-400"
             }`}
           >

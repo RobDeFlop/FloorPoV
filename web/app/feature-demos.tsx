@@ -94,19 +94,12 @@ function RecordingStatus({ isRecording, seconds }: { isRecording: boolean; secon
           )}
         </span>
         <div className="flex-1">
-          <div
-            className={`text-[11px] uppercase tracking-[0.12em] ${
-              isRecording ? "text-rose-200" : "text-emerald-300"
-            }`}
-          >
-            Recording
-          </div>
-          <div className="mt-1 h-4 overflow-hidden">
+          <div className="h-5 overflow-hidden">
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={isRecording ? "recording" : "idle"}
-                className={`flex h-4 items-center whitespace-nowrap text-xs ${
-                  isRecording ? "text-rose-100" : "text-neutral-300"
+                className={`flex h-5 items-center whitespace-nowrap text-sm font-medium tabular-nums ${
+                  isRecording ? "text-rose-100" : "text-emerald-200"
                 }`}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -114,9 +107,7 @@ function RecordingStatus({ isRecording, seconds }: { isRecording: boolean; secon
                 transition={{ duration: 0.2, ease: "easeOut" }}
               >
                 {isRecording ? (
-                  <span>
-                    Recording <span className="font-mono">{formatTime(seconds)}</span>
-                  </span>
+                  `Recording ${formatTime(seconds)}`
                 ) : (
                   "Ready to record."
                 )}
@@ -232,7 +223,7 @@ function CombatMarkersDemo() {
         </SeekBar>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5 text-[11px] text-neutral-300">
+        <div className="flex flex-wrap gap-1.5 text-xs text-neutral-300">
           {MARKER_LEGEND.map(([type, label]) => (
             <span key={type} className="inline-flex items-center gap-1.5 rounded border border-white/20 bg-black/20 px-2 py-1">
               <EventMarker type={type} />
@@ -317,7 +308,7 @@ function ManualMarkerDemo() {
         >
           <Flag className="h-4 w-4" />
           Add marker
-          <kbd className="rounded border border-white/15 bg-black/30 px-1.5 py-0.5 font-mono text-[11px] text-neutral-100">
+          <kbd className="rounded border border-white/15 bg-black/30 px-1.5 py-0.5 font-mono text-xs text-neutral-100">
             M
           </kbd>
         </motion.button>
@@ -396,7 +387,7 @@ function LibraryDemo() {
   return (
     <div className="grid items-start gap-4 sm:grid-cols-[10rem_1fr]">
       <div>
-        <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-300">
+        <div className="mb-2 text-xs font-semibold uppercase tracking-caps text-neutral-300">
           Game modes
         </div>
         <div className="grid gap-1.5">
@@ -449,7 +440,7 @@ function WarcraftLogsDemo() {
         sidebar so you can stop it from anywhere.
       </p>
       <div className="max-w-56">
-        <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-300">
+        <div className="mb-2 text-xs font-semibold uppercase tracking-caps text-neutral-300">
           Integrations
         </div>
         <div className="grid gap-1.5">
@@ -511,7 +502,7 @@ function MetadataDemo() {
               key={label}
               className="rounded-sm border border-white/10 bg-black/20 px-2 py-1.5"
             >
-              <div className="text-[10px] uppercase tracking-[0.09em] text-neutral-400">{label}</div>
+              <div className="text-xs text-neutral-400">{label}</div>
               <div className="mt-1 truncate text-neutral-100">{value}</div>
             </div>
           ))}
@@ -589,7 +580,7 @@ export function FeatureExplorer() {
   return (
     <div className={`grid overflow-hidden rounded-md border border-white/10 bg-neutral-950 ${SURFACE_GLOW} md:grid-cols-[15rem_1fr]`}>
       <div className={`border-b border-white/10 ${SURFACE_1} p-3 md:border-b-0 md:border-r`} role="tablist" aria-label="Features" aria-orientation="vertical">
-        <div className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-300">
+        <div className="mb-2 px-1 text-xs font-semibold uppercase tracking-caps text-neutral-300">
           Features
         </div>
         <div className="grid gap-1.5 sm:grid-cols-2 md:grid-cols-1">
