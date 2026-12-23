@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -10,7 +11,59 @@ pub(crate) const MANUAL_MARKER_EVENT_TYPE: &str = "MANUAL_MARKER";
 pub(crate) const MANUAL_MARKER_NAME_MAX_CHARS: usize = 64;
 const MANUAL_MARKER_TIMESTAMP_EPSILON_SECONDS: f64 = 0.05;
 
-static RECORDING_METADATA_UPDATE: Mutex<()> = Mutex::new(());
+const RECENT_RENAME_LIMIT: usize = 32;
+static RECORDING_METADATA_UPDATE: Mutex<RecordingMetadataUpdate> =
+    Mutex::new(RecordingMetadataUpdate {
+        recent_renames: VecDeque::new(),
+    });
+
+pub(crate) struct RecordingMetadataUpdate {
+    recent_renames: VecDeque<RecentRecordingRename>,
+}
+
+struct RecentRecordingRename {
+    original: PathBuf,
+    finalized: PathBuf,
+    identity: super::storage::RecordingFileIdentity,
+}
+
+impl RecordingMetadataUpdate {
+    fn record_rename(
+        &mut self,
+        original: &Path,
+        finalized: &Path,
+        identity: super::storage::RecordingFileIdentity,
+    ) {
+        self.recent_renames
+            .retain(|rename| rename.original != original);
+        if self.recent_renames.len() == RECENT_RENAME_LIMIT {
+            self.recent_renames.pop_front();
+        }
+        self.recent_renames.push_back(RecentRecordingRename {
+            original: original.to_path_buf(),
+            finalized: finalized.to_path_buf(),
+            identity,
+        });
+    }
+
+    fn resolve_marker_path<'a>(&'a self, path: &'a Path) -> (&'a Path, Option<File>) {
+        // A live marker edit can reach the worker after the recording and sidecar move.
+        if path.exists() || metadata_sidecar_path(path).exists() {
+            return (path, None);
+        }
+        let Some(rename) = self
+            .recent_renames
+            .iter()
+            .find(|rename| rename.original == path)
+        else {
+            return (path, None);
+        };
+        match super::storage::open_recording_source(&rename.finalized) {
+            Ok((file, identity)) if identity == rename.identity => (&rename.finalized, Some(file)),
+            _ => (path, None),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -293,7 +346,8 @@ pub(crate) fn apply_manual_marker_name(
 }
 
 // Sidecar edits must hold this guard across both reading and replacing the metadata.
-pub(crate) fn lock_recording_metadata_update() -> Result<MutexGuard<'static, ()>, String> {
+pub(crate) fn lock_recording_metadata_update(
+) -> Result<MutexGuard<'static, RecordingMetadataUpdate>, String> {
     RECORDING_METADATA_UPDATE
         .lock()
         .map_err(|error| format!("Failed to lock recording metadata for update: {error}"))
@@ -338,7 +392,8 @@ pub(crate) fn update_manual_marker_name_in_sidecar(
     occurrence: usize,
     name: Option<String>,
 ) -> Result<(), String> {
-    let _metadata_update = lock_recording_metadata_update()?;
+    let metadata_update = lock_recording_metadata_update()?;
+    let (recording_path, _recording_handle) = metadata_update.resolve_marker_path(recording_path);
     let Some(mut metadata) = read_recording_metadata(recording_path)? else {
         return Err("Recording metadata sidecar not found".to_string());
     };
@@ -487,7 +542,7 @@ pub(crate) fn rename_finalized_recording_if_named(output_path: &str) -> String {
 }
 
 fn try_rename_finalized_recording(output_path: &Path) -> Result<Option<PathBuf>, String> {
-    let _metadata_update = lock_recording_metadata_update()?;
+    let mut metadata_update = lock_recording_metadata_update()?;
     if !output_path.exists() {
         return Ok(None);
     }
@@ -519,6 +574,7 @@ fn try_rename_finalized_recording(output_path: &Path) -> Result<Option<PathBuf>,
         return Ok(None);
     }
 
+    let recorded_file = File::open(output_path).ok();
     std::fs::rename(output_path, &target_path).map_err(|error| {
         format!(
             "Failed to rename recording '{}' to '{}': {error}",
@@ -530,12 +586,20 @@ fn try_rename_finalized_recording(output_path: &Path) -> Result<Option<PathBuf>,
     let source_sidecar = metadata_sidecar_path(output_path);
     let target_sidecar = metadata_sidecar_path(&target_path);
     if source_sidecar.exists() {
-        if let Err(error) = std::fs::rename(&source_sidecar, &target_sidecar) {
-            tracing::warn!(
+        match std::fs::rename(&source_sidecar, &target_sidecar) {
+            Ok(()) => {
+                if let Some(identity) = recorded_file
+                    .as_ref()
+                    .and_then(|file| super::storage::recording_file_identity(file).ok())
+                {
+                    metadata_update.record_rename(output_path, &target_path, identity);
+                }
+            }
+            Err(error) => tracing::warn!(
                 source = %source_sidecar.display(),
                 target = %target_sidecar.display(),
                 "Failed to rename recording metadata sidecar after library rename: {error}"
-            );
+            ),
         }
     }
 
@@ -716,13 +780,13 @@ pub(crate) fn upsert_recording_note(
     timestamp_seconds: f64,
     text: &str,
 ) -> Result<RecordingNoteMetadata, String> {
-    require_mp4_recording_path(recording_path)?;
-
     if !timestamp_seconds.is_finite() || timestamp_seconds < 0.0 {
         return Err("Note timestamp must be a finite non-negative number".to_string());
     }
 
     let normalized_text = normalize_note_text(text)?;
+    let _metadata_update = lock_recording_metadata_update()?;
+    require_mp4_recording_path(recording_path)?;
     let normalized_id = normalize_note_id(note_id)?;
     let mut metadata = read_recording_metadata(recording_path)?
         .unwrap_or_else(|| RecordingMetadata::new(recording_path));
@@ -751,13 +815,13 @@ pub(crate) fn upsert_recording_note(
 }
 
 pub(crate) fn delete_recording_note(recording_path: &Path, note_id: &str) -> Result<(), String> {
-    require_mp4_recording_path(recording_path)?;
-
     let trimmed_id = note_id.trim();
     if trimmed_id.is_empty() {
         return Err("Note id cannot be empty".to_string());
     }
 
+    let _metadata_update = lock_recording_metadata_update()?;
+    require_mp4_recording_path(recording_path)?;
     let mut metadata = read_recording_metadata(recording_path)?
         .ok_or_else(|| "Recording metadata does not exist".to_string())?;
     let Some(note_index) = metadata.notes.iter().position(|note| note.id == trimmed_id) else {
@@ -1186,6 +1250,7 @@ mod tests {
         metadata.key_level = Some(14);
         write_recording_metadata(&recording_path, &metadata)
             .expect("Expected metadata write to succeed");
+        super::append_manual_marker(&recording_path, 15.5).unwrap();
 
         let renamed_path = rename_finalized_recording_if_named(
             recording_path.to_str().expect("test path is utf-8"),
@@ -1195,6 +1260,8 @@ mod tests {
         assert_eq!(Path::new(&renamed_path), expected_path.as_path());
         assert!(expected_path.exists());
         assert!(!recording_path.exists());
+        update_manual_marker_name_in_sidecar(&recording_path, 15.5, 0, Some("Interrupt".into()))
+            .unwrap();
 
         let renamed_metadata = read_recording_metadata(&expected_path)
             .expect("Expected metadata read to succeed")
@@ -1202,6 +1269,28 @@ mod tests {
         assert_eq!(
             renamed_metadata.recording_file,
             "voidscar-arena-14-20260908-1518.mp4"
+        );
+        assert_eq!(
+            renamed_metadata.important_events[0].name.as_deref(),
+            Some("Interrupt")
+        );
+
+        let unrelated_path = temp_directory.join("other.mp4");
+        std::fs::write(&unrelated_path, b"other video").unwrap();
+        std::fs::rename(&unrelated_path, &expected_path).unwrap();
+        assert!(update_manual_marker_name_in_sidecar(
+            &recording_path,
+            15.5,
+            0,
+            Some("Wrong recording".into()),
+        )
+        .is_err());
+        let metadata_after_replacement = read_recording_metadata(&expected_path).unwrap().unwrap();
+        assert_eq!(
+            metadata_after_replacement.important_events[0]
+                .name
+                .as_deref(),
+            Some("Interrupt")
         );
 
         delete_recording_metadata(&expected_path).expect("Expected metadata delete to succeed");

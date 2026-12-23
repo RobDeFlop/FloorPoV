@@ -90,6 +90,8 @@ Keep `enableAutoUpdate` on. Never point the updater at the official FloorPoV rel
 
 ## Code Style
 
+Use plain English in names, comments, and documentation. Use technical terms when they add precision.
+
 ### TypeScript and React
 
 - Use 2 spaces for indentation.

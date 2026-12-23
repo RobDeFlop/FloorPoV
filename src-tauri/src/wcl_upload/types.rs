@@ -6,7 +6,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::wcl_upload::core::WclSession;
 use crate::wcl_upload::parser::ParserBridge;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -188,11 +187,12 @@ pub(crate) struct ActiveUpload {
 }
 
 pub(crate) struct ActiveLiveUpload {
-    pub cancel_flag: Arc<AtomicBool>,
-    pub handle: Option<std::thread::JoinHandle<()>>,
-    pub is_running: bool,
-    pub report_url: Option<String>,
-    pub report_code: Option<String>,
+    pub(crate) stop_requested: Arc<AtomicBool>,
+    // A reserved start has no worker to wait for until authentication succeeds.
+    pub(crate) completion: Option<tokio::sync::watch::Receiver<bool>>,
+    pub(crate) is_running: bool,
+    pub(crate) report_url: Option<String>,
+    pub(crate) report_code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -362,7 +362,6 @@ pub(crate) struct UploadSessionParams {
 }
 
 pub(crate) struct LiveUploadRuntime {
-    pub session: WclSession,
     pub parser: ParserBridge,
     pub parser_version: u32,
     pub report_code: Option<String>,
@@ -373,10 +372,9 @@ pub(crate) struct LiveUploadRuntime {
     pub file_name: String,
     pub log_path: PathBuf,
     pub file_offset: u64,
-    pub buffered_lines: Vec<String>,
     pub last_flush_at: Instant,
     pub total_uploaded_lines: u64,
-    pub initial_file_length: u64,
+    pub initial_complete_end_offset: u64,
     pub include_existing_contents: bool,
     pub reported_existing_contents: bool,
 }

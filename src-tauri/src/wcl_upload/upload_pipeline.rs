@@ -1,5 +1,4 @@
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
 
 use crate::wcl_upload::core::WclSession;
 use crate::wcl_upload::error::UploadError;
@@ -19,7 +18,7 @@ pub(crate) struct UploadPipeline<'a> {
     report_code: &'a str,
     segment_id: &'a mut u64,
     last_master_ids: &'a mut Option<MasterIds>,
-    cancel_flag: &'a Arc<AtomicBool>,
+    cancel_flag: Option<&'a AtomicBool>,
     pending_master_info: Option<CollectMasterInfoResponse>,
 }
 
@@ -30,7 +29,7 @@ impl<'a> UploadPipeline<'a> {
         report_code: &'a str,
         segment_id: &'a mut u64,
         last_master_ids: &'a mut Option<MasterIds>,
-        cancel_flag: &'a Arc<AtomicBool>,
+        cancel_flag: Option<&'a AtomicBool>,
     ) -> Self {
         Self {
             session,
@@ -41,6 +40,13 @@ impl<'a> UploadPipeline<'a> {
             cancel_flag,
             pending_master_info: None,
         }
+    }
+
+    fn check_cancelled(&self) -> Result<(), UploadError> {
+        if let Some(cancel_flag) = self.cancel_flag {
+            check_cancelled(cancel_flag)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn prepare_master_info(&mut self) -> Result<bool, UploadError> {
@@ -61,7 +67,7 @@ impl<'a> UploadPipeline<'a> {
         fights_data: &CollectFightsResponse,
         is_live_log: bool,
     ) -> Result<(u64, bool), UploadError> {
-        check_cancelled(self.cancel_flag)?;
+        self.check_cancelled()?;
 
         let master_info = match self.pending_master_info.take() {
             Some(master_info) => master_info,
@@ -76,7 +82,7 @@ impl<'a> UploadPipeline<'a> {
 
         let master_uploaded = Some(current_master_ids) != *self.last_master_ids;
         if master_uploaded {
-            check_cancelled(self.cancel_flag)?;
+            self.check_cancelled()?;
             let master_payload = build_master_table_string(
                 &master_info,
                 fights_data.log_version,
@@ -90,7 +96,7 @@ impl<'a> UploadPipeline<'a> {
             *self.last_master_ids = Some(current_master_ids);
         }
 
-        check_cancelled(self.cancel_flag)?;
+        self.check_cancelled()?;
         let total_events = fights_data
             .fights
             .iter()

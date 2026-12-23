@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { useSettings } from "./SettingsContext";
 import { useMarker } from "./MarkerContext";
+import { useVideo } from "./VideoContext";
 import { QUALITY_SETTINGS, RECORDING_EVENT_TIMEOUT_MS } from "../types/settings";
 import { getErrorMessage } from "../services/tauri";
 import {
@@ -65,6 +66,8 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   const appStatusDetail = windowGoneDetail ?? combatWatchDetail ?? autoRecordingConfigDetail;
   const { settings, updateSettings } = useSettings();
   const { addEvent, setEvents, setEncounters, setPlayers, clearEvents } = useMarker();
+  const { isPlaybackFileSelected } = useVideo();
+  const playbackMetadataRequestRef = useRef<{ filePath: string } | null>(null);
   const operationInFlightRef = useRef(false);
   const isRecordingRef = useRef(false);
   const recordingOriginRef = useRef<RecordingOrigin | null>(null);
@@ -340,33 +343,34 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   }, [addEvent, clearPendingAutoStop, settings.enableAutoRecording]);
 
   const loadPlaybackMetadata = useCallback(async (filePath: string) => {
-    if (isRecording) {
+    if (isRecordingRef.current || !isPlaybackFileSelected(filePath)) {
       return;
     }
 
-    const normalizedPath = filePath.trim();
-    if (!normalizedPath) {
-      setEvents([]);
-      setEncounters([]);
-      setPlayers([]);
-      return;
+    if (playbackMetadataRequestRef.current?.filePath !== filePath) {
+      clearEvents();
     }
+    const request = { filePath };
+    playbackMetadataRequestRef.current = request;
+    const isCurrent = () =>
+      playbackMetadataRequestRef.current === request &&
+      isPlaybackFileSelected(filePath) &&
+      !isRecordingRef.current;
 
     try {
-      const metadata = await invoke<RecordingMetadata | null>("get_recording_metadata", {
-        filePath: normalizedPath,
-      });
-
-      setEvents(convertRecordingMetadataToGameEvents(metadata));
-      setEncounters(metadata?.encounters ?? []);
-      setPlayers(metadata?.players ?? []);
+      const metadata = await invoke<RecordingMetadata | null>("get_recording_metadata", { filePath });
+      if (isCurrent()) {
+        setEvents(convertRecordingMetadataToGameEvents(metadata));
+        setEncounters(metadata?.encounters ?? []);
+        setPlayers(metadata?.players ?? []);
+      }
     } catch (error) {
-      console.warn("Failed to load recording metadata. Falling back to no markers.", error);
-      setEvents([]);
-      setEncounters([]);
-      setPlayers([]);
+      if (isCurrent()) {
+        console.warn("Failed to load recording metadata. Falling back to no markers.", error);
+        clearEvents();
+      }
     }
-  }, [isRecording, setEncounters, setEvents, setPlayers]);
+  }, [clearEvents, isPlaybackFileSelected, setEncounters, setEvents, setPlayers]);
 
   const bumpPlaybackMetadataEpoch = useCallback(() => {
     setPlaybackMetadataEpoch((currentEpoch) => currentEpoch + 1);

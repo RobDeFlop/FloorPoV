@@ -24,6 +24,7 @@ interface VideoContextType {
   setVolume: (volume: number) => void;
   setPlaybackRate: (rate: number) => void;
   loadVideo: (src: string, filePath: string) => void;
+  isPlaybackFileSelected: (filePath: string) => boolean;
   clearPlayback: () => void;
   enterCompareMode: (left: CompareVideoSlot, right: CompareVideoSlot) => void;
   exitCompareMode: () => void;
@@ -261,6 +262,10 @@ export function VideoProvider({ children }: { children: ReactNode }) {
     }
   }, [exitFullscreen, restorePlaybackWindow, setFullscreenPhase]);
 
+  const isPlaybackFileSelected = useCallback((filePath: string) => (
+    loadedFilePathRef.current === filePath
+  ), []);
+
   const clearSinglePlayback = useCallback(() => {
     if (loadingTimeoutRef.current !== null) {
       clearTimeout(loadingTimeoutRef.current);
@@ -470,6 +475,7 @@ export function VideoProvider({ children }: { children: ReactNode }) {
         setVolume,
         setPlaybackRate,
         loadVideo,
+        isPlaybackFileSelected,
         clearPlayback,
         enterCompareMode,
         exitCompareMode,

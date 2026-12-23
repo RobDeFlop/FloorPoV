@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useSettings } from "../contexts/SettingsContext";
@@ -18,12 +18,29 @@ export interface UseRecordingsListResult {
  */
 export function useRecordingsList(): UseRecordingsListResult {
   const { settings } = useSettings();
+  const { outputFolder } = settings;
   const [recordings, setRecordings] = useState<RecordingInfo[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const folderLoadRef = useRef<{ folderPath: string; latestRequest: number } | null>(null);
+
+  useLayoutEffect(() => {
+    folderLoadRef.current = { folderPath: outputFolder, latestRequest: 0 };
+    return () => {
+      folderLoadRef.current = null;
+    };
+  }, [outputFolder]);
 
   const loadRecordings = useCallback(async () => {
-    if (!settings.outputFolder) {
+    const folderLoad = folderLoadRef.current;
+    if (!folderLoad) {
+      return;
+    }
+
+    const request = ++folderLoad.latestRequest;
+    const isCurrent = () =>
+      folderLoadRef.current === folderLoad && folderLoad.latestRequest === request;
+    if (!folderLoad.folderPath) {
       setRecordings([]);
       setError(null);
       setIsLoading(false);
@@ -35,20 +52,26 @@ export function useRecordingsList(): UseRecordingsListResult {
 
     try {
       const result = await invoke<RecordingInfo[]>("get_recordings_list", {
-        folderPath: settings.outputFolder,
+        folderPath: folderLoad.folderPath,
       });
-      setRecordings([...result].reverse());
+      if (isCurrent()) {
+        setRecordings([...result].reverse());
+      }
     } catch (loadError) {
-      console.error("Failed to load recordings:", loadError);
-      setError("Could not load recordings from the output folder.");
+      if (isCurrent()) {
+        console.error("Failed to load recordings:", loadError);
+        setError("Could not load recordings from the output folder.");
+      }
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) {
+        setIsLoading(false);
+      }
     }
-  }, [settings.outputFolder]);
+  }, []);
 
   useEffect(() => {
     void loadRecordings();
-  }, [loadRecordings]);
+  }, [loadRecordings, outputFolder]);
 
   useEffect(() => {
     const unlistenRecordingStopped = listen("recording-stopped", () => {
