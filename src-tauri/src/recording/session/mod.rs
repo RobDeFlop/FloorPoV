@@ -15,8 +15,8 @@ use super::model::{
     SharedRecordingState, WindowCaptureAvailability, WINDOW_CAPTURE_UNAVAILABLE_WARNING,
 };
 use super::segments::{
-    build_segment_output_path, cleanup_segment_workspace, create_segment_workspace,
-    finalize_segmented_recording, remux_to_library_mp4,
+    build_segment_output_path, create_segment_workspace, finalize_segmented_recording,
+    remux_to_library_mp4,
 };
 use super::window_capture::{
     evaluate_window_capture_availability, resolve_capture_dimensions,
@@ -137,25 +137,28 @@ pub(crate) fn spawn_ffmpeg_recording_task(
                 &mut stop_rx,
             );
 
-            if run_result.output_written {
+            if run_result.output_written && run_result.force_killed {
                 let probe = super::mp4::probe_mp4(&segment_output_path);
-                if run_result.force_killed && !probe.has_media_fragment() {
+                if probe.has_media_fragment() {
                     tracing::warn!(
                         segment_path = %segment_output_path.display(),
                         wall_clock_secs = run_result.wall_clock_duration.as_secs_f32(),
-                        "FFmpeg was force-killed before a media fragment was written; segment discarded"
+                        "FFmpeg was force-killed, but the fragmented MP4 still has media"
                     );
                 } else {
-                    if run_result.force_killed {
-                        tracing::warn!(
-                            segment_path = %segment_output_path.display(),
-                            wall_clock_secs = run_result.wall_clock_duration.as_secs_f32(),
-                            "FFmpeg was force-killed, but the fragmented MP4 still has media"
-                        );
-                    }
-                    segment_paths.push(segment_output_path);
-                    segment_durations.push(run_result.wall_clock_duration);
+                    tracing::warn!(
+                        segment_path = %segment_output_path.display(),
+                        wall_clock_secs = run_result.wall_clock_duration.as_secs_f32(),
+                        "FFmpeg was force-killed before a media fragment was written"
+                    );
                 }
+            }
+            // Count even incomplete files so a join that omits them cannot delete them.
+            if segment_workspace.is_some()
+                && (run_result.output_written || segment_output_path.is_file())
+            {
+                segment_paths.push(segment_output_path);
+                segment_durations.push(run_result.wall_clock_duration);
             }
 
             if run_result.ffmpeg_succeeded {
@@ -197,16 +200,13 @@ pub(crate) fn spawn_ffmpeg_recording_task(
 
         state.blocking_write().is_stopping = true;
         let save_result = if let Some(workspace) = &segment_workspace {
-            let finalize_result = finalize_segmented_recording(
+            finalize_segmented_recording(
                 &session_config.ffmpeg_binary_path,
                 workspace,
                 &segment_paths,
                 &segment_durations,
                 &session_config.output_path,
-            );
-
-            cleanup_segment_workspace(workspace);
-            finalize_result
+            )
         } else {
             remux_to_library_mp4(
                 &session_config.ffmpeg_binary_path,
