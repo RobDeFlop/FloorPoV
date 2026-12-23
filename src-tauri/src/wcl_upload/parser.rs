@@ -2,18 +2,15 @@ use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::json;
 
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
-
-use crate::wcl_upload::constants::CREATE_NO_WINDOW;
 use crate::wcl_upload::error::UploadError;
+use crate::wcl_upload::filesystem::node_runtime_command;
 use crate::wcl_upload::types::{
     CollectFightsResponse, CollectMasterInfoResponse, ParseLinesResponse,
 };
@@ -111,14 +108,14 @@ impl ParserBridge {
                 ))
             })?;
 
-        let mut command = Command::new(node_binary_path);
+        let mut command = node_runtime_command(node_binary_path);
         command.current_dir(harness_parent);
+        // Node implicitly permits reading the entrypoint. Assets and log lines arrive on stdin.
+        command.arg("--permission");
         command.arg(harness_file_name);
         command.stdin(Stdio::piped());
         command.stdout(Stdio::piped());
         command.stderr(Stdio::piped());
-        #[cfg(target_os = "windows")]
-        command.creation_flags(CREATE_NO_WINDOW);
 
         let mut child = command.spawn().map_err(|error| {
             UploadError::Message(format!(
@@ -343,13 +340,108 @@ impl Drop for ParserBridge {
 
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     use super::*;
+    use crate::wcl_upload::constants::{
+        NODE_RESOURCE_PATH_WINDOWS_X64, PARSER_HARNESS_RESOURCE_PATH,
+    };
+    use crate::wcl_upload::filesystem::check_node_runtime;
+
+    #[test]
+    #[ignore = "requires the bundled Windows Node runtime (bun run prepare:node-runtime)"]
+    fn parser_bridge_limits_node_apis_and_keeps_scan_upload_and_live_commands() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let node = manifest_dir
+            .join(NODE_RESOURCE_PATH_WINDOWS_X64)
+            .canonicalize()
+            .expect("resolve bundled Node runtime");
+        let harness = manifest_dir
+            .join(PARSER_HARNESS_RESOURCE_PATH)
+            .canonicalize()
+            .expect("resolve parser harness");
+        check_node_runtime(&node).expect("check bundled Node version");
+
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time since epoch")
+            .as_nanos();
+        let write_probe = std::env::temp_dir().join(format!("floorpov-parser-write-{timestamp}"));
+        let gamedata = format!(
+            "const writeProbe = {}; const fixtureZone = 'Fixture zone';",
+            json!(write_probe)
+        );
+        let bridge = ParserBridge::new(
+            &node,
+            &harness,
+            &gamedata,
+            r#"
+                const fs = process.getBuiltinModule("node:fs");
+                const { spawnSync } = process.getBuiltinModule("node:child_process");
+                function expectDenied(operation) {
+                    try { operation(); }
+                    catch (error) {
+                        if (error.code === "ERR_ACCESS_DENIED") return;
+                        throw error;
+                    }
+                    throw new Error("Expected permission check to deny the operation");
+                }
+                fs.readFileSync(process.argv[1]);
+                expectDenied(() => fs.readFileSync("README.md"));
+                expectDenied(() => fs.readFileSync("../Cargo.toml"));
+                expectDenied(() => fs.writeFileSync(writeProbe, "fixture"));
+                expectDenied(() => spawnSync(process.execPath, ["--version"]));
+
+                let parsedLineCount, logFights, scannedRaids, logStartDate, logCurrDate;
+                const logVersion = 20, gameVersion = 1, mythic = false, startTime = 100, endTime = 200;
+                function clearParserState() { logFights = { fights: [] }; }
+                function parseLogLine(line) {
+                    logFights.fights.push({ eventCount: 1, eventsString: line, zoneName: fixtureZone });
+                }
+                function pushLogFight() {}
+                const lastAssignedActorID = 1, actorsString = "fixture actor";
+                const lastAssignedAbilityID = 0, abilitiesString = "";
+                const lastAssignedTupleID = 0, tuplesString = "";
+                const lastAssignedPetID = 0, petsString = "";
+                function buildActorsString() {}
+                function buildPetsString() {}
+            "#,
+        );
+        if write_probe.exists() {
+            fs::remove_file(write_probe).expect("clean up write probe");
+            panic!("parser was able to create a file");
+        }
+        let mut bridge = bridge.expect("initialize parser with only the harness readable");
+        bridge.clear_state().expect("clear parser state");
+        bridge.set_start_date("2026-01-01").expect("set log date");
+
+        // Scan, upload and live flush share these commands. Live also pushes the final fight.
+        for (line, push_fight) in [
+            ("scan", true),
+            ("upload", true),
+            ("live", false),
+            ("finish", true),
+        ] {
+            bridge
+                .parse_lines(&[line.to_string()], 2)
+                .expect("parse fixture line");
+            let response = bridge.collect_fights(push_fight).expect("collect fights");
+            assert_eq!(response.fights.len(), 1);
+            assert_eq!(response.fights[0].events_string, line);
+            assert_eq!(
+                response.fights[0].zone_name.as_deref(),
+                Some("Fixture zone")
+            );
+            if line != "scan" {
+                let master_info = bridge.collect_master_info().expect("collect master info");
+                assert_eq!(master_info.actors_string, "fixture actor");
+            }
+            bridge.clear_fights().expect("clear collected fights");
+        }
+    }
 
     fn fixture_parser(parser_code: &str) -> ParserBridge {
-        use crate::wcl_upload::constants::{
-            NODE_RESOURCE_PATH_WINDOWS_X64, PARSER_HARNESS_RESOURCE_PATH,
-        };
-
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         ParserBridge::new(
             &manifest_dir.join(NODE_RESOURCE_PATH_WINDOWS_X64),

@@ -122,13 +122,26 @@ pub(crate) fn resolve_node_binary_path(app_handle: &AppHandle) -> Result<PathBuf
     )))
 }
 
-pub(crate) fn check_node_runtime(node_binary_path: &Path) -> Result<(), UploadError> {
+pub(crate) fn node_runtime_command(node_binary_path: &Path) -> Command {
     let mut command = Command::new(node_binary_path);
+    // Do not inherit Node runtime options or unrelated app environment variables.
+    command.env_clear();
+    #[cfg(target_os = "windows")]
+    {
+        // Node needs SystemRoot to initialize on Windows.
+        if let Some(system_root) = std::env::var_os("SystemRoot") {
+            command.env("SystemRoot", system_root);
+        }
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+pub(crate) fn check_node_runtime(node_binary_path: &Path) -> Result<(), UploadError> {
+    let mut command = node_runtime_command(node_binary_path);
     command.arg("--version");
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
-    #[cfg(target_os = "windows")]
-    command.creation_flags(CREATE_NO_WINDOW);
 
     let output = command.output().map_err(|error| {
         UploadError::Message(format!(
@@ -157,23 +170,45 @@ pub(crate) fn check_node_runtime(node_binary_path: &Path) -> Result<(), UploadEr
         stdout_text
     };
 
-    let major = parse_node_major_version(&version_text).ok_or_else(|| {
+    validate_node_version(&version_text)
+}
+
+fn validate_node_version(version_text: &str) -> Result<(), UploadError> {
+    let version = parse_node_version(version_text).ok_or_else(|| {
         UploadError::Message(format!(
             "Could not parse bundled Node.js version '{version_text}'."
         ))
     })?;
 
-    if major < 18 {
+    // Node 24.2 added implicit read access to the script entrypoint in permission mode.
+    if version < (24, 2, 0) {
         return Err(UploadError::Message(format!(
-            "Node.js 18+ is required. Bundled runtime reports '{version_text}'."
+            "Node.js 24.2.0 or later is required to run the parser in permission mode. Bundled runtime reports '{version_text}'."
         )));
     }
 
     Ok(())
 }
 
-fn parse_node_major_version(version_text: &str) -> Option<u32> {
-    let trimmed = version_text.trim();
-    let normalized = trimmed.strip_prefix('v').unwrap_or(trimmed);
-    normalized.split('.').next()?.parse::<u32>().ok()
+fn parse_node_version(version_text: &str) -> Option<(u32, u32, u32)> {
+    let mut components = version_text.strip_prefix('v')?.split('.');
+    let major = components.next()?.parse().ok()?;
+    let minor = components.next()?.parse().ok()?;
+    let patch = components.next()?.parse().ok()?;
+    components.next().is_none().then_some((major, minor, patch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_node_version;
+
+    #[test]
+    fn validate_node_version_requires_permission_mode_with_implicit_entrypoint_reads() {
+        for version in ["v18.0.0", "v22.13.0", "v24.1.9", "v24", "v24.2.0-pre"] {
+            assert!(validate_node_version(version).is_err(), "{version}");
+        }
+        for version in ["v24.2.0", "v24.15.0", "v25.0.0"] {
+            assert!(validate_node_version(version).is_ok(), "{version}");
+        }
+    }
 }
