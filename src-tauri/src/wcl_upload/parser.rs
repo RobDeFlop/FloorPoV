@@ -1,7 +1,11 @@
+use std::collections::VecDeque;
 use std::ffi::OsStr;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use serde_json::json;
 
@@ -10,16 +14,64 @@ use std::os::windows::process::CommandExt;
 
 use crate::wcl_upload::constants::CREATE_NO_WINDOW;
 use crate::wcl_upload::error::UploadError;
-use crate::wcl_upload::filesystem::read_child_stderr;
 use crate::wcl_upload::types::{
     CollectFightsResponse, CollectMasterInfoResponse, ParseLinesResponse,
 };
+
+const STDERR_TAIL_BYTES: usize = 8 * 1024;
+const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
+
+struct ParserStderr {
+    tail: Arc<Mutex<VecDeque<u8>>>,
+    finished: mpsc::Receiver<()>,
+}
+
+impl ParserStderr {
+    fn start(mut stderr: ChildStderr) -> io::Result<Self> {
+        let tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_BYTES)));
+        let drain_tail = Arc::clone(&tail);
+        let (finished_tx, finished) = mpsc::channel();
+        thread::Builder::new()
+            .name("wcl-parser-stderr".to_string())
+            .spawn(move || {
+                let mut chunk = [0; 4096];
+                loop {
+                    match stderr.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(size) => {
+                            let mut tail =
+                                drain_tail.lock().unwrap_or_else(PoisonError::into_inner);
+                            let overflow = (tail.len() + size).saturating_sub(STDERR_TAIL_BYTES);
+                            tail.drain(..overflow);
+                            tail.extend(&chunk[..size]);
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(error) => {
+                            tracing::warn!(%error, "Failed to drain WarcraftLogs parser stderr");
+                            break;
+                        }
+                    }
+                }
+                drop(finished_tx);
+            })?;
+        Ok(Self { tail, finished })
+    }
+
+    fn crash_tail(&self) -> String {
+        // Give the reader time to catch up without waiting indefinitely for pipe EOF.
+        let _ = self.finished.recv_timeout(STDERR_DRAIN_TIMEOUT);
+        let mut tail = self.tail.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(tail.make_contiguous())
+            .trim()
+            .to_string()
+    }
+}
 
 pub(crate) struct ParserBridge {
     child: Child,
     stdin: BufWriter<ChildStdin>,
     stdout: BufReader<ChildStdout>,
-    stderr: Option<ChildStderr>,
+    stderr: ParserStderr,
 }
 
 impl ParserBridge {
@@ -75,15 +127,18 @@ impl ParserBridge {
             ))
         })?;
 
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| UploadError::Message("Failed to open parser stdin".to_string()))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| UploadError::Message("Failed to open parser stdout".to_string()))?;
-        let stderr = child.stderr.take();
+        let (Some(stdin), Some(stdout), Some(stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            terminate_parser(&mut child);
+            return Err(UploadError::Message(
+                "Failed to open parser pipes".to_string(),
+            ));
+        };
+        let stderr = ParserStderr::start(stderr).map_err(|error| {
+            terminate_parser(&mut child);
+            UploadError::Message(format!("Failed to start parser stderr reader: {error}"))
+        })?;
 
         let mut bridge = Self {
             child,
@@ -103,9 +158,13 @@ impl ParserBridge {
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
         if !is_ready {
-            return Err(UploadError::Message(
-                "Failed to initialize WarcraftLogs parser harness".to_string(),
-            ));
+            let message = ready_payload
+                .get("error")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("Parser did not signal readiness");
+            return Err(UploadError::Message(format!(
+                "Failed to initialize WarcraftLogs parser harness: {message}"
+            )));
         }
 
         Ok(bridge)
@@ -230,61 +289,127 @@ impl ParserBridge {
         Ok(())
     }
 
-    fn map_stdin_write_error(&mut self, error: std::io::Error) -> UploadError {
-        if error.kind() != std::io::ErrorKind::BrokenPipe {
+    fn map_stdin_write_error(&mut self, error: io::Error) -> UploadError {
+        if error.kind() != io::ErrorKind::BrokenPipe {
             return UploadError::Io(error);
         }
+        self.unexpected_exit()
+    }
 
-        let stderr_output = self
-            .stderr
-            .as_mut()
-            .map(read_child_stderr)
-            .transpose()
-            .unwrap_or(None)
-            .unwrap_or_default();
-
-        if stderr_output.trim().is_empty() {
-            return UploadError::Message(
-                "Parser process exited unexpectedly before initialization. Ensure parser-harness.cjs is present and bundled Node runtime can execute CommonJS scripts."
-                    .to_string(),
-            );
+    fn unexpected_exit(&mut self) -> UploadError {
+        let stderr_tail = self.stderr.crash_tail();
+        let mut message = "Parser process exited unexpectedly".to_string();
+        match self.child.try_wait() {
+            Ok(Some(status)) => message.push_str(&format!(" ({status})")),
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, "Failed to get WarcraftLogs parser exit status"),
         }
-
-        UploadError::Message(format!(
-            "Parser process exited unexpectedly before initialization. stderr: {}",
-            stderr_output.trim()
-        ))
+        message.push('.');
+        if !stderr_tail.is_empty() {
+            message.push_str(" Recent stderr: ");
+            message.push_str(&stderr_tail);
+        }
+        UploadError::Message(message)
     }
 
     fn read_json_line(&mut self) -> Result<serde_json::Value, UploadError> {
-        let mut line = String::new();
-        let bytes_read = self.stdout.read_line(&mut line)?;
-        if bytes_read == 0 {
-            let stderr_output = self
-                .stderr
-                .as_mut()
-                .map(read_child_stderr)
-                .transpose()?
-                .unwrap_or_default();
-            let stderr_suffix = if stderr_output.trim().is_empty() {
-                String::new()
-            } else {
-                format!(" stderr: {}", stderr_output.trim())
-            };
-            return Err(UploadError::Message(format!(
-                "Parser process exited unexpectedly.{stderr_suffix}"
-            )));
+        let mut line = Vec::new();
+        self.stdout.read_until(b'\n', &mut line)?;
+        if !line.ends_with(b"\n") {
+            return Err(self.unexpected_exit());
         }
 
-        serde_json::from_str(line.trim()).map_err(|error| {
+        serde_json::from_slice(&line).map_err(|error| {
             UploadError::Message(format!("Failed to parse parser response JSON: {error}"))
         })
     }
 }
 
+fn terminate_parser(child: &mut Child) {
+    if let Err(error) = child.kill() {
+        tracing::warn!(%error, "Failed to stop WarcraftLogs parser");
+        return;
+    }
+    if let Err(error) = child.wait() {
+        tracing::warn!(%error, "Failed to reap WarcraftLogs parser");
+    }
+}
+
 impl Drop for ParserBridge {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        terminate_parser(&mut self.child);
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+
+    fn fixture_parser(parser_code: &str) -> ParserBridge {
+        use crate::wcl_upload::constants::{
+            NODE_RESOURCE_PATH_WINDOWS_X64, PARSER_HARNESS_RESOURCE_PATH,
+        };
+
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        ParserBridge::new(
+            &manifest_dir.join(NODE_RESOURCE_PATH_WINDOWS_X64),
+            &manifest_dir.join(PARSER_HARNESS_RESOURCE_PATH),
+            "",
+            parser_code,
+        )
+        .expect("start fixture parser")
+    }
+
+    #[test]
+    #[ignore = "requires the bundled Windows Node runtime (bun run prepare:node-runtime)"]
+    fn parser_bridge_reports_the_crash_tail_on_partial_stdout() {
+        let mut bridge = fixture_parser(
+            r#"
+                let parsedLineCount = 0;
+                function parseLogLine() {
+                    window.setErrorText("fixture parser crashed mid-response");
+                    process.stdout.write('{"ok":');
+                    process.exit(1);
+                }
+            "#,
+        );
+        let error = bridge
+            .parse_lines(&["fixture line".to_string()], 2)
+            .expect_err("parser exited mid-response")
+            .to_string();
+        assert!(
+            error.contains("fixture parser crashed mid-response"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the bundled Windows Node runtime (bun run prepare:node-runtime)"]
+    fn parser_bridge_drains_warnings_and_reports_the_crash_tail() {
+        let mut bridge = fixture_parser(
+            r#"
+                let parsedLineCount = 0;
+                function parseLogLine(line) {
+                    if (line === "crash") {
+                        window.setErrorText("fixture parser crashed");
+                        process.exit(1);
+                    }
+                    window.setWarningText(line);
+                }
+            "#,
+        );
+
+        let mut lines = vec!["x".repeat(4096); 512];
+        lines[0] = "old warning".to_string();
+        bridge.parse_lines(&lines, 2).expect("parse noisy batch");
+        bridge.parse_lines(&lines, 2).expect("parse another batch");
+
+        let error = bridge
+            .parse_lines(&["crash".to_string()], 2)
+            .expect_err("parser exited")
+            .to_string();
+        assert!(error.contains("fixture parser crashed"), "{error}");
+        assert!(!error.contains("old warning"));
+        assert!(error.len() < 9 * 1024, "crash diagnostic exceeded 9 KiB");
     }
 }

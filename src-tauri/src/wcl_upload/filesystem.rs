@@ -177,12 +177,3 @@ fn parse_node_major_version(version_text: &str) -> Option<u32> {
     let normalized = trimmed.strip_prefix('v').unwrap_or(trimmed);
     normalized.split('.').next()?.parse::<u32>().ok()
 }
-
-pub(crate) fn read_child_stderr(
-    stderr: &mut std::process::ChildStderr,
-) -> Result<String, UploadError> {
-    let mut buffer = String::new();
-    use std::io::Read;
-    stderr.read_to_string(&mut buffer)?;
-    Ok(buffer)
-}
