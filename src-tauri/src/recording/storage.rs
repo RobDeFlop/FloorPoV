@@ -11,10 +11,57 @@ use std::os::windows::{
 };
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
-    FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
+    FileDispositionInfo, FileIdInfo, GetFileInformationByHandleEx, SetFileInformationByHandle,
+    DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_INFO,
+    FILE_SHARE_READ,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RecordingFileIdentity(u64, u128);
+
+#[cfg(windows)]
+pub(super) fn recording_file_identity(file: &File) -> io::Result<RecordingFileIdentity> {
+    let mut information = FILE_ID_INFO::default();
+    // SAFETY: The live handle and correctly sized output buffer are valid for this call.
+    let success = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut information).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if success == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(RecordingFileIdentity(
+        information.VolumeSerialNumber,
+        u128::from_le_bytes(information.FileId.Identifier),
+    ))
+}
+
+#[cfg(unix)]
+pub(super) fn recording_file_identity(file: &File) -> io::Result<RecordingFileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    Ok(RecordingFileIdentity(metadata.dev(), metadata.ino().into()))
+}
+
+pub(super) fn open_recording_source(path: &Path) -> io::Result<(File, RecordingFileIdentity)> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    options.share_mode(FILE_SHARE_READ);
+    let Some((file, _)) = open_regular_recording(path, options)? else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Not a regular video file",
+        ));
+    };
+    let identity = recording_file_identity(&file)?;
+    Ok((file, identity))
+}
 
 pub(super) fn create_output_reservation(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
@@ -114,6 +161,32 @@ fn open_owned_recording_for_deletion(path: &Path) -> io::Result<Option<(File, Me
         .access_mode(FILE_GENERIC_READ | DELETE)
         .share_mode(FILE_SHARE_READ);
     open_owned_recording(path, options)
+}
+
+pub(super) fn discard_empty_recording(
+    path: &Path,
+    expected: RecordingFileIdentity,
+) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        let mut options = OpenOptions::new();
+        options
+            .access_mode(FILE_GENERIC_READ | DELETE)
+            .share_mode(FILE_SHARE_READ);
+        match open_regular_recording(path, options) {
+            Ok(Some((file, metadata)))
+                if metadata.len() == 0 && recording_file_identity(&file)? == expected =>
+            {
+                mark_recording_for_deletion(&file)?;
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (path, expected);
+    Ok(())
 }
 
 #[cfg(windows)]
