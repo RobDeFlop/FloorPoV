@@ -163,11 +163,11 @@ export function GameModeRecordingsBrowser({
       setActionError(null);
 
       try {
-        await loadPlaybackMetadata(recording.file_path);
         loadVideo(
           await toPlaybackSource(recording.file_path, settings.outputFolder),
           recording.file_path,
         );
+        await loadPlaybackMetadata(recording.file_path);
         onRecordingActivate(recording);
       } catch (loadError) {
         console.error("Failed to activate recording:", loadError);

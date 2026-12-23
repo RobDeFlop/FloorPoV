@@ -89,10 +89,9 @@ export function RecordingsList({
     setDeleteError(null);
 
     try {
-      await loadPlaybackMetadata(recording.file_path);
-
       const recordingSource = await toPlaybackSource(recording.file_path, settings.outputFolder);
       loadVideo(recordingSource, recording.file_path);
+      await loadPlaybackMetadata(recording.file_path);
       onRecordingActivate?.(recording);
     } catch (loadError) {
       console.error('Failed to load recording:', loadError);

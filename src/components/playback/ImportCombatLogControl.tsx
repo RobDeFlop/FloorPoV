@@ -20,14 +20,16 @@ interface ImportModeDialogState {
 }
 
 export function ImportCombatLogControl() {
-  const { loadedFilePath, duration } = useVideo();
+  const { loadedFilePath, duration, isPlaybackFileSelected } = useVideo();
   const { isRecording, loadPlaybackMetadata, bumpPlaybackMetadataEpoch } = useRecording();
   const [isImporting, setIsImporting] = useState(false);
   const [runImport] = useState(() => createCombatLogImport(setIsImporting));
   const [modeDialog, setModeDialog] = useState<ImportModeDialogState | null>(null);
-  const [statusMessage, setStatusMessage] = useState<{ tone: "error" | "success"; text: string } | null>(
-    null,
-  );
+  const [statusMessage, setStatusMessage] = useState<{
+    filePath: string;
+    tone: "error" | "success";
+    text: string;
+  } | null>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
   const previouslyFocusedElementRef = useRef<HTMLElement | null>(null);
 
@@ -114,7 +116,9 @@ export function ImportCombatLogControl() {
           });
 
           await loadPlaybackMetadata(loadedFilePath);
-          bumpPlaybackMetadataEpoch();
+          if (isPlaybackFileSelected(loadedFilePath)) {
+            bumpPlaybackMetadataEpoch();
+          }
 
           const backupHint = result.backupPath
             ? " Previous metadata was saved as a .meta.json.bak sidecar."
@@ -124,13 +128,14 @@ export function ImportCombatLogControl() {
               ? " New events were merged into the existing sidecar."
               : " Combat events were replaced. Manual markers were kept.";
           setStatusMessage({
+            filePath: loadedFilePath,
             tone: "success",
             text: `Imported ${result.importedEventCount.toLocaleString()} combat events.${modeHint}${backupHint}`,
           });
         },
       });
     } catch (error) {
-      setStatusMessage({ tone: "error", text: getErrorMessage(error) });
+      setStatusMessage({ filePath: loadedFilePath, tone: "error", text: getErrorMessage(error) });
     }
   };
 
@@ -160,7 +165,7 @@ export function ImportCombatLogControl() {
         )}
       </ControlIconButton>
 
-      {statusMessage && (
+      {statusMessage?.filePath === loadedFilePath && (
         <div
           className={`absolute bottom-full right-0 z-30 mb-2 w-72 rounded-sm border px-3 py-2 text-xs shadow-(--surface-glow) ${
             statusMessage.tone === "error"
