@@ -292,9 +292,14 @@ pub async fn delete_recording_note(file_path: String, note_id: String) -> Result
 }
 
 #[tauri::command]
-pub fn delete_recording(file_path: String) -> Result<(), String> {
-    let path = Path::new(&file_path);
+pub async fn delete_recording(file_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || delete_recording_files(Path::new(&file_path)))
+        .await
+        .map_err(|error| format!("Delete recording task failed: {error}"))?
+}
 
+fn delete_recording_files(path: &Path) -> Result<(), String> {
+    let _metadata_update = recording_metadata::lock_recording_metadata_update()?;
     if !path.exists() {
         return Err("Recording file does not exist".to_string());
     }

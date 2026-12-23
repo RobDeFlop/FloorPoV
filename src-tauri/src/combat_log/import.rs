@@ -100,11 +100,26 @@ fn import_combat_log_onto_recording_inner(
 
     let parsed_snapshot = parse_combat_log_file_to_snapshot(&combat_log_file)?;
     let video_duration_seconds = required_video_duration(video_duration_seconds)?;
+    commit_import_snapshot(
+        &recording_file,
+        mode,
+        parsed_snapshot,
+        video_duration_seconds,
+    )
+}
+
+fn commit_import_snapshot(
+    recording_path: &Path,
+    mode: ImportCombatLogMode,
+    parsed_snapshot: RecordingMetadataSnapshot,
+    video_duration_seconds: f64,
+) -> Result<ImportCombatLogResult, String> {
     let _metadata_update = lock_recording_metadata_update()?;
-    let existing_metadata = read_recording_metadata(&recording_file)?;
+    validate_recording_path(recording_path)?;
+    let existing_metadata = read_recording_metadata(recording_path)?;
     let aligned_snapshot = align_snapshot_to_recording(
         parsed_snapshot,
-        &recording_file,
+        recording_path,
         existing_metadata.as_ref(),
         Some(video_duration_seconds),
     )?;
@@ -114,12 +129,12 @@ fn import_combat_log_onto_recording_inner(
         .as_ref()
         .is_some_and(RecordingMetadata::has_combat_content)
     {
-        backup_recording_metadata(&recording_file)?.map(|path| path.to_string_lossy().to_string())
+        backup_recording_metadata(recording_path)?.map(|path| path.to_string_lossy().to_string())
     } else {
         None
     };
 
-    let mut metadata = existing_metadata.unwrap_or_else(|| RecordingMetadata::new(&recording_file));
+    let mut metadata = existing_metadata.unwrap_or_else(|| RecordingMetadata::new(recording_path));
     match mode {
         ImportCombatLogMode::Overwrite => {
             let preserved_manual_markers = take_manual_markers(&metadata);
@@ -132,10 +147,10 @@ fn import_combat_log_onto_recording_inner(
     }
 
     rebase_recording_metadata_from_log_clock(&mut metadata);
-    write_recording_metadata(&recording_file, &metadata)?;
+    write_recording_metadata(recording_path, &metadata)?;
 
     Ok(ImportCombatLogResult {
-        recording_path: recording_file.to_string_lossy().to_string(),
+        recording_path: recording_path.to_string_lossy().to_string(),
         mode: mode.as_str().to_string(),
         imported_event_count,
         total_event_count: metadata.important_events.len() as u64,
@@ -860,17 +875,19 @@ fn sort_important_events(events: &mut [RecordingImportantEventMetadata]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        import_combat_log_onto_recording_inner, looks_like_complete_combat_log_line,
-        parse_combat_log_file_to_snapshot, parse_recording_clock_from_stem,
-        window_snapshot_to_clock, ImportCombatLogMode, RecordingClock, MATCH_SLACK_SECONDS,
+        commit_import_snapshot, import_combat_log_onto_recording_inner,
+        looks_like_complete_combat_log_line, parse_combat_log_file_to_snapshot,
+        parse_recording_clock_from_stem, window_snapshot_to_clock, ImportCombatLogMode,
+        RecordingClock, MATCH_SLACK_SECONDS,
     };
     use crate::combat_log::metadata::{
         persist_recording_metadata_snapshot, RecordingMetadataAccumulator,
     };
     use crate::recording::metadata::{
-        backup_recording_metadata, metadata_sidecar_backup_path, read_recording_metadata,
-        update_manual_marker_name_in_sidecar, upsert_recording_note, write_recording_metadata,
-        RecordingImportantEventMetadata, RecordingMetadata, RecordingMetadataSnapshot,
+        backup_recording_metadata, metadata_sidecar_backup_path, metadata_sidecar_path,
+        read_recording_metadata, update_manual_marker_name_in_sidecar, upsert_recording_note,
+        write_recording_metadata, RecordingImportantEventMetadata, RecordingMetadata,
+        RecordingMetadataSnapshot,
     };
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
@@ -1151,6 +1168,39 @@ mod tests {
         let mut existing = vec![event.clone()];
         super::merge_important_events(&mut existing, vec![event]);
         assert_eq!(existing.len(), 1);
+    }
+
+    #[test]
+    fn import_does_not_recreate_metadata_when_the_recording_is_deleted_during_parsing() {
+        let directory = unique_temp_directory();
+        let recording_path = directory.join("screen_recording_20260911_175201.mp4");
+        std::fs::write(&recording_path, b"test").unwrap();
+        upsert_recording_note(&recording_path, None, 2.0, "Review the pull").unwrap();
+        backup_recording_metadata(&recording_path).unwrap();
+        let log_path = write_log(
+            &directory,
+            "WoWCombatLog.txt",
+            &format!(
+                "{}\n",
+                player_death_line("9/11/2026 17:52:05.000", "Enemy0")
+            ),
+        );
+        let parsed_snapshot = parse_combat_log_file_to_snapshot(&log_path).unwrap();
+        tauri::async_runtime::block_on(crate::settings::delete_recording(
+            recording_path.to_string_lossy().into_owned(),
+        ))
+        .unwrap();
+
+        let result = commit_import_snapshot(
+            &recording_path,
+            ImportCombatLogMode::Overwrite,
+            parsed_snapshot,
+            40.0,
+        );
+        assert!(!metadata_sidecar_path(&recording_path).exists());
+        assert!(!metadata_sidecar_backup_path(&recording_path).exists());
+        assert!(result.unwrap_err().contains("Recording file not found"));
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
