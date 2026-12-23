@@ -6,7 +6,7 @@ pub(crate) mod tail;
 pub(crate) mod watch;
 
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -44,6 +44,13 @@ pub(crate) fn find_latest_combat_log_path(wow_folder: &str) -> Result<Option<Pat
 pub(crate) fn find_latest_combat_log_in_directory(
     logs_directory: &Path,
 ) -> Result<Option<PathBuf>, String> {
+    find_latest_combat_log_excluding(logs_directory, &HashSet::new())
+}
+
+pub(crate) fn find_latest_combat_log_excluding(
+    logs_directory: &Path,
+    retired_log_paths: &HashSet<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
     let directory_entries = match std::fs::read_dir(logs_directory) {
         Ok(entries) => entries,
         Err(error) => {
@@ -59,7 +66,7 @@ pub(crate) fn find_latest_combat_log_in_directory(
     for entry_result in directory_entries {
         let entry = entry_result.map_err(|error| error.to_string())?;
         let path = entry.path();
-        if !path.is_file() {
+        if retired_log_paths.contains(&path) || !path.is_file() {
             continue;
         }
 

@@ -5,13 +5,26 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 pub(crate) fn complete_log_end_offset(file: &mut File) -> io::Result<u64> {
-    let mut end = file.metadata()?.len();
+    complete_log_end_offset_at(file, u64::MAX)
+}
+
+pub(crate) fn complete_log_end_offset_at(file: &mut File, limit: u64) -> io::Result<u64> {
+    let mut end = file.metadata()?.len().min(limit);
     let mut buffer = [0; 4096];
     while end > 0 {
         let start = end.saturating_sub(buffer.len() as u64);
         let chunk = &mut buffer[..(end - start) as usize];
         file.seek(SeekFrom::Start(start))?;
-        file.read_exact(chunk)?;
+        if let Err(error) = file.read_exact(chunk) {
+            if error.kind() == io::ErrorKind::UnexpectedEof {
+                let shorter_end = file.metadata()?.len();
+                if shorter_end < end {
+                    end = shorter_end;
+                    continue;
+                }
+            }
+            return Err(error);
+        }
         if let Some(newline) = chunk.iter().rposition(|&byte| byte == b'\n') {
             return Ok(start + newline as u64 + 1);
         }
@@ -21,7 +34,10 @@ pub(crate) fn complete_log_end_offset(file: &mut File) -> io::Result<u64> {
 }
 
 pub(crate) fn open_log_tail(path: &Path, offset: &mut u64) -> io::Result<BufReader<File>> {
-    let mut file = File::open(path)?;
+    seek_log_tail(File::open(path)?, offset)
+}
+
+pub(crate) fn seek_log_tail(mut file: File, offset: &mut u64) -> io::Result<BufReader<File>> {
     if file.metadata()?.len() < *offset {
         *offset = 0;
     }

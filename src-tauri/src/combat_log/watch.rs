@@ -1,6 +1,7 @@
 use notify::{Event, EventKind, RecursiveMode, Watcher};
+use std::collections::HashSet;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
@@ -14,11 +15,14 @@ use crate::recording::metadata::{
 
 use super::metadata::{persist_recording_metadata_snapshot, RecordingMetadataAccumulator};
 use super::parse::{extract_combat_trigger_event, extract_log_timestamp, LogTimestamp};
-use super::tail::{complete_log_end_offset, open_log_tail, read_complete_log_line};
+use super::tail::{
+    complete_log_end_offset, complete_log_end_offset_at, open_log_tail, read_complete_log_line,
+    seek_log_tail,
+};
 use super::{
-    build_combat_log_directory_path, find_latest_combat_log_in_directory,
-    find_latest_combat_log_path, is_combat_log_file_name, CombatEvent, CombatTriggerEvent,
-    CombatWatchStatusEvent, EVENT_MANUAL_MARKER,
+    build_combat_log_directory_path, find_latest_combat_log_excluding, find_latest_combat_log_path,
+    is_combat_log_file_name, CombatEvent, CombatTriggerEvent, CombatWatchStatusEvent,
+    EVENT_MANUAL_MARKER,
 };
 
 struct WatchState {
@@ -46,10 +50,34 @@ static WATCH_STATE: LazyLock<Mutex<WatchLifecycle>> = LazyLock::new(Mutex::defau
 struct PreparedWatch {
     logs_directory: PathBuf,
     log_path: Option<PathBuf>,
-    initial_offset: u64,
+    initial_offset: WatchLogOffset,
     start_time: Instant,
     metadata_accumulator: Arc<Mutex<RecordingMetadataAccumulator>>,
     seed_status: Option<SeedStatus>,
+}
+
+#[derive(Default)]
+struct WatchLogOffset {
+    bytes: u64,
+    needs_alignment: bool,
+}
+
+impl WatchLogOffset {
+    fn open(&mut self, path: &Path) -> io::Result<BufReader<File>> {
+        if !self.needs_alignment {
+            return open_log_tail(path, &mut self.bytes);
+        }
+
+        let mut file = File::open(path)?;
+        self.bytes = if file.metadata()?.len() < self.bytes {
+            0
+        } else {
+            complete_log_end_offset_at(&mut file, self.bytes)?
+        };
+        let reader = seek_log_tail(file, &mut self.bytes)?;
+        self.needs_alignment = false;
+        Ok(reader)
+    }
 }
 
 struct SeedStatus {
@@ -135,28 +163,10 @@ fn prepare_watch(wow_folder: &str) -> Result<PreparedWatch, String> {
     let log_path = find_latest_combat_log_path(wow_folder)?;
     let start_time = Instant::now();
     let metadata_accumulator = Arc::new(Mutex::new(RecordingMetadataAccumulator::default()));
-    let (initial_offset, seed_status) = if let Some(path) = &log_path {
-        let mut file = File::open(path).map_err(|error| error.to_string())?;
-        let offset = complete_log_end_offset(&mut file).map_err(|error| error.to_string())?;
-        let status = match seed_metadata_context_from_log_tail(file, offset, &metadata_accumulator)
-        {
-            Err(error) => Some(SeedStatus {
-                level: "warn",
-                message: format!("Combat context seed failed: {error}"),
-            }),
-            Ok(()) => metadata_accumulator
-                .lock()
-                .ok()
-                .and_then(|accumulator| accumulator.current_context_zone_name())
-                .map(|name| SeedStatus {
-                    level: "info",
-                    message: format!("Context seeded: {name}"),
-                }),
-        };
-        (offset, status)
-    } else {
-        (0, None)
-    };
+    let (initial_offset, seed_status) = log_path
+        .as_deref()
+        .map(|path| probe_watch_tail(path, &metadata_accumulator))
+        .unwrap_or_default();
     Ok(PreparedWatch {
         logs_directory,
         log_path,
@@ -165,6 +175,56 @@ fn prepare_watch(wow_folder: &str) -> Result<PreparedWatch, String> {
         metadata_accumulator,
         seed_status,
     })
+}
+
+fn probe_watch_tail(
+    path: &Path,
+    metadata_accumulator: &Arc<Mutex<RecordingMetadataAccumulator>>,
+) -> (WatchLogOffset, Option<SeedStatus>) {
+    let inspected = File::open(path).and_then(|mut file| {
+        let bytes = complete_log_end_offset(&mut file)?;
+        Ok((file, bytes))
+    });
+    let (file, bytes) = match inspected {
+        Ok(inspected) => inspected,
+        Err(error) => {
+            // Register the watcher even when another process has the current log open exclusively.
+            let bytes = std::fs::metadata(path)
+                .map(|metadata| metadata.len())
+                .unwrap_or_default();
+            return (
+                WatchLogOffset {
+                    bytes,
+                    needs_alignment: true,
+                },
+                Some(SeedStatus {
+                    level: "warn",
+                    message: format!("Combat context seed failed: {error}"),
+                }),
+            );
+        }
+    };
+    let status = match seed_metadata_context_from_log_tail(file, bytes, metadata_accumulator) {
+        Err(error) => Some(SeedStatus {
+            level: "warn",
+            message: format!("Combat context seed failed: {error}"),
+        }),
+        Ok(()) => metadata_accumulator
+            .lock()
+            .ok()
+            .and_then(|accumulator| accumulator.current_context_zone_name())
+            .map(|name| SeedStatus {
+                level: "info",
+                message: format!("Context seeded: {name}"),
+            }),
+    };
+    (
+        WatchLogOffset {
+            bytes,
+            needs_alignment: false,
+        },
+        status,
+    )
 }
 
 fn activate_watch(
@@ -183,11 +243,20 @@ fn activate_watch(
     if let Some(SeedStatus { level, message }) = seed_status {
         emit_combat_watch_status(app_handle, level, &message, log_path.as_deref());
     }
+    let mut watch_state = WatchState {
+        handle: None,
+        start_time,
+        recording_output_path: None,
+        metadata_accumulator,
+    };
+    if let Some(output_path) = recording_output_path {
+        begin_watch_recording_session(&mut watch_state, output_path);
+    }
+
     let app_handle_clone = app_handle.clone();
     let log_path_clone = log_path.clone();
-    let metadata_accumulator_clone = Arc::clone(&metadata_accumulator);
-
-    let handle = tokio::spawn(async move {
+    let metadata_accumulator_clone = Arc::clone(&watch_state.metadata_accumulator);
+    watch_state.handle = Some(tokio::spawn(async move {
         if let Err(error) = watch_combat_log(
             app_handle_clone,
             logs_directory,
@@ -200,17 +269,7 @@ fn activate_watch(
         {
             tracing::error!("Combat log watcher stopped: {error}");
         }
-    });
-
-    let mut watch_state = WatchState {
-        handle: Some(handle),
-        start_time,
-        recording_output_path: None,
-        metadata_accumulator,
-    };
-    if let Some(output_path) = recording_output_path {
-        begin_watch_recording_session(&mut watch_state, output_path);
-    }
+    }));
 
     if log_path.is_some() {
         emit_combat_watch_status(app_handle, "info", "Combatlog watcher active!", None);
@@ -559,7 +618,7 @@ async fn watch_combat_log(
     app_handle: AppHandle,
     logs_directory: PathBuf,
     initial_log_path: Option<PathBuf>,
-    initial_offset: u64,
+    initial_offset: WatchLogOffset,
     start_time: Instant,
     metadata_accumulator: Arc<Mutex<RecordingMetadataAccumulator>>,
 ) -> Result<(), String> {
@@ -579,50 +638,51 @@ async fn watch_combat_log(
 
     let mut current_log_path = initial_log_path;
     let mut file_offset = initial_offset;
-    while let Some(notification_result) = notify_receiver.recv().await {
-        match notification_result {
-            Ok(event) => {
-                if !is_relevant_notification(&event) {
-                    continue;
-                }
+    let mut retired_log_paths = HashSet::new();
+    // Catch up after subscribing, including lines completed while the watcher was arming.
+    loop {
+        if let Some(latest_log_path) =
+            find_latest_combat_log_excluding(&logs_directory, &retired_log_paths)?
+        {
+            apply_latest_combat_log_path(
+                &app_handle,
+                &mut current_log_path,
+                &mut file_offset,
+                &mut retired_log_paths,
+                latest_log_path,
+                start_time,
+                &metadata_accumulator,
+            )?;
+        }
 
-                if let Some(latest_log_path) = find_latest_combat_log_in_directory(&logs_directory)?
-                {
-                    apply_latest_combat_log_path(
-                        &app_handle,
-                        &mut current_log_path,
-                        &mut file_offset,
-                        latest_log_path,
-                        start_time,
-                        &metadata_accumulator,
-                    )?;
-                }
-
-                if let Some(log_path) = current_log_path.as_ref() {
-                    if let Err(error) = read_and_emit_new_events(
-                        &app_handle,
-                        log_path,
-                        &mut file_offset,
-                        start_time,
-                        &metadata_accumulator,
-                    ) {
-                        tracing::warn!("Failed to parse combat log update: {error}");
-                    }
-                }
+        if let Some(log_path) = current_log_path.as_ref() {
+            if let Err(error) = read_and_emit_new_events(
+                &app_handle,
+                log_path,
+                &mut file_offset,
+                start_time,
+                &metadata_accumulator,
+            ) {
+                tracing::warn!("Failed to parse combat log update: {error}");
             }
-            Err(error) => {
-                tracing::warn!("Combat log watcher error: {error}");
+        }
+
+        loop {
+            match notify_receiver.recv().await {
+                Some(Ok(event)) if is_relevant_notification(&event) => break,
+                Some(Ok(_)) => {}
+                Some(Err(error)) => tracing::warn!("Combat log watcher error: {error}"),
+                None => return Ok(()),
             }
         }
     }
-
-    Ok(())
 }
 
 fn apply_latest_combat_log_path(
     app_handle: &AppHandle,
     current_log_path: &mut Option<PathBuf>,
-    file_offset: &mut u64,
+    file_offset: &mut WatchLogOffset,
+    retired_log_paths: &mut HashSet<PathBuf>,
     latest_log_path: PathBuf,
     start_time: Instant,
     metadata_accumulator: &Arc<Mutex<RecordingMetadataAccumulator>>,
@@ -635,10 +695,10 @@ fn apply_latest_combat_log_path(
         return Ok(());
     }
 
-    if let Some(old_log_path) = current_log_path.as_ref() {
+    if let Some(old_log_path) = current_log_path.take() {
         if let Err(error) = read_and_emit_new_events(
             app_handle,
-            old_log_path,
+            &old_log_path,
             file_offset,
             start_time,
             metadata_accumulator,
@@ -649,6 +709,7 @@ fn apply_latest_combat_log_path(
             );
         }
 
+        retired_log_paths.insert(old_log_path);
         let abandoned_end = {
             let mut accumulator = metadata_accumulator
                 .lock()
@@ -664,8 +725,8 @@ fn apply_latest_combat_log_path(
         }
     }
 
-    *current_log_path = Some(latest_log_path.clone());
-    *file_offset = 0;
+    *current_log_path = Some(latest_log_path);
+    *file_offset = WatchLogOffset::default();
     emit_combat_watch_status(app_handle, "info", "Combatlog watcher active!", None);
     Ok(())
 }
@@ -687,14 +748,16 @@ fn is_relevant_notification(event: &Event) -> bool {
 fn read_and_emit_new_events(
     app_handle: &AppHandle,
     log_path: &Path,
-    file_offset: &mut u64,
+    file_offset: &mut WatchLogOffset,
     start_time: Instant,
     metadata_accumulator: &Arc<Mutex<RecordingMetadataAccumulator>>,
 ) -> Result<(), String> {
-    let mut reader = open_log_tail(log_path, file_offset).map_err(|error| error.to_string())?;
+    let mut reader = file_offset
+        .open(log_path)
+        .map_err(|error| error.to_string())?;
     let mut buffer = Vec::new();
 
-    while let Some(line) = read_complete_log_line(&mut reader, &mut buffer, file_offset)
+    while let Some(line) = read_complete_log_line(&mut reader, &mut buffer, &mut file_offset.bytes)
         .map_err(|error| error.to_string())?
     {
         let elapsed_seconds = start_time.elapsed().as_secs_f64();
@@ -731,7 +794,8 @@ fn read_and_emit_new_events(
 
 #[cfg(test)]
 mod tests {
-    use super::{find_latest_combat_log_in_directory, wow_folder_is_valid};
+    use super::wow_folder_is_valid;
+    use crate::combat_log::find_latest_combat_log_in_directory;
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -844,6 +908,43 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn watcher_starts_when_the_existing_log_is_locked_and_recovers_the_partial_line() {
+        use std::io::Write;
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = temp_dir("watch-locked-log");
+        let logs = root.join("Logs");
+        fs::create_dir(&logs).unwrap();
+        let log = logs.join("WoWCombatLog.txt");
+        fs::write(&log, b"complete before watch\nlog line ").unwrap();
+        let mut writer = fs::OpenOptions::new()
+            .append(true)
+            .share_mode(0)
+            .open(&log)
+            .unwrap();
+        assert!(fs::File::open(&log).is_err());
+
+        let mut prepared = super::prepare_watch(logs.to_str().unwrap()).unwrap();
+        assert_eq!(prepared.seed_status.unwrap().level, "warn");
+        assert_eq!(prepared.log_path.as_deref(), Some(log.as_path()));
+        writer.write_all(b"finished\r\n").unwrap();
+        drop(writer);
+
+        let mut reader = prepared.initial_offset.open(&log).unwrap();
+        let line = super::read_complete_log_line(
+            &mut reader,
+            &mut Vec::new(),
+            &mut prepared.initial_offset.bytes,
+        )
+        .unwrap()
+        .map(str::to_string);
+        assert_eq!(line.as_deref(), Some("log line finished"));
+        drop(reader);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn watcher_seeds_only_completed_lines_and_starts_reading_at_the_partial_line() {
         let root = temp_dir("watch-seed");
@@ -851,19 +952,45 @@ mod tests {
         fs::create_dir(&logs).unwrap();
         let complete_line = "2/22 20:15:10.000  ZONE_CHANGED,\"Complete zone\"\r\n";
         let partial_line = "2/22 20:15:11.000  ZONE_CHANGED,\"Partial zone\"";
-        fs::write(
-            logs.join("WoWCombatLog.txt"),
-            format!("{complete_line}{partial_line}"),
-        )
-        .unwrap();
+        use std::io::Write;
 
-        let prepared = super::prepare_watch(logs.to_str().unwrap()).unwrap();
+        let log = logs.join("WoWCombatLog.txt");
+        fs::write(&log, format!("{complete_line}{partial_line}")).unwrap();
 
-        assert_eq!(prepared.initial_offset, complete_line.len() as u64);
+        let mut prepared = super::prepare_watch(logs.to_str().unwrap()).unwrap();
+
+        assert_eq!(prepared.initial_offset.bytes, complete_line.len() as u64);
         assert_eq!(
             prepared.seed_status.unwrap().message,
             "Context seeded: Complete zone"
         );
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&log)
+            .unwrap()
+            .write_all(b"\r\n")
+            .unwrap();
+        let mut reader = prepared.initial_offset.open(&log).unwrap();
+        let mut buffer = Vec::new();
+        assert_eq!(
+            super::read_complete_log_line(
+                &mut reader,
+                &mut buffer,
+                &mut prepared.initial_offset.bytes
+            )
+            .unwrap(),
+            Some(partial_line)
+        );
+        assert_eq!(
+            super::read_complete_log_line(
+                &mut reader,
+                &mut buffer,
+                &mut prepared.initial_offset.bytes
+            )
+            .unwrap(),
+            None
+        );
+        drop(reader);
         fs::remove_dir_all(root).unwrap();
     }
 

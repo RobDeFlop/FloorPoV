@@ -17,8 +17,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 use tokio::sync::watch;
 
-use crate::combat_log::find_latest_combat_log_path;
 use crate::combat_log::tail::{complete_log_end_offset, open_log_tail, read_complete_log_line};
+use crate::combat_log::{
+    build_combat_log_directory_path, find_latest_combat_log_excluding, find_latest_combat_log_path,
+};
 use crate::wcl_upload::constants::{
     BASE_URL, BATCH_SIZE, CHROME_VERSION_FALLBACK, CLIENT_VERSION_FALLBACK,
     ELECTRON_VERSION_FALLBACK, LIVE_FLUSH_INTERVAL_MS, LIVE_MAX_READ_LINES_PER_POLL,
@@ -1021,6 +1023,7 @@ fn run_live_upload(
     );
 
     let mut buffered_lines = Vec::new();
+    let mut retired_log_paths = HashSet::new();
     run_live_report(
         stop_requested,
         |final_batch| {
@@ -1029,6 +1032,7 @@ fn run_live_upload(
                     &runtime.wow_folder,
                     &runtime.log_path,
                     runtime.file_offset,
+                    &retired_log_paths,
                 )?;
                 return flush_stopped_live_log(
                     snapshots,
@@ -1043,6 +1047,7 @@ fn run_live_upload(
                 &runtime.wow_folder,
                 &mut runtime.log_path,
                 &mut runtime.file_offset,
+                &mut retired_log_paths,
                 &mut buffered_lines,
             )?;
 
@@ -1608,33 +1613,62 @@ fn read_live_log_lines(
     wow_folder: &str,
     log_path: &mut PathBuf,
     file_offset: &mut u64,
+    retired_log_paths: &mut HashSet<PathBuf>,
     buffered_lines: &mut Vec<String>,
 ) -> Result<bool, UploadError> {
-    let next_log = find_latest_combat_log_path(wow_folder)
-        .map_err(UploadError::Message)?
-        .filter(|latest_path| latest_path != log_path);
-    let remaining = match open_log_tail(log_path, file_offset) {
-        Ok(mut reader) => append_live_log_batch(
+    let next_log = next_live_log_path(wow_folder, log_path, retired_log_paths)?;
+    let remaining = match open_current_live_log(log_path, file_offset, next_log.is_some())? {
+        Some(mut reader) => append_live_log_batch(
             &mut reader,
             file_offset,
             buffered_lines,
             LIVE_MAX_READ_LINES_PER_POLL,
         )?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound && next_log.is_some() => {
-            LIVE_MAX_READ_LINES_PER_POLL
-        }
-        Err(error) => return Err(error.into()),
+        None => LIVE_MAX_READ_LINES_PER_POLL,
     };
 
     let Some(next_log) = next_log.filter(|_| remaining > 0) else {
         return Ok(false);
     };
+    let mut next_offset = 0;
+    let Some(mut reader) = open_live_log(&next_log, &mut next_offset)? else {
+        return Ok(false);
+    };
     // A partial tail is not a reason to wait on a file WoW has rotated away from.
-    *log_path = next_log;
-    *file_offset = 0;
-    let mut reader = open_log_tail(log_path, file_offset)?;
-    append_live_log_batch(&mut reader, file_offset, buffered_lines, remaining)?;
+    append_live_log_batch(&mut reader, &mut next_offset, buffered_lines, remaining)?;
+    retired_log_paths.insert(std::mem::replace(log_path, next_log));
+    *file_offset = next_offset;
     Ok(true)
+}
+
+fn next_live_log_path(
+    wow_folder: &str,
+    log_path: &Path,
+    retired_log_paths: &HashSet<PathBuf>,
+) -> Result<Option<PathBuf>, UploadError> {
+    let logs_directory = build_combat_log_directory_path(wow_folder);
+    find_latest_combat_log_excluding(&logs_directory, retired_log_paths)
+        .map(|latest| latest.filter(|latest_path| latest_path != log_path))
+        .map_err(UploadError::Message)
+}
+
+fn open_live_log(path: &Path, offset: &mut u64) -> io::Result<Option<BufReader<File>>> {
+    match open_log_tail(path, offset) {
+        Ok(reader) => Ok(Some(reader)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn open_current_live_log(
+    path: &Path,
+    offset: &mut u64,
+    rotating: bool,
+) -> io::Result<Option<BufReader<File>>> {
+    if rotating && std::fs::metadata(path).is_ok_and(|metadata| *offset >= metadata.len()) {
+        return Ok(None);
+    }
+    open_live_log(path, offset)
 }
 
 fn append_live_log_batch(
@@ -1659,8 +1693,7 @@ struct LiveLogSnapshot {
 }
 
 impl LiveLogSnapshot {
-    fn open(path: &Path, mut offset: u64) -> io::Result<Self> {
-        let reader = open_log_tail(path, &mut offset)?;
+    fn capture(reader: BufReader<File>, offset: u64) -> io::Result<Self> {
         let remaining_bytes = reader.get_ref().metadata()?.len().saturating_sub(offset);
         Ok(Self {
             reader: reader.take(remaining_bytes),
@@ -1672,20 +1705,21 @@ impl LiveLogSnapshot {
 fn capture_live_log_snapshots(
     wow_folder: &str,
     log_path: &Path,
-    file_offset: u64,
+    mut file_offset: u64,
+    retired_log_paths: &HashSet<PathBuf>,
 ) -> Result<impl Iterator<Item = LiveLogSnapshot>, UploadError> {
-    let next_log = find_latest_combat_log_path(wow_folder)
-        .map_err(UploadError::Message)?
-        .filter(|latest_path| latest_path != log_path);
-    let current = match LiveLogSnapshot::open(log_path, file_offset) {
-        Ok(snapshot) => Some(snapshot),
-        Err(error) if error.kind() == io::ErrorKind::NotFound && next_log.is_some() => None,
-        Err(error) => return Err(error.into()),
-    };
-    let next = next_log
-        .as_deref()
-        .map(|path| LiveLogSnapshot::open(path, 0))
+    let next_log = next_live_log_path(wow_folder, log_path, retired_log_paths)?;
+    let current = open_current_live_log(log_path, &mut file_offset, next_log.is_some())?
+        .map(|reader| LiveLogSnapshot::capture(reader, file_offset))
         .transpose()?;
+    let next = if let Some(path) = next_log {
+        let mut next_offset = 0;
+        open_live_log(&path, &mut next_offset)?
+            .map(|reader| LiveLogSnapshot::capture(reader, next_offset))
+            .transpose()?
+    } else {
+        None
+    };
     Ok(current.into_iter().chain(next))
 }
 
@@ -1793,6 +1827,7 @@ mod tests {
         ACTIVE_LIVE_UPLOAD, LIVE_MAX_READ_LINES_PER_POLL,
     };
     use std::cell::RefCell;
+    use std::collections::HashSet;
     use std::fs::{self, OpenOptions};
     use std::future::{poll_fn, Future};
     use std::io::Write;
@@ -1800,16 +1835,23 @@ mod tests {
     use std::task::Poll;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    #[test]
-    fn live_reader_drains_complete_old_lines_then_rotates_past_a_partial_tail() {
+    fn live_log_directory(label: &str) -> std::path::PathBuf {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let folder = std::env::temp_dir().join(format!("floorpov-live-rotation-{unique}"));
-        let logs = folder.join("Logs");
+        let logs = std::env::temp_dir()
+            .join(format!("floorpov-live-{label}-{unique}"))
+            .join("Logs");
         fs::create_dir_all(&logs).unwrap();
+        logs
+    }
+
+    #[test]
+    fn live_reader_drains_complete_old_lines_then_rotates_past_a_partial_tail() {
+        let logs = live_log_directory("rotation");
         let mut current_log = logs.join("WoWCombatLog-old.txt");
+        let old_log = current_log.clone();
         let new_log = logs.join("WoWCombatLog-new.txt");
         let mut first_lines = "old complete\n".repeat(LIVE_MAX_READ_LINES_PER_POLL);
         first_lines.push_str("last complete\nold unfinished");
@@ -1829,17 +1871,28 @@ mod tests {
             .unwrap();
 
         let mut offset = 0;
+        let mut retired_log_paths = HashSet::new();
         let mut lines = Vec::new();
         let wow_folder = logs.to_str().unwrap();
-        assert!(
-            !read_live_log_lines(wow_folder, &mut current_log, &mut offset, &mut lines).unwrap()
-        );
+        assert!(!read_live_log_lines(
+            wow_folder,
+            &mut current_log,
+            &mut offset,
+            &mut retired_log_paths,
+            &mut lines
+        )
+        .unwrap());
         assert_eq!(lines, vec!["old complete"; LIVE_MAX_READ_LINES_PER_POLL]);
         assert_ne!(current_log, new_log);
         lines.clear();
-        assert!(
-            read_live_log_lines(wow_folder, &mut current_log, &mut offset, &mut lines).unwrap()
-        );
+        assert!(read_live_log_lines(
+            wow_folder,
+            &mut current_log,
+            &mut offset,
+            &mut retired_log_paths,
+            &mut lines
+        )
+        .unwrap());
         assert_eq!(lines, ["last complete", "new complete"]);
         assert_eq!(current_log, new_log);
 
@@ -1849,14 +1902,112 @@ mod tests {
             .unwrap()
             .write_all(b"plete\r\n")
             .unwrap();
-        assert!(
-            !read_live_log_lines(wow_folder, &mut current_log, &mut offset, &mut lines).unwrap()
-        );
-        assert!(
-            !read_live_log_lines(wow_folder, &mut current_log, &mut offset, &mut lines).unwrap()
-        );
+        assert!(!read_live_log_lines(
+            wow_folder,
+            &mut current_log,
+            &mut offset,
+            &mut retired_log_paths,
+            &mut lines
+        )
+        .unwrap());
+        assert!(!read_live_log_lines(
+            wow_folder,
+            &mut current_log,
+            &mut offset,
+            &mut retired_log_paths,
+            &mut lines
+        )
+        .unwrap());
         assert_eq!(lines, ["last complete", "new complete", "new incomplete"]);
-        fs::remove_dir_all(folder).unwrap();
+
+        let mut late_writer = OpenOptions::new().append(true).open(old_log).unwrap();
+        late_writer.write_all(b"\n").unwrap();
+        late_writer
+            .set_modified(SystemTime::now() + Duration::from_secs(10))
+            .unwrap();
+        assert!(!read_live_log_lines(
+            wow_folder,
+            &mut current_log,
+            &mut offset,
+            &mut retired_log_paths,
+            &mut lines
+        )
+        .unwrap());
+        assert_eq!(lines, ["last complete", "new complete", "new incomplete"]);
+        drop(late_writer);
+        fs::remove_dir_all(logs.parent().unwrap()).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn live_reader_does_not_reopen_a_drained_locked_log_when_it_rotates() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let logs = live_log_directory("locked-log");
+        let mut current_log = logs.join("WoWCombatLog-old.txt");
+        fs::write(&current_log, b"already sent\n").unwrap();
+        let mut offset = fs::metadata(&current_log).unwrap().len();
+        let blocker = OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(&current_log)
+            .unwrap();
+        blocker
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+            .unwrap();
+        assert!(fs::File::open(&current_log).is_err());
+        let next_log = logs.join("WoWCombatLog-new.txt");
+        fs::write(&next_log, b"new line\n").unwrap();
+        let mut lines = Vec::new();
+
+        assert!(read_live_log_lines(
+            logs.to_str().unwrap(),
+            &mut current_log,
+            &mut offset,
+            &mut HashSet::new(),
+            &mut lines
+        )
+        .unwrap());
+        assert_eq!(lines, ["new line"]);
+        assert_eq!(current_log, next_log);
+        drop(blocker);
+        fs::remove_dir_all(logs.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn live_reader_waits_for_the_next_log_if_the_current_log_is_removed() {
+        let logs = live_log_directory("replacement");
+        let mut current_log = logs.join("WoWCombatLog-old.txt");
+        fs::write(&current_log, b"already sent\n").unwrap();
+        let mut offset = fs::metadata(&current_log).unwrap().len();
+        fs::remove_file(&current_log).unwrap();
+        let mut retired_log_paths = HashSet::new();
+        let mut lines = Vec::new();
+        let wow_folder = logs.to_str().unwrap();
+
+        assert!(!read_live_log_lines(
+            wow_folder,
+            &mut current_log,
+            &mut offset,
+            &mut retired_log_paths,
+            &mut lines
+        )
+        .unwrap());
+        assert!(lines.is_empty());
+
+        let next_log = logs.join("WoWCombatLog-new.txt");
+        fs::write(&next_log, b"new line\n").unwrap();
+        assert!(read_live_log_lines(
+            wow_folder,
+            &mut current_log,
+            &mut offset,
+            &mut retired_log_paths,
+            &mut lines
+        )
+        .unwrap());
+        assert_eq!(lines, ["new line"]);
+        assert_eq!(current_log, next_log);
+        fs::remove_dir_all(logs.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -1901,13 +2052,7 @@ mod tests {
 
     #[test]
     fn live_stop_drains_complete_disk_lines_appended_during_a_send_without_chasing_appends() {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let folder = std::env::temp_dir().join(format!("floorpov-live-stop-{unique}"));
-        let logs = folder.join("Logs");
-        fs::create_dir_all(&logs).unwrap();
+        let logs = live_log_directory("stop");
         let mut current_log = logs.join("WoWCombatLog.txt");
         let existing_line = "written before live upload\n";
         fs::write(&current_log, existing_line).unwrap();
@@ -1916,6 +2061,7 @@ mod tests {
         writer.write_all(b"in-flight line\n").unwrap();
 
         let mut buffered_lines = Vec::new();
+        let mut retired_log_paths = HashSet::new();
         let mut sent_lines = Vec::new();
         let stop_requested = AtomicBool::new(false);
         let mut report_closed = false;
@@ -1924,7 +2070,12 @@ mod tests {
             &stop_requested,
             |final_batch| {
                 if final_batch {
-                    let snapshots = capture_live_log_snapshots(wow_folder, &current_log, offset)?;
+                    let snapshots = capture_live_log_snapshots(
+                        wow_folder,
+                        &current_log,
+                        offset,
+                        &retired_log_paths,
+                    )?;
                     writer.write_all(b"finishes late\nwritten after stop\n")?;
                     return flush_stopped_live_log(
                         snapshots,
@@ -1941,6 +2092,7 @@ mod tests {
                     wow_folder,
                     &mut current_log,
                     &mut offset,
+                    &mut retired_log_paths,
                     &mut buffered_lines,
                 )?;
                 writer.write_all(b"written during send\npartial ")?;
@@ -1958,7 +2110,7 @@ mod tests {
         assert!(report_closed);
         assert_eq!(sent_lines, ["in-flight line", "written during send"]);
         drop(writer);
-        fs::remove_dir_all(folder).unwrap();
+        fs::remove_dir_all(logs.parent().unwrap()).unwrap();
     }
 
     #[test]
