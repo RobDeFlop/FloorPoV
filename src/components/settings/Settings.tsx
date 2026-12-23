@@ -859,7 +859,11 @@ export function Settings({
               <FormField
                 id={FIELD_IDS.maxStorageGB}
                 label="Maximum storage (GB)"
-                description={`Oldest recordings are removed when this limit is reached (minimum ${MIN_STORAGE_GB} GB)`}
+                description={
+                  "FloorPoV deletes the oldest tracked recordings first. " +
+                  "Recordings made before storage tracking and other videos do not count. " +
+                  `Minimum: ${MIN_STORAGE_GB} GB.`
+                }
               >
                 <Input
                   id={FIELD_IDS.maxStorageGB}

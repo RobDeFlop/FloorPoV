@@ -5,8 +5,11 @@ mod model;
 mod mp4;
 mod segments;
 mod session;
+pub(crate) mod storage;
 mod window_capture;
 
+use std::fs::File;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Instant;
 
@@ -104,22 +107,7 @@ pub async fn start_recording(
     let effective_bitrate = recording_settings.effective_bitrate(width, height);
     let estimated_size = recording_settings.estimate_size_bytes_for_capture(width, height);
 
-    let current_size = crate::settings::get_folder_size(output_folder.clone())?;
-    if current_size + estimated_size > max_storage_bytes {
-        let cleanup_result = crate::settings::cleanup_old_recordings(
-            output_folder.clone(),
-            max_storage_bytes,
-            estimated_size,
-        )?;
-
-        if cleanup_result.deleted_count > 0 {
-            if let Err(error) = app_handle.emit("storage-cleanup", cleanup_result) {
-                tracing::warn!("Failed to emit storage-cleanup event: {error}");
-            }
-        }
-    }
-
-    let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
+    let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
     let prefix = match &capture_input {
         CaptureInput::Monitor => "screen".to_string(),
         CaptureInput::Window { window_title, .. } => {
@@ -135,10 +123,6 @@ pub async fn start_recording(
             }
         }
     };
-    let filename = format!("{prefix}_recording_{timestamp}.mp4");
-    let output_path = Path::new(&output_folder).join(filename);
-    let output_path_str = output_path.to_string_lossy().to_string();
-
     recording_settings.bitrate = effective_bitrate;
     let output_frame_rate = recording_settings.frame_rate.max(1);
     let ffmpeg_binary_path = ffmpeg::resolve_ffmpeg_binary_path(&app_handle)?;
@@ -168,43 +152,130 @@ pub async fn start_recording(
     let (stop_tx, stop_rx) = mpsc::channel(1);
     let (completion_tx, completion_rx) = watch::channel(None);
 
-    {
-        let mut recording_state = state.write().await;
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Serialize quota changes and publishing recording state with other starts and quit.
+        let mut recording_state = state.blocking_write();
         ensure_recording_can_start(&recording_state)?;
-
+        let (output_path, output_identity, cleanup_result) = prepare_recording_storage(
+            Path::new(&output_folder),
+            &prefix,
+            &timestamp,
+            max_storage_bytes,
+            estimated_size,
+        )?;
         recording_state.is_recording = true;
         recording_state.is_stopping = false;
-        recording_state.current_output_path = Some(output_path_str.clone());
+        recording_state.current_output_path = Some(output_path.clone());
         recording_state.started_at = Some(Instant::now());
         recording_state.stop_tx = Some(stop_tx);
         recording_state.completion = Some(completion_rx);
-    }
+        drop(recording_state);
 
-    session::spawn_ffmpeg_recording_task(
-        app_handle.clone(),
-        state.inner().clone(),
-        RecordingSessionConfig {
-            output_path: output_path_str.clone(),
-            ffmpeg_binary_path,
-            video_quality: recording_settings.video_quality.clone(),
-            video_encoder_preference: recording_settings.video_encoder_preference.clone(),
-            requested_frame_rate: recording_settings.frame_rate,
-            output_frame_rate,
-            bitrate: recording_settings.bitrate,
-            capture_input,
-            include_system_audio: recording_settings.enable_system_audio,
-            audio_capture_mode: recording_settings.audio_capture_mode.clone(),
-            enable_diagnostics: recording_settings.enable_recording_diagnostics,
-        },
-        stop_rx,
-        completion_tx,
-    );
+        if cleanup_result.deleted_count > 0 {
+            if let Err(error) = app_handle.emit("storage-cleanup", cleanup_result) {
+                tracing::warn!("Failed to emit storage-cleanup event: {error}");
+            }
+        }
 
-    Ok(model::RecordingStartedPayload {
-        output_path: output_path_str,
-        width,
-        height,
+        session::spawn_ffmpeg_recording_task(
+            app_handle,
+            state,
+            RecordingSessionConfig {
+                output_path: output_path.clone(),
+                output_identity,
+                ffmpeg_binary_path,
+                video_quality: recording_settings.video_quality,
+                video_encoder_preference: recording_settings.video_encoder_preference,
+                requested_frame_rate: recording_settings.frame_rate,
+                output_frame_rate,
+                bitrate: recording_settings.bitrate,
+                capture_input,
+                include_system_audio: recording_settings.enable_system_audio,
+                audio_capture_mode: recording_settings.audio_capture_mode,
+                enable_diagnostics: recording_settings.enable_recording_diagnostics,
+            },
+            stop_rx,
+            completion_tx,
+        );
+
+        Ok(model::RecordingStartedPayload {
+            output_path,
+            width,
+            height,
+        })
     })
+    .await
+    .map_err(|error| format!("Failed to prepare recording storage: {error}"))?
+}
+
+fn prepare_recording_storage(
+    folder: &Path,
+    prefix: &str,
+    timestamp: &str,
+    max_bytes: u64,
+    required_space: u64,
+) -> Result<
+    (
+        String,
+        storage::RecordingFileIdentity,
+        crate::settings::CleanupResult,
+    ),
+    String,
+> {
+    // Secure a writable output before deleting anything. The unmarked reservation is not owned.
+    let (output_path, reservation) = reserve_recording_output(folder, prefix, timestamp)?;
+    let prepared = storage::recording_file_identity(&reservation)
+        .map_err(|error| format!("Failed to identify reserved recording output: {error}"))
+        .and_then(|identity| {
+            crate::settings::cleanup_recording_storage(folder, max_bytes, required_space)
+                .map(|result| (identity, result))
+        });
+    match prepared {
+        Ok((identity, result)) => Ok((output_path, identity, result)),
+        Err(error) => {
+            if let Err(rollback_error) = storage::discard_output_reservation(reservation) {
+                tracing::warn!(
+                    output_path,
+                    "Failed to discard output reservation: {rollback_error}"
+                );
+            }
+            Err(error)
+        }
+    }
+}
+
+fn reserve_recording_output(
+    folder: &Path,
+    prefix: &str,
+    timestamp: &str,
+) -> Result<(String, File), String> {
+    // FFmpeg and the segment finalizer can replace their output. Do not select an existing file.
+    for number in 1..=100 {
+        let filename = if number == 1 {
+            format!("{prefix}_recording_{timestamp}.mp4")
+        } else {
+            format!("{prefix}_{number}_recording_{timestamp}.mp4")
+        };
+        let path = folder.join(filename);
+        match storage::create_output_reservation(&path) {
+            Ok(file) => return Ok((path.to_string_lossy().into_owned(), file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("Failed to reserve recording output: {error}")),
+        }
+    }
+    Err("Could not find an unused recording filename".to_string())
+}
+
+#[cfg(test)]
+pub(crate) fn finish_library_recording(output_path: &str) -> String {
+    if let Err(error) = storage::stamp_recording_ownership(Path::new(output_path)) {
+        tracing::warn!(
+            output_path,
+            "Saved recording without storage ownership: {error}"
+        );
+    }
+    metadata::rename_finalized_recording_if_named(output_path)
 }
 
 #[tauri::command]
@@ -332,8 +403,121 @@ pub(crate) async fn save_before_window_quit(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::fs;
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    pub(crate) struct RecordingTestFolder(PathBuf);
+
+    impl RecordingTestFolder {
+        pub(crate) fn new() -> Self {
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "floorpov_storage_test_{}_{nonce}",
+                std::process::id()
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        pub(crate) fn path(&self) -> &Path {
+            &self.0
+        }
+
+        pub(crate) fn path_arg(&self) -> String {
+            self.0.to_str().unwrap().to_string()
+        }
+    }
+
+    impl Drop for RecordingTestFolder {
+        fn drop(&mut self) {
+            if let Err(error) = fs::remove_dir_all(&self.0) {
+                tracing::warn!("Failed to remove storage test folder: {error}");
+            }
+        }
+    }
+
+    pub(crate) fn write_library_mp4_fixture(path: &Path, media_bytes: u32) {
+        let mut file = File::create(path).unwrap();
+        file.write_all(b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00\x00\x00\x00\x08moov")
+            .unwrap();
+        file.write_all(&(media_bytes + 8).to_be_bytes()).unwrap();
+        file.write_all(b"mdat").unwrap();
+        file.set_len(32 + u64::from(media_bytes)).unwrap();
+    }
+
+    #[test]
+    fn reserve_recording_output_leaves_existing_mp4_untouched() {
+        let folder = RecordingTestFolder::new();
+        let existing_path = folder.path().join("screen_recording_20260908_151832.mp4");
+        fs::write(&existing_path, b"unrelated").unwrap();
+
+        let (reserved, reservation) =
+            reserve_recording_output(folder.path(), "screen", "20260908_151832")
+                .expect("an unused output filename");
+        #[cfg(windows)]
+        assert!(fs::rename(&reserved, folder.path().join("moved.mp4")).is_err());
+        drop(reservation);
+        assert_ne!(Path::new(&reserved), existing_path);
+        assert_eq!(fs::metadata(reserved).unwrap().len(), 0);
+        assert_eq!(fs::read(existing_path).unwrap(), b"unrelated");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn prepare_recording_storage_preserves_old_recordings_when_reservation_fails() {
+        let folder = RecordingTestFolder::new();
+        for name in ["older.mp4", "newer.mp4"] {
+            let path = folder.path().join(name);
+            write_library_mp4_fixture(&path, 64);
+            finish_library_recording(path.to_str().unwrap());
+        }
+        fs::write(
+            folder.path().join("screen_recording_20260908_151832.mp4"),
+            [],
+        )
+        .unwrap();
+        for number in 2..=100 {
+            let name = format!("screen_{number}_recording_20260908_151832.mp4");
+            fs::write(folder.path().join(name), []).unwrap();
+        }
+
+        let result = prepare_recording_storage(folder.path(), "screen", "20260908_151832", 1, 1);
+        assert!(result.is_err());
+        assert!(folder.path().join("older.mp4").is_file());
+        assert!(folder.path().join("newer.mp4").is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn prepare_recording_storage_discards_only_its_reservation_when_quota_refuses_start() {
+        let folder = RecordingTestFolder::new();
+        let owned = folder.path().join("owned.mp4");
+        write_library_mp4_fixture(&owned, 64);
+        finish_library_recording(owned.to_str().unwrap());
+        let limit = fs::metadata(&owned).unwrap().len();
+        let unrelated = folder.path().join("screen_recording_20260908_151832.mp4");
+        fs::write(&unrelated, b"unrelated").unwrap();
+
+        let result =
+            prepare_recording_storage(folder.path(), "screen", "20260908_151832", limit, 1);
+        assert_eq!(
+            result.err().as_deref(),
+            Some("Cannot delete the only recording. Increase storage limit.")
+        );
+        assert!(owned.is_file());
+        assert_eq!(fs::read(unrelated).unwrap(), b"unrelated");
+        assert!(!folder
+            .path()
+            .join("screen_2_recording_20260908_151832.mp4")
+            .exists());
+    }
 
     #[test]
     fn recording_saves_a_manual_marker_without_a_combat_watch() {
