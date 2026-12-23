@@ -75,6 +75,7 @@ pub(crate) fn spawn_ffmpeg_recording_task(
                     Ok(workspace) => Some(workspace),
                     Err(error) => {
                         tracing::error!("{error}");
+                        remove_empty_output(Path::new(&session_config.output_path));
                         clear_recording_state(&state);
                         emit_recording_stopped(&app_handle);
                         completion_tx.send_replace(Some(Err(error)));
@@ -219,9 +220,10 @@ pub(crate) fn spawn_ffmpeg_recording_task(
                 output_path = %session_config.output_path,
                 "Failed to save recording: {error}"
             );
+            remove_empty_output(Path::new(&session_config.output_path));
         } else {
             let finalized_output_path =
-                super::metadata::rename_finalized_recording_if_named(&session_config.output_path);
+                super::finish_library_recording(&session_config.output_path);
             emit_recording_finalized(&app_handle, &finalized_output_path);
         }
 
@@ -230,4 +232,12 @@ pub(crate) fn spawn_ffmpeg_recording_task(
         emit_recording_stopped(&app_handle);
         completion_tx.send_replace(Some(save_result));
     });
+}
+
+fn remove_empty_output(path: &Path) {
+    if path.metadata().is_ok_and(|metadata| metadata.len() == 0) {
+        if let Err(error) = std::fs::remove_file(path) {
+            tracing::warn!(output_path = %path.display(), "Failed to remove empty output: {error}");
+        }
+    }
 }

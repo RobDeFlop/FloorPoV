@@ -1,9 +1,11 @@
 use serde::{Deserialize, Serialize};
+use std::fs::{self, Metadata};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 
-use crate::recording::metadata as recording_metadata;
+use crate::recording::{metadata as recording_metadata, storage};
 
 fn default_capture_source() -> String {
     "monitor".to_string()
@@ -189,25 +191,37 @@ pub fn allow_recordings_folder(app: AppHandle, folder_path: String) -> Result<()
 
 #[tauri::command]
 pub fn get_folder_size(path: String) -> Result<u64, String> {
-    let path = Path::new(&path);
-    if !path.exists() {
-        return Ok(0);
-    }
+    Ok(owned_recordings_size(&read_owned_recordings(Path::new(
+        &path,
+    ))?))
+}
 
-    let mut total_size: u64 = 0;
-    for entry in std::fs::read_dir(path).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let metadata = entry.metadata().map_err(|e| e.to_string())?;
-        if metadata.is_file() {
-            if let Some(ext) = entry.path().extension() {
-                if ext == "mp4" {
-                    total_size += metadata.len();
-                }
-            }
+fn read_owned_recordings(folder: &Path) -> Result<Vec<(PathBuf, Metadata)>, String> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut recordings = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        if path.extension().is_none_or(|ext| ext != "mp4") {
+            continue;
+        }
+        match storage::owned_recording_metadata(&path) {
+            Ok(Some(metadata)) => recordings.push((path, metadata)),
+            Ok(None) => {}
+            Err(error) => tracing::warn!(
+                path = %path.display(),
+                "Could not verify recording storage ownership: {error}"
+            ),
         }
     }
+    Ok(recordings)
+}
 
-    Ok(total_size)
+fn owned_recordings_size(recordings: &[(PathBuf, Metadata)]) -> u64 {
+    recordings.iter().map(|(_, metadata)| metadata.len()).sum()
 }
 
 #[tauri::command]
@@ -381,7 +395,8 @@ pub fn cleanup_old_recordings(
     max_bytes: u64,
     required_space: u64,
 ) -> Result<CleanupResult, String> {
-    let current_size = get_folder_size(folder_path.clone())?;
+    let mut recordings = read_owned_recordings(Path::new(&folder_path))?;
+    let current_size = owned_recordings_size(&recordings);
     let target_size = max_bytes.saturating_sub(required_space);
 
     if current_size <= target_size {
@@ -392,39 +407,38 @@ pub fn cleanup_old_recordings(
         });
     }
 
-    let mut recordings = read_recordings_list(&folder_path)?;
-    let mut freed_bytes: u64 = 0;
-    let mut deleted_files = Vec::new();
-
-    if recordings.len() <= 1 {
+    // The estimate guides deletion but must not block a start that is below the limit.
+    if recordings.len() == 1 && current_size >= max_bytes {
         return Err("Cannot delete the only recording. Increase storage limit.".to_string());
     }
 
-    while current_size - freed_bytes > target_size && recordings.len() > 1 {
-        let oldest = recordings.remove(0);
-        let file_path = Path::new(&oldest.file_path);
-
-        if let Err(e) = std::fs::remove_file(file_path) {
-            tracing::warn!(
-                filename = %oldest.filename,
-                path = %file_path.display(),
-                error = %e,
-                "Failed to delete old recording during cleanup"
-            );
-            continue;
+    recordings.sort_by(|(left_path, left), (right_path, right)| {
+        left.created()
+            .or_else(|_| left.modified())
+            .ok()
+            .cmp(&right.created().or_else(|_| right.modified()).ok())
+            .then_with(|| left_path.cmp(right_path))
+    });
+    let deletable_count = recordings.len().saturating_sub(1);
+    let mut freed_bytes: u64 = 0;
+    let mut deleted_files = Vec::new();
+    for (path, _) in recordings.into_iter().take(deletable_count) {
+        if current_size.saturating_sub(freed_bytes) <= target_size {
+            break;
         }
 
-        if let Err(error) = recording_metadata::delete_recording_metadata(file_path) {
-            tracing::warn!(
-                filename = %oldest.filename,
-                path = %file_path.display(),
-                metadata_error = %error,
-                "Failed to delete recording metadata during cleanup"
-            );
+        let size_bytes = match storage::delete_owned_recording(&path) {
+            Ok(Some(size_bytes)) => size_bytes,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), "Failed to delete old recording: {error}");
+                continue;
+            }
+        };
+        freed_bytes += size_bytes;
+        if let Some(filename) = path.file_name() {
+            deleted_files.push(filename.to_string_lossy().into_owned());
         }
-
-        freed_bytes += oldest.size_bytes;
-        deleted_files.push(oldest.filename);
     }
 
     Ok(CleanupResult {
@@ -436,7 +450,140 @@ pub fn cleanup_old_recordings(
 
 #[cfg(test)]
 mod tests {
-    use super::{close_to_tray_from_settings, output_folder_from_settings_value};
+    use super::*;
+    use crate::recording::{
+        finish_library_recording,
+        tests::{write_library_mp4_fixture, RecordingTestFolder},
+    };
+    use std::io::{Seek, SeekFrom, Write};
+
+    #[test]
+    fn storage_ignores_unrelated_and_legacy_videos_even_with_sidecars() {
+        let folder = RecordingTestFolder::new();
+        let unrelated = folder.path().join("holiday.mp4");
+        let legacy = folder.path().join("screen_recording_20260908_151832.mp4");
+        let renamed_legacy = folder.path().join("voidscar-arena-14-20260908-1518.mp4");
+        for path in [&unrelated, &legacy, &renamed_legacy] {
+            write_library_mp4_fixture(path, 64);
+            recording_metadata::upsert_recording_note(path, None, 1.0, "Watch this").unwrap();
+        }
+
+        let cleanup = cleanup_old_recordings(folder.path_arg(), 1, 1).unwrap();
+        assert_eq!(cleanup.deleted_count, 0);
+        assert_eq!(get_folder_size(folder.path_arg()).unwrap(), 0);
+        assert!(unrelated.is_file() && legacy.is_file() && renamed_legacy.is_file());
+        assert_eq!(get_recordings_list(folder.path_arg()).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn startup_cleanup_allows_one_100_mb_recording_below_a_5_gb_limit() {
+        const MIB: u64 = 1024 * 1024;
+        let folder = RecordingTestFolder::new();
+        let path = folder.path().join("screen_recording_20260908_151832.mp4");
+        write_library_mp4_fixture(&path, 100 * MIB as u32);
+        finish_library_recording(path.to_str().unwrap());
+        let size = fs::metadata(&path).unwrap().len();
+        assert_eq!(get_folder_size(folder.path_arg()).unwrap(), size);
+
+        let cleanup = cleanup_old_recordings(folder.path_arg(), 5 * 1024 * MIB, 6 * 1024 * MIB)
+            .expect("an estimated hour over budget must not block a recording start");
+        assert_eq!(cleanup.deleted_count, 0);
+        assert!(path.is_file());
+
+        assert!(cleanup_old_recordings(folder.path_arg(), size, 1).is_err());
+        assert!(path.is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cleanup_deletes_renamed_mythic_plus_recording_but_keeps_newest_and_unrelated_videos() {
+        let folder = RecordingTestFolder::new();
+        let original = folder.path().join("screen_recording_20260908_151832.mp4");
+        write_library_mp4_fixture(&original, 64);
+        let mut metadata = recording_metadata::RecordingMetadata::new(&original);
+        metadata.zone_name = Some("Voidscar Arena".to_string());
+        metadata.key_level = Some(14);
+        recording_metadata::write_recording_metadata(&original, &metadata).unwrap();
+        let renamed = folder.path().join("voidscar-arena-14-20260908-1518.mp4");
+        assert_eq!(
+            finish_library_recording(original.to_str().unwrap()),
+            renamed.to_str().unwrap()
+        );
+        assert!(!original.exists());
+        let renamed_size = fs::metadata(&renamed).unwrap().len();
+        let renamed_sidecar = renamed.with_extension("meta.json");
+        assert!(renamed_sidecar.is_file());
+
+        let newest = folder.path().join("window_recording_20260908_153500.mp4");
+        write_library_mp4_fixture(&newest, 128);
+        finish_library_recording(newest.to_str().unwrap());
+        let newest_size = fs::metadata(&newest).unwrap().len();
+        let unrelated = folder.path().join("holiday.mp4");
+        write_library_mp4_fixture(&unrelated, 256);
+        recording_metadata::upsert_recording_note(&unrelated, None, 1.0, "Watch this").unwrap();
+        assert_eq!(
+            get_folder_size(folder.path_arg()).unwrap(),
+            renamed_size + newest_size
+        );
+
+        let cleanup = cleanup_old_recordings(folder.path_arg(), newest_size, 0).unwrap();
+        assert_eq!(cleanup.deleted_count, 1);
+        assert_eq!(
+            cleanup.deleted_files,
+            ["voidscar-arena-14-20260908-1518.mp4"]
+        );
+        assert_eq!(cleanup.freed_bytes, renamed_size);
+        assert!(!renamed.exists());
+        assert!(!renamed_sidecar.exists());
+        assert!(newest.is_file());
+        assert!(unrelated.is_file() && unrelated.with_extension("meta.json").is_file());
+        assert_eq!(get_folder_size(folder.path_arg()).unwrap(), newest_size);
+    }
+
+    #[test]
+    fn storage_ignores_truncated_ownership_and_marker_bytes_inside_media() {
+        let folder = RecordingTestFolder::new();
+        let truncated = folder.path().join("truncated.mp4");
+        let embedded = folder.path().join("embedded.mp4");
+        for path in [&truncated, &embedded] {
+            write_library_mp4_fixture(path, 64);
+            finish_library_recording(path.to_str().unwrap());
+        }
+        assert!(get_folder_size(folder.path_arg()).unwrap() > 0);
+
+        let file = fs::OpenOptions::new().write(true).open(&truncated).unwrap();
+        file.set_len(file.metadata().unwrap().len() - 1).unwrap();
+        drop(file);
+
+        // Extend the mdat box to include the marker bytes in its payload.
+        let mut file = fs::OpenOptions::new().write(true).open(&embedded).unwrap();
+        let mdat_size = (file.metadata().unwrap().len() - 24) as u32;
+        file.seek(SeekFrom::Start(24)).unwrap();
+        file.write_all(&mdat_size.to_be_bytes()).unwrap();
+        drop(file);
+
+        assert_eq!(get_folder_size(folder.path_arg()).unwrap(), 0);
+    }
+
+    #[test]
+    fn failed_ownership_stamp_leaves_the_finished_video_intact_and_unowned() {
+        let folder = RecordingTestFolder::new();
+        let path = folder.path().join("ends-with-open-mdat.mp4");
+        write_library_mp4_fixture(&path, 64);
+        // A zero-size mdat extends to EOF. It is valid video, but unsafe to append a box to.
+        let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.seek(SeekFrom::Start(24)).unwrap();
+        file.write_all(&[0; 4]).unwrap();
+        drop(file);
+        let contents = fs::read(&path).unwrap();
+
+        assert_eq!(
+            finish_library_recording(path.to_str().unwrap()),
+            path.to_str().unwrap()
+        );
+        assert_eq!(fs::read(path).unwrap(), contents);
+        assert_eq!(get_folder_size(folder.path_arg()).unwrap(), 0);
+    }
 
     #[test]
     fn close_to_tray_requires_a_saved_true_preference() {
