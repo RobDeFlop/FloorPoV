@@ -19,8 +19,9 @@ const MAX_TOP_LEVEL_BOXES: usize = 10_000;
 pub(crate) const RECORDING_MOVFLAGS: &str = "+frag_keyframe+empty_moov+default_base_moof";
 pub(crate) const LIBRARY_MOVFLAGS: &str = "+faststart";
 
-// A v1 FloorPoV storage-ownership box. Its UUID identifies the format, not a path or sidecar.
-const STORAGE_OWNERSHIP_BOX: &[u8; 24] =
+// Automatic cleanup recognizes FloorPoV recordings by this MP4 metadata marker:
+// a 4-byte length, the `uuid` type, and FloorPoV's 16-byte ownership identifier.
+const STORAGE_OWNERSHIP_MARKER: &[u8; 24] =
     b"\x00\x00\x00\x18uuid\xec\x96\x0c\x0a\xad\x98\x44\xc3\xbc\xbc\xf8\x56\x28\x71\x1c\x17";
 
 #[cfg(windows)]
@@ -31,17 +32,17 @@ pub(super) fn write_storage_ownership(file: &mut File, end: u64) -> io::Result<(
     if !has_complete_library_boxes(file, end)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Cannot add an ownership box after incomplete MP4 boxes",
+            "Cannot add an ownership marker to an incomplete MP4 file",
         ));
     }
 
     file.seek(SeekFrom::Start(end))?;
-    if let Err(error) = file.write_all(STORAGE_OWNERSHIP_BOX) {
-        // A short write must not leave a partial extra box on a playable recording.
+    if let Err(error) = file.write_all(STORAGE_OWNERSHIP_MARKER) {
+        // A short write must not leave a partial marker on a playable recording.
         if let Err(truncate_error) = file.set_len(end) {
             return Err(io::Error::new(
                 error.kind(),
-                format!("{error}; failed to remove partial ownership box: {truncate_error}"),
+                format!("{error}; failed to remove partial ownership marker: {truncate_error}"),
             ));
         }
         return Err(error);
@@ -50,18 +51,18 @@ pub(super) fn write_storage_ownership(file: &mut File, end: u64) -> io::Result<(
 }
 
 pub(super) fn has_storage_ownership(file: &mut File, file_len: u64) -> io::Result<bool> {
-    let Some(box_start) = file_len.checked_sub(STORAGE_OWNERSHIP_BOX.len() as u64) else {
+    let Some(marker_start) = file_len.checked_sub(STORAGE_OWNERSHIP_MARKER.len() as u64) else {
         return Ok(false);
     };
-    file.seek(SeekFrom::Start(box_start))?;
-    let mut trailer = [0; STORAGE_OWNERSHIP_BOX.len()];
+    file.seek(SeekFrom::Start(marker_start))?;
+    let mut trailer = [0; STORAGE_OWNERSHIP_MARKER.len()];
     file.read_exact(&mut trailer)?;
-    if trailer != *STORAGE_OWNERSHIP_BOX {
+    if trailer != *STORAGE_OWNERSHIP_MARKER {
         return Ok(false);
     }
 
-    // Verify that the trailer is a top-level box, not bytes inside an unrelated payload.
-    has_complete_library_boxes(file, box_start)
+    // Matching bytes inside a media payload do not establish ownership.
+    has_complete_library_boxes(file, marker_start)
 }
 
 fn has_complete_library_boxes(file: &mut File, end: u64) -> io::Result<bool> {
@@ -81,7 +82,7 @@ fn has_complete_library_boxes(file: &mut File, end: u64) -> io::Result<bool> {
         }
         let (size, header_len) =
             match u32::from_be_bytes([header[0], header[1], header[2], header[3]]) {
-                // A box extending to EOF would swallow the ownership box as payload.
+                // A box extending to EOF would swallow the ownership marker as payload.
                 0 => return Ok(false),
                 1 if end - offset >= 16 => {
                     let mut extended_size = [0; 8];
