@@ -2,12 +2,16 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const RECORDING_METADATA_SCHEMA_VERSION: u32 = 2;
 pub(crate) const MANUAL_MARKER_EVENT_TYPE: &str = "MANUAL_MARKER";
 pub(crate) const MANUAL_MARKER_NAME_MAX_CHARS: usize = 64;
 const MANUAL_MARKER_TIMESTAMP_EPSILON_SECONDS: f64 = 0.05;
+#[cfg(windows)]
+static RECORDING_METADATA_UPDATE: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -287,6 +291,14 @@ pub(crate) fn apply_manual_marker_name(
 
     events[index].name = normalized_name;
     true
+}
+
+// Sidecar edits must hold this guard across both reading and replacing the metadata.
+#[cfg(windows)]
+pub(crate) fn lock_recording_metadata_update() -> Result<MutexGuard<'static, ()>, String> {
+    RECORDING_METADATA_UPDATE
+        .lock()
+        .map_err(|error| format!("Failed to lock recording metadata for update: {error}"))
 }
 
 pub(crate) fn update_manual_marker_name_in_sidecar(

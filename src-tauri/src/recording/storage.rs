@@ -136,6 +136,8 @@ fn mark_recording_for_deletion(file: &File) -> io::Result<()> {
 
 #[cfg(windows)]
 pub(crate) fn delete_owned_recording(path: &Path) -> io::Result<Option<u64>> {
+    let _metadata_update =
+        super::metadata::lock_recording_metadata_update().map_err(io::Error::other)?;
     let Some((file, metadata)) = open_owned_recording_for_deletion(path)? else {
         return Ok(None);
     };
