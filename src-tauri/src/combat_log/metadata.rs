@@ -631,14 +631,20 @@ pub(crate) fn persist_recording_metadata_snapshot(
             .map_err(|error| error.to_string())?;
         accumulator.snapshot()
     };
+    write_recording_metadata_snapshot(recording_output_path, snapshot)
+}
 
+pub(super) fn write_recording_metadata_snapshot(
+    recording_output_path: &Path,
+    snapshot: RecordingMetadataSnapshot,
+) -> Result<(), String> {
     if !snapshot.has_content() {
         return Ok(());
     }
 
     let mut metadata = crate::recording::metadata::read_recording_metadata(recording_output_path)?
         .unwrap_or_else(|| RecordingMetadata::new(recording_output_path));
-    metadata.apply_combat_log_snapshot(snapshot.clone());
+    metadata.apply_combat_log_snapshot(snapshot);
 
     crate::recording::metadata::write_recording_metadata(recording_output_path, &metadata)?;
     Ok(())

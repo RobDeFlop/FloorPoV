@@ -11,8 +11,12 @@ use tokio::task::JoinHandle;
 use crate::recording::metadata::{
     normalize_manual_marker_name, update_manual_marker_name_in_sidecar,
 };
+use crate::recording::SharedRecordingState;
 
-use super::metadata::{persist_recording_metadata_snapshot, RecordingMetadataAccumulator};
+use super::metadata::{
+    persist_recording_metadata_snapshot, write_recording_metadata_snapshot,
+    RecordingMetadataAccumulator,
+};
 use super::parse::{extract_combat_trigger_event, extract_log_timestamp, LogTimestamp};
 use super::{
     build_combat_log_directory_path, find_latest_combat_log_in_directory,
@@ -252,32 +256,80 @@ pub async fn stop_combat_watch(app_handle: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn set_combat_watch_recording_output(
+pub async fn set_combat_watch_recording_output(
     recording_output_path: Option<String>,
+    recording_state: tauri::State<'_, SharedRecordingState>,
 ) -> Result<(), String> {
+    let output_path = normalized_output_recording_path(recording_output_path.as_deref());
+    // Keep finalization from passing between the active-path check and attachment.
+    let _recording_guard = if let Some(output_path) = output_path.as_deref() {
+        let recording = recording_state.read().await;
+        if recording.is_stopping
+            || recording.current_output_path.as_deref().map(Path::new) != Some(output_path)
+        {
+            return Ok(());
+        }
+        Some(recording)
+    } else {
+        None
+    };
+
     let mut state = WATCH_STATE.lock().map_err(|error| error.to_string())?;
     let Some(watch_state) = state.running.as_mut() else {
         return Err("Combat watch not running".to_string());
     };
 
-    if let Some(output_path) = normalized_output_recording_path(recording_output_path.as_deref()) {
+    if let Some(output_path) = output_path {
         begin_watch_recording_session(watch_state, output_path);
-        return Ok(());
+    } else {
+        finish_watch_recording_session(watch_state);
     }
+    Ok(())
+}
 
-    persist_watch_metadata_if_configured(watch_state);
-    watch_state.recording_output_path = None;
-    match watch_state.metadata_accumulator.lock() {
-        Ok(mut metadata_accumulator) => metadata_accumulator.finish_recording_session(),
+pub(crate) fn finish_combat_watch_recording(output_path: &Path) {
+    match WATCH_STATE.lock() {
+        Ok(mut state) => {
+            if let Some(watch_state) = state.running.as_mut() {
+                finish_watch_recording_if_owner(watch_state, output_path);
+            }
+        }
+        Err(error) => tracing::warn!(
+            recording_path = %output_path.display(),
+            "Failed to lock combat watch while finishing recording: {error}"
+        ),
+    }
+}
+
+fn finish_watch_recording_if_owner(watch_state: &mut WatchState, output_path: &Path) {
+    if watch_state.recording_output_path.as_deref() == Some(output_path) {
+        finish_watch_recording_session(watch_state);
+    }
+}
+
+fn finish_watch_recording_session(watch_state: &mut WatchState) {
+    let Some(output_path) = watch_state.recording_output_path.take() else {
+        return;
+    };
+    let snapshot = match watch_state.metadata_accumulator.lock() {
+        Ok(mut metadata_accumulator) => {
+            metadata_accumulator.finish_recording_session();
+            metadata_accumulator.snapshot()
+        }
         Err(error) => {
             tracing::warn!(
-                metadata_error = %error,
-                "Failed to lock metadata accumulator while clearing recording output"
+                recording_path = %output_path.display(),
+                "Failed to lock metadata accumulator while finishing recording: {error}"
             );
+            return;
         }
+    };
+    if let Err(error) = write_recording_metadata_snapshot(&output_path, snapshot) {
+        tracing::warn!(
+            recording_path = %output_path.display(),
+            "Failed to persist final combat metadata sidecar: {error}"
+        );
     }
-
-    Ok(())
 }
 
 fn begin_watch_recording_session(watch_state: &mut WatchState, output_path: PathBuf) {
@@ -847,6 +899,61 @@ mod tests {
         });
         assert!(lifecycle.lock().unwrap().running.is_some());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn finishing_a_recording_saves_its_markers_before_mythic_plus_rename() {
+        use crate::recording::metadata::{
+            read_recording_metadata, rename_finalized_recording_if_named,
+        };
+
+        let root = temp_dir("watch-recording-finish");
+        let output_path = root.join("screen_recording_20260908_151832.mp4");
+        fs::write(&output_path, b"video").unwrap();
+        let mut watch_state = running_watch();
+        super::begin_watch_recording_session(&mut watch_state, output_path.clone());
+        {
+            let mut accumulator = watch_state.metadata_accumulator.lock().unwrap();
+            accumulator.consume_combat_log_line(
+                "2/22 20:15:11.000  CHALLENGE_MODE_START,\"Voidscar Arena\",2805,557,14",
+                0.25,
+            );
+            accumulator.record_manual_marker(1.0);
+        }
+
+        super::finish_watch_recording_if_owner(&mut watch_state, &root.join("other.mp4"));
+        assert_eq!(
+            watch_state.recording_output_path.as_ref(),
+            Some(&output_path)
+        );
+        assert!(read_recording_metadata(&output_path).unwrap().is_none());
+
+        super::finish_watch_recording_if_owner(&mut watch_state, &output_path);
+        assert!(watch_state.recording_output_path.is_none());
+        assert!(!watch_state
+            .metadata_accumulator
+            .lock()
+            .unwrap()
+            .is_recording_session_active());
+
+        let renamed_path = rename_finalized_recording_if_named(output_path.to_str().unwrap());
+        assert_eq!(
+            PathBuf::from(&renamed_path),
+            root.join("voidscar-arena-14-20260908-1518.mp4")
+        );
+        let renamed_metadata = read_recording_metadata(renamed_path.as_ref())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            renamed_metadata
+                .important_events
+                .iter()
+                .filter(|event| event.event_type == super::EVENT_MANUAL_MARKER)
+                .count(),
+            1
+        );
+        assert!(read_recording_metadata(&output_path).unwrap().is_none());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

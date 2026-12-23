@@ -9,6 +9,8 @@ use std::time::Duration;
 use tauri::AppHandle;
 use tokio::sync::{mpsc, watch};
 
+use crate::combat_log::watch::finish_combat_watch_recording;
+
 use super::ffmpeg::select_video_encoder;
 use super::model::{
     RecordingSessionConfig, RuntimeCaptureMode, SegmentConfig, SegmentTransition,
@@ -75,6 +77,7 @@ pub(crate) fn spawn_ffmpeg_recording_task(
                     Ok(workspace) => Some(workspace),
                     Err(error) => {
                         tracing::error!("{error}");
+                        begin_recording_finalization(&state, &session_config.output_path);
                         clear_recording_state(&state);
                         emit_recording_stopped(&app_handle);
                         completion_tx.send_replace(Some(Err(error)));
@@ -195,7 +198,7 @@ pub(crate) fn spawn_ffmpeg_recording_task(
             }
         }
 
-        state.blocking_write().is_stopping = true;
+        begin_recording_finalization(&state, &session_config.output_path);
         let save_result = if let Some(workspace) = &segment_workspace {
             let finalize_result = finalize_segmented_recording(
                 &session_config.ffmpeg_binary_path,
@@ -230,4 +233,10 @@ pub(crate) fn spawn_ffmpeg_recording_task(
         emit_recording_stopped(&app_handle);
         completion_tx.send_replace(Some(save_result));
     });
+}
+
+fn begin_recording_finalization(state: &SharedRecordingState, output_path: &str) {
+    state.blocking_write().is_stopping = true;
+    // Flush under the original path before a successful finalization can rename it.
+    finish_combat_watch_recording(Path::new(output_path));
 }
