@@ -224,6 +224,7 @@ fn reserve_recording_output(
     Err("Could not find an unused recording filename".to_string())
 }
 
+#[cfg(test)]
 pub(crate) fn finish_library_recording(output_path: &str) -> String {
     if let Err(error) = mp4::stamp_storage_ownership(Path::new(output_path)) {
         tracing::warn!(

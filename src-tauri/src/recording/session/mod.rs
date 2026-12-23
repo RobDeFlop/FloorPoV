@@ -223,7 +223,7 @@ pub(crate) fn spawn_ffmpeg_recording_task(
             remove_empty_output(Path::new(&session_config.output_path));
         } else {
             let finalized_output_path =
-                super::finish_library_recording(&session_config.output_path);
+                super::metadata::rename_finalized_recording_if_named(&session_config.output_path);
             emit_recording_finalized(&app_handle, &finalized_output_path);
         }
 

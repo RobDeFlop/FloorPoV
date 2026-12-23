@@ -9,8 +9,8 @@ use super::model::CREATE_NO_WINDOW;
 
 const STAGED_RECORDING_FILE_NAME: &str = "finalized.mp4";
 
-pub(crate) fn create_segment_workspace(output_path: &str) -> Result<PathBuf, String> {
-    let output = PathBuf::from(output_path);
+pub(crate) fn create_segment_workspace(output_path: impl AsRef<Path>) -> Result<PathBuf, String> {
+    let output = output_path.as_ref();
     let parent = output
         .parent()
         .ok_or_else(|| "Output path does not have a parent directory".to_string())?;
@@ -20,10 +20,10 @@ pub(crate) fn create_segment_workspace(output_path: &str) -> Result<PathBuf, Str
         .unwrap_or("recording");
     let unique_suffix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
+        .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     let workspace = parent.join(format!(".{stem}_segments_{unique_suffix}"));
-    fs::create_dir_all(&workspace)
+    fs::create_dir(&workspace)
         .map_err(|error| format!("Failed to create recording segment workspace: {error}"))?;
     Ok(workspace)
 }
@@ -176,26 +176,11 @@ pub(crate) fn remux_to_library_mp4(
         );
     }
 
-    let file_stem = output_path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("recording");
-    let temp_path = output_path.with_file_name(format!(".{file_stem}.library.mp4"));
-
-    if temp_path.exists() {
-        fs::remove_file(&temp_path).map_err(|error| {
-            format!(
-                "Failed to replace leftover remux file {}: {error}",
-                temp_path.display()
-            )
-        })?;
-    }
-
+    let workspace = create_segment_workspace(output_path)?;
+    let temp_path = workspace.join(STAGED_RECORDING_FILE_NAME);
     let result = write_remuxed_video(ffmpeg_binary_path, output_path, &temp_path)
         .and_then(|()| replace_video(&temp_path, output_path));
-    if result.is_err() {
-        remove_temporary_video(&temp_path);
-    }
+    cleanup_segment_workspace(&workspace);
     result
 }
 
@@ -233,6 +218,13 @@ fn write_remuxed_video(
 }
 
 fn replace_video(staged_path: &Path, output_path: &Path) -> Result<(), String> {
+    // Stamp the workspace file, never a public path that another program can replace.
+    if let Err(error) = super::mp4::stamp_storage_ownership(staged_path) {
+        tracing::warn!(
+            recording = %staged_path.display(),
+            "Saved recording without storage ownership: {error}"
+        );
+    }
     fs::rename(staged_path, output_path).map_err(|error| {
         format!(
             "Failed to replace recording '{}' with '{}': {error}",
@@ -774,7 +766,29 @@ mod tests {
         .unwrap();
 
         assert_eq!(count_video_frames(&output), 20);
+        let mut published = fs::File::open(&output).unwrap();
+        assert!(super::super::mp4::has_storage_ownership(&mut published).unwrap());
         assert!(!workspace.exists());
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg on PATH"]
+    fn remux_stamps_the_candidate_without_marking_an_existing_public_video() {
+        let directory = TestRecordingDirectory::new();
+        let output = directory.0.join("capture.mp4");
+        write_ffmpeg_segment(&output);
+        super::remux_to_library_mp4(Path::new("ffmpeg"), &output).unwrap();
+        let mut published = fs::File::open(&output).unwrap();
+        assert!(super::super::mp4::has_storage_ownership(&mut published).unwrap());
+        drop(published);
+
+        let replacement = directory.0.join("replacement.mp4");
+        super::write_remuxed_video(Path::new("ffmpeg"), &output, &replacement).unwrap();
+        fs::rename(replacement, &output).unwrap();
+        let contents = fs::read(&output).unwrap();
+        assert!(super::super::mp4::probe_mp4(&output).is_library_ready());
+        super::remux_to_library_mp4(Path::new("ffmpeg"), &output).unwrap();
+        assert_eq!(fs::read(&output).unwrap(), contents);
     }
 
     #[test]

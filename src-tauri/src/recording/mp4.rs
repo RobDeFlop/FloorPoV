@@ -23,6 +23,9 @@ const STORAGE_OWNERSHIP_BOX: &[u8; 24] =
 
 pub(crate) fn stamp_storage_ownership(path: &Path) -> io::Result<()> {
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
+    if has_storage_ownership(&mut file)? {
+        return Ok(());
+    }
     let end = file.metadata()?.len();
     if !has_complete_library_boxes(&mut file, end)? {
         return Err(io::Error::new(
