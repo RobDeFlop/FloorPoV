@@ -136,6 +136,7 @@ Tailwind:
 
 - Run `cargo fmt` before committing Rust changes.
 - Follow standard Rust naming conventions.
+- Keep function names short and readable. Name tests for the behavior, without repeating the module or function name.
 - Prefer clear variable names and avoid unclear abbreviations.
 - Keep established systems abbreviations when they are standard for the domain (for example channel names like `*_tx` / `*_rx`, platform types, or API terms).
 - Prefer `Result<T, E>` for fallible operations.

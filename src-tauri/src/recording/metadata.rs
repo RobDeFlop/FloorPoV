@@ -919,11 +919,12 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[test]
-    fn write_recording_metadata_keeps_the_sidecar_when_replacement_fails() {
+    fn failed_write_preserves_sidecar() {
+        use crate::recording::tests::RecordingTestFolder;
         use std::os::windows::fs::OpenOptionsExt;
 
-        let temp_directory = unique_temp_directory();
-        let recording_path = temp_directory.join("capture.mp4");
+        let folder = RecordingTestFolder::new();
+        let recording_path = folder.path().join("capture.mp4");
         let mut metadata = RecordingMetadata::new(&recording_path);
         let sidecar_path = write_recording_metadata(&recording_path, &metadata)
             .expect("Expected original metadata write to succeed");
@@ -938,17 +939,11 @@ mod tests {
         assert!(write_recording_metadata(&recording_path, &metadata).is_err());
         drop(destination_lock);
         assert_eq!(std::fs::read(&sidecar_path).unwrap(), original);
-        assert_eq!(std::fs::read_dir(&temp_directory).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
 
         write_recording_metadata(&recording_path, &metadata).unwrap();
-        assert_eq!(
-            read_recording_metadata(&recording_path)
-                .unwrap()
-                .unwrap()
-                .key_level,
-            Some(12)
-        );
-        std::fs::remove_dir_all(&temp_directory).unwrap();
+        let saved = read_recording_metadata(&recording_path).unwrap().unwrap();
+        assert_eq!(saved.key_level, Some(12));
     }
 
     #[test]
