@@ -134,39 +134,63 @@ pub(crate) fn probe_mp4(path: &Path) -> Mp4Probe {
     probe_mp4_reader(file)
 }
 
-/// A forced stop can leave a `moof` header without media for FFmpeg to read.
-pub(crate) fn has_complete_segment_media(path: &Path) -> bool {
-    File::open(path).is_ok_and(has_complete_segment_media_reader)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SegmentMedia {
+    Complete,
+    Truncated { complete_prefix_len: u64 },
+    Missing,
 }
 
-fn has_complete_segment_media_reader<R: Read + Seek>(mut reader: R) -> bool {
+pub(super) fn has_complete_segment_media(path: &Path) -> bool {
+    probe_segment_media(path) == SegmentMedia::Complete
+}
+
+/// A forced stop can leave a torn fragment after earlier complete fragments.
+pub(super) fn probe_segment_media(path: &Path) -> SegmentMedia {
+    File::open(path).map_or(SegmentMedia::Missing, probe_segment_media_reader)
+}
+
+fn probe_segment_media_reader<R: Read + Seek>(mut reader: R) -> SegmentMedia {
     let Ok(file_len) = reader.seek(SeekFrom::End(0)) else {
-        return false;
+        return SegmentMedia::Missing;
     };
     let mut offset = 0;
     let mut pending_fragment = false;
     let mut has_media_data = false;
+    let mut complete_prefix_len = None;
 
     while offset < file_len {
         let Some(header) = read_box_header(&mut reader, offset, file_len) else {
-            return false;
+            break;
         };
         if header.size > file_len - offset {
-            return false;
+            break;
         }
+        let box_end = offset + header.size;
         match &header.box_type {
-            b"moof" if pending_fragment => return false,
+            b"moof" if pending_fragment => break,
             b"moof" => pending_fragment = true,
             b"mdat" if header.size > header.header_len => {
-                pending_fragment = false;
+                if pending_fragment {
+                    complete_prefix_len = Some(box_end);
+                    pending_fragment = false;
+                }
                 has_media_data = true;
             }
             _ => {}
         }
-        offset += header.size;
+        offset = box_end;
     }
 
-    has_media_data && !pending_fragment
+    if offset == file_len && has_media_data && !pending_fragment {
+        SegmentMedia::Complete
+    } else if let Some(complete_prefix_len) = complete_prefix_len {
+        SegmentMedia::Truncated {
+            complete_prefix_len,
+        }
+    } else {
+        SegmentMedia::Missing
+    }
 }
 
 struct Mp4BoxHeader {
@@ -295,7 +319,7 @@ fn box_contains_child<R: Read + Seek>(
 #[cfg(test)]
 mod tests {
     use super::{
-        has_complete_segment_media_reader, probe_mp4_reader, Mp4Probe, LIBRARY_MOVFLAGS,
+        probe_mp4_reader, probe_segment_media_reader, Mp4Probe, SegmentMedia, LIBRARY_MOVFLAGS,
         RECORDING_MOVFLAGS,
     };
     use std::io::Cursor;
@@ -351,11 +375,25 @@ mod tests {
     fn segment_media_requires_payload_after_every_movie_fragment() {
         let mut bytes = box_bytes(b"moov", &box_bytes(b"mvex", &[]));
         bytes.extend_from_slice(&box_bytes(b"moof", &[]));
-        assert!(!has_complete_segment_media_reader(Cursor::new(&bytes)));
+        assert_eq!(
+            probe_segment_media_reader(Cursor::new(&bytes)),
+            SegmentMedia::Missing
+        );
         bytes.extend_from_slice(&box_bytes(b"mdat", &[0, 1, 2, 3]));
-        assert!(has_complete_segment_media_reader(Cursor::new(&bytes)));
+        assert_eq!(
+            probe_segment_media_reader(Cursor::new(&bytes)),
+            SegmentMedia::Complete
+        );
+        let complete_prefix_len = bytes.len() as u64;
         bytes.extend_from_slice(&box_bytes(b"moof", &[]));
-        assert!(!has_complete_segment_media_reader(Cursor::new(&bytes)));
+        bytes.extend_from_slice(&box_bytes(b"mdat", &[0, 1, 2, 3]));
+        bytes.pop();
+        assert_eq!(
+            probe_segment_media_reader(Cursor::new(&bytes)),
+            SegmentMedia::Truncated {
+                complete_prefix_len
+            }
+        );
     }
 
     #[test]
@@ -364,11 +402,17 @@ mod tests {
         bytes.extend_from_slice(&box_bytes(b"moof", &[]));
         let mut empty = bytes.clone();
         empty.extend_from_slice(&box_bytes(b"mdat", &[]));
-        assert!(!has_complete_segment_media_reader(Cursor::new(empty)));
+        assert_eq!(
+            probe_segment_media_reader(Cursor::new(empty)),
+            SegmentMedia::Missing
+        );
 
         bytes.extend_from_slice(&box_bytes(b"mdat", &[0, 1, 2, 3]));
         bytes.pop();
-        assert!(!has_complete_segment_media_reader(Cursor::new(bytes)));
+        assert_eq!(
+            probe_segment_media_reader(Cursor::new(bytes)),
+            SegmentMedia::Missing
+        );
     }
 
     #[test]

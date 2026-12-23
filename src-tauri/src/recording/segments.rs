@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::{self, Read};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -6,6 +7,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use super::model::CREATE_NO_WINDOW;
+use super::mp4::{probe_segment_media, SegmentMedia};
 
 const STAGED_RECORDING_FILE_NAME: &str = "finalized.mp4";
 
@@ -234,23 +236,63 @@ fn replace_video(staged_path: &Path, output_path: &Path) -> Result<(), String> {
     })
 }
 
+#[derive(Default)]
+struct UsableSegments {
+    paths: Vec<PathBuf>,
+    durations: Vec<Duration>,
+    recovered_prefixes: Vec<PathBuf>,
+}
+
 fn collect_usable_segments(
+    segment_workspace: &Path,
     segment_paths: &[PathBuf],
     segment_durations: &[Duration],
-) -> (Vec<PathBuf>, Vec<Duration>) {
-    let mut paths = Vec::new();
-    let mut durations = Vec::new();
+) -> UsableSegments {
+    let mut usable = UsableSegments::default();
     for (index, segment_path) in segment_paths.iter().enumerate() {
-        if super::mp4::probe_mp4(segment_path).is_usable_segment()
-            && super::mp4::has_complete_segment_media(segment_path)
-        {
-            paths.push(segment_path.clone());
-            if let Some(dur) = segment_durations.get(index) {
-                durations.push(*dur);
+        if !super::mp4::probe_mp4(segment_path).is_usable_segment() {
+            continue;
+        }
+        let usable_path = match probe_segment_media(segment_path) {
+            SegmentMedia::Complete => segment_path.clone(),
+            SegmentMedia::Truncated {
+                complete_prefix_len,
+            } => {
+                let prefix_path =
+                    segment_workspace.join(format!("recovered_prefix_{index:04}.mp4"));
+                if let Err(error) =
+                    stage_segment_prefix(segment_path, &prefix_path, complete_prefix_len)
+                {
+                    remove_temporary_video(&prefix_path);
+                    tracing::warn!(
+                        segment_path = %segment_path.display(),
+                        "Failed to recover the complete prefix of a truncated segment: {error}"
+                    );
+                    continue;
+                }
+                usable.recovered_prefixes.push(prefix_path.clone());
+                prefix_path
             }
+            SegmentMedia::Missing => continue,
+        };
+        usable.paths.push(usable_path);
+        if let Some(duration) = segment_durations.get(index) {
+            usable.durations.push(*duration);
         }
     }
-    (paths, durations)
+    usable
+}
+
+fn stage_segment_prefix(source: &Path, prefix_path: &Path, prefix_len: u64) -> io::Result<()> {
+    let mut source_prefix = fs::File::open(source)?.take(prefix_len);
+    let mut prefix = fs::File::create(prefix_path)?;
+    if io::copy(&mut source_prefix, &mut prefix)? != prefix_len {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "segment ended before the complete prefix",
+        ));
+    }
+    Ok(())
 }
 
 fn segment_is_decodable(ffmpeg_binary_path: &Path, segment_path: &Path) -> bool {
@@ -327,30 +369,37 @@ pub(crate) fn finalize_segmented_recording(
             if super::mp4::probe_mp4(segment_path).is_library_ready()
                 && super::mp4::has_complete_segment_media(segment_path) =>
         {
-            replace_video(segment_path, output_path).map(|()| 1)
+            replace_video(segment_path, output_path).map(|()| (1, true))
         }
         _ => {
             // Publish only after recovery succeeds. A failed rename says nothing about the footage.
             let staged_path = segment_workspace.join(STAGED_RECORDING_FILE_NAME);
-            stage_with_recovery(
+            let usable =
+                collect_usable_segments(segment_workspace, segment_paths, segment_durations);
+            let staged = stage_with_recovery(
                 ffmpeg_binary_path,
                 segment_workspace,
-                segment_paths,
-                segment_durations,
+                &usable.paths,
+                &usable.durations,
                 &staged_path,
-            )
-            .and_then(|joined_segments| {
+            );
+            for prefix_path in &usable.recovered_prefixes {
+                remove_temporary_video(prefix_path);
+            }
+            staged.and_then(|joined_segments| {
                 replace_video(&staged_path, output_path)?;
-                Ok(joined_segments)
+                let complete =
+                    joined_segments == segment_paths.len() && usable.recovered_prefixes.is_empty();
+                Ok((joined_segments, complete))
             })
         }
     };
     match result {
-        Ok(joined_segments) if joined_segments == segment_paths.len() => {
+        Ok((_, true)) => {
             cleanup_segment_workspace(segment_workspace);
             Ok(())
         }
-        Ok(joined_segments) => {
+        Ok((joined_segments, false)) => {
             tracing::warn!(
                 segment_workspace = %segment_workspace.display(),
                 joined_segments,
@@ -372,13 +421,10 @@ pub(crate) fn finalize_segmented_recording(
 fn stage_with_recovery(
     ffmpeg_binary_path: &Path,
     segment_workspace: &Path,
-    segment_paths: &[PathBuf],
-    segment_durations: &[Duration],
+    usable_paths: &[PathBuf],
+    usable_durations: &[Duration],
     staged_path: &Path,
 ) -> Result<usize, String> {
-    let (usable_paths, usable_durations) =
-        collect_usable_segments(segment_paths, segment_durations);
-
     if usable_paths.is_empty() {
         return Err("No usable recording segments were found".to_string());
     }
@@ -387,8 +433,8 @@ fn stage_with_recovery(
     let mut last_error = match stage_and_verify(
         ffmpeg_binary_path,
         segment_workspace,
-        &usable_paths,
-        &usable_durations,
+        usable_paths,
+        usable_durations,
         staged_path,
     ) {
         Ok(()) => return Ok(usable_paths.len()),
@@ -399,7 +445,7 @@ fn stage_with_recovery(
 
     // Slow path: probe each segment for decodability, then run recovery
     let (valid_paths, valid_durations) =
-        collect_decodable_segments(ffmpeg_binary_path, &usable_paths, &usable_durations);
+        collect_decodable_segments(ffmpeg_binary_path, usable_paths, usable_durations);
 
     if valid_paths.is_empty() {
         return Err(format!(
@@ -710,6 +756,10 @@ mod tests {
     }
 
     fn write_ffmpeg_segment(path: &Path) {
+        write_ffmpeg_segment_for_seconds(path, "1");
+    }
+
+    fn write_ffmpeg_segment_for_seconds(path: &Path, seconds: &str) {
         let status = Command::new("ffmpeg")
             .args([
                 "-hide_banner",
@@ -720,9 +770,11 @@ mod tests {
                 "-i",
                 "color=s=32x32:r=10",
                 "-t",
-                "1",
+                seconds,
                 "-c:v",
                 "mpeg4",
+                "-g",
+                "10",
                 "-movflags",
                 super::super::mp4::RECORDING_MOVFLAGS,
             ])
@@ -736,7 +788,7 @@ mod tests {
         let frame_checksums = Command::new("ffmpeg")
             .args(["-hide_banner", "-loglevel", "error", "-i"])
             .arg(output)
-            .args(["-f", "framecrc", "-"])
+            .args(["-fps_mode", "passthrough", "-f", "framecrc", "-"])
             .output()
             .unwrap();
         assert!(frame_checksums.status.success());
@@ -827,6 +879,58 @@ mod tests {
         assert_eq!(count_video_frames(&output), 10);
         assert_eq!(fs::read(&segments[0]).unwrap(), healthy);
         assert_eq!(fs::read(&segments[1]).unwrap(), truncated);
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg on PATH"]
+    fn finalize_segmented_recording_recovers_a_complete_fragment_before_a_torn_tail() {
+        for include_complete_segment in [false, true] {
+            let directory = TestRecordingDirectory::new();
+            let (output, workspace) = directory.new_workspace();
+            let torn_segment = build_segment_output_path(&workspace, 0);
+            write_ffmpeg_segment_for_seconds(&torn_segment, "2");
+            let bytes = fs::read(&torn_segment).unwrap();
+            let second_mdat = bytes
+                .windows(4)
+                .enumerate()
+                .filter(|(_, header)| *header == b"mdat")
+                .nth(1)
+                .unwrap()
+                .0;
+            // Leave the second `mdat` header and only its first payload byte on disk.
+            let truncated = &bytes[..second_mdat + 5];
+            fs::write(&torn_segment, truncated).unwrap();
+
+            let mut segments = vec![torn_segment.clone()];
+            let mut durations = vec![Duration::from_secs(2)];
+            let mut expected_frames = 10;
+            if include_complete_segment {
+                let complete_segment = build_segment_output_path(&workspace, 1);
+                write_ffmpeg_segment(&complete_segment);
+                segments.push(complete_segment);
+                durations.push(Duration::from_secs(1));
+                expected_frames += 10;
+            }
+            let originals: Vec<_> = segments
+                .iter()
+                .map(|path| fs::read(path).unwrap())
+                .collect();
+
+            finalize_segmented_recording(
+                Path::new("ffmpeg"),
+                &workspace,
+                &segments,
+                &durations,
+                output.to_str().unwrap(),
+            )
+            .unwrap();
+
+            assert_eq!(count_video_frames(&output), expected_frames);
+            assert!(workspace.is_dir());
+            for (segment, original) in segments.iter().zip(originals) {
+                assert_eq!(fs::read(segment).unwrap(), original);
+            }
+        }
     }
 
     #[test]
