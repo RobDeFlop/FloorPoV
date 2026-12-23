@@ -190,10 +190,14 @@ pub fn allow_recordings_folder(app: AppHandle, folder_path: String) -> Result<()
 }
 
 #[tauri::command]
-pub fn get_folder_size(path: String) -> Result<u64, String> {
-    Ok(owned_recordings_size(&read_owned_recordings(Path::new(
-        &path,
-    ))?))
+pub async fn get_folder_size(path: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(owned_recordings_size(&read_owned_recordings(Path::new(
+            &path,
+        ))?))
+    })
+    .await
+    .map_err(|error| format!("Failed to measure recording storage: {error}"))?
 }
 
 fn read_owned_recordings(folder: &Path) -> Result<Vec<(PathBuf, Metadata)>, String> {
@@ -390,12 +394,24 @@ fn read_recordings_list(folder_path: &str) -> Result<Vec<RecordingInfo>, String>
 }
 
 #[tauri::command]
-pub fn cleanup_old_recordings(
+pub async fn cleanup_old_recordings(
     folder_path: String,
     max_bytes: u64,
     required_space: u64,
 ) -> Result<CleanupResult, String> {
-    let mut recordings = read_owned_recordings(Path::new(&folder_path))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        cleanup_recording_storage(Path::new(&folder_path), max_bytes, required_space)
+    })
+    .await
+    .map_err(|error| format!("Failed to run recording storage cleanup: {error}"))?
+}
+
+pub(crate) fn cleanup_recording_storage(
+    folder: &Path,
+    max_bytes: u64,
+    required_space: u64,
+) -> Result<CleanupResult, String> {
+    let mut recordings = read_owned_recordings(folder)?;
     let current_size = owned_recordings_size(&recordings);
     let target_size = max_bytes.saturating_sub(required_space);
 
@@ -457,6 +473,10 @@ mod tests {
     };
     use std::io::{Seek, SeekFrom, Write};
 
+    fn measure_folder_size(folder: &RecordingTestFolder) -> u64 {
+        tauri::async_runtime::block_on(get_folder_size(folder.path_arg())).unwrap()
+    }
+
     #[test]
     fn storage_ignores_unrelated_and_legacy_videos_even_with_sidecars() {
         let folder = RecordingTestFolder::new();
@@ -468,9 +488,9 @@ mod tests {
             recording_metadata::upsert_recording_note(path, None, 1.0, "Watch this").unwrap();
         }
 
-        let cleanup = cleanup_old_recordings(folder.path_arg(), 1, 1).unwrap();
+        let cleanup = cleanup_recording_storage(folder.path(), 1, 1).unwrap();
         assert_eq!(cleanup.deleted_count, 0);
-        assert_eq!(get_folder_size(folder.path_arg()).unwrap(), 0);
+        assert_eq!(measure_folder_size(&folder), 0);
         assert!(unrelated.is_file() && legacy.is_file() && renamed_legacy.is_file());
         assert_eq!(get_recordings_list(folder.path_arg()).unwrap().len(), 3);
     }
@@ -483,14 +503,14 @@ mod tests {
         write_library_mp4_fixture(&path, 100 * MIB as u32);
         finish_library_recording(path.to_str().unwrap());
         let size = fs::metadata(&path).unwrap().len();
-        assert_eq!(get_folder_size(folder.path_arg()).unwrap(), size);
+        assert_eq!(measure_folder_size(&folder), size);
 
-        let cleanup = cleanup_old_recordings(folder.path_arg(), 5 * 1024 * MIB, 6 * 1024 * MIB)
+        let cleanup = cleanup_recording_storage(folder.path(), 5 * 1024 * MIB, 6 * 1024 * MIB)
             .expect("an estimated hour over budget must not block a recording start");
         assert_eq!(cleanup.deleted_count, 0);
         assert!(path.is_file());
 
-        assert!(cleanup_old_recordings(folder.path_arg(), size, 1).is_err());
+        assert!(cleanup_recording_storage(folder.path(), size, 1).is_err());
         assert!(path.is_file());
     }
 
@@ -521,12 +541,9 @@ mod tests {
         let unrelated = folder.path().join("holiday.mp4");
         write_library_mp4_fixture(&unrelated, 256);
         recording_metadata::upsert_recording_note(&unrelated, None, 1.0, "Watch this").unwrap();
-        assert_eq!(
-            get_folder_size(folder.path_arg()).unwrap(),
-            renamed_size + newest_size
-        );
+        assert_eq!(measure_folder_size(&folder), renamed_size + newest_size);
 
-        let cleanup = cleanup_old_recordings(folder.path_arg(), newest_size, 0).unwrap();
+        let cleanup = cleanup_recording_storage(folder.path(), newest_size, 0).unwrap();
         assert_eq!(cleanup.deleted_count, 1);
         assert_eq!(
             cleanup.deleted_files,
@@ -537,7 +554,7 @@ mod tests {
         assert!(!renamed_sidecar.exists());
         assert!(newest.is_file());
         assert!(unrelated.is_file() && unrelated.with_extension("meta.json").is_file());
-        assert_eq!(get_folder_size(folder.path_arg()).unwrap(), newest_size);
+        assert_eq!(measure_folder_size(&folder), newest_size);
     }
 
     #[test]
@@ -549,7 +566,7 @@ mod tests {
             write_library_mp4_fixture(path, 64);
             finish_library_recording(path.to_str().unwrap());
         }
-        assert!(get_folder_size(folder.path_arg()).unwrap() > 0);
+        assert!(measure_folder_size(&folder) > 0);
 
         let file = fs::OpenOptions::new().write(true).open(&truncated).unwrap();
         file.set_len(file.metadata().unwrap().len() - 1).unwrap();
@@ -562,7 +579,7 @@ mod tests {
         file.write_all(&mdat_size.to_be_bytes()).unwrap();
         drop(file);
 
-        assert_eq!(get_folder_size(folder.path_arg()).unwrap(), 0);
+        assert_eq!(measure_folder_size(&folder), 0);
     }
 
     #[test]
@@ -582,7 +599,7 @@ mod tests {
             path.to_str().unwrap()
         );
         assert_eq!(fs::read(path).unwrap(), contents);
-        assert_eq!(get_folder_size(folder.path_arg()).unwrap(), 0);
+        assert_eq!(measure_folder_size(&folder), 0);
     }
 
     #[test]

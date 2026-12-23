@@ -6,8 +6,10 @@
 //! clean stop we remux to a regular MP4 with `+faststart` so the WebView player
 //! can read duration without range requests.
 
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::fs::File;
+#[cfg(windows)]
+use std::io::Write;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// Walk at most this many top-level boxes. Live fMP4 finds `moov`/`moof` immediately;
@@ -21,13 +23,12 @@ pub(crate) const LIBRARY_MOVFLAGS: &str = "+faststart";
 const STORAGE_OWNERSHIP_BOX: &[u8; 24] =
     b"\x00\x00\x00\x18uuid\xec\x96\x0c\x0a\xad\x98\x44\xc3\xbc\xbc\xf8\x56\x28\x71\x1c\x17";
 
-pub(crate) fn stamp_storage_ownership(path: &Path) -> io::Result<()> {
-    let mut file = OpenOptions::new().read(true).write(true).open(path)?;
-    if has_storage_ownership(&mut file)? {
+#[cfg(windows)]
+pub(super) fn write_storage_ownership(file: &mut File, end: u64) -> io::Result<()> {
+    if has_storage_ownership(file, end)? {
         return Ok(());
     }
-    let end = file.metadata()?.len();
-    if !has_complete_library_boxes(&mut file, end)? {
+    if !has_complete_library_boxes(file, end)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Cannot add an ownership box after incomplete MP4 boxes",
@@ -38,22 +39,18 @@ pub(crate) fn stamp_storage_ownership(path: &Path) -> io::Result<()> {
     if let Err(error) = file.write_all(STORAGE_OWNERSHIP_BOX) {
         // A short write must not leave a partial extra box on a playable recording.
         if let Err(truncate_error) = file.set_len(end) {
-            tracing::warn!(
-                path = %path.display(),
-                "Failed to remove partial ownership box: {truncate_error}"
-            );
+            return Err(io::Error::new(
+                error.kind(),
+                format!("{error}; failed to remove partial ownership box: {truncate_error}"),
+            ));
         }
         return Err(error);
     }
     Ok(())
 }
 
-pub(crate) fn has_storage_ownership(file: &mut File) -> io::Result<bool> {
-    let Some(box_start) = file
-        .metadata()?
-        .len()
-        .checked_sub(STORAGE_OWNERSHIP_BOX.len() as u64)
-    else {
+pub(super) fn has_storage_ownership(file: &mut File, file_len: u64) -> io::Result<bool> {
+    let Some(box_start) = file_len.checked_sub(STORAGE_OWNERSHIP_BOX.len() as u64) else {
         return Ok(false);
     };
     file.seek(SeekFrom::Start(box_start))?;

@@ -13,8 +13,56 @@ use std::os::windows::{
 use windows_sys::Win32::Storage::FileSystem::{
     FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_GENERIC_READ, FILE_SHARE_READ,
+    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
 };
+
+pub(super) fn create_output_reservation(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    options
+        .access_mode(FILE_GENERIC_WRITE | DELETE)
+        .share_mode(FILE_SHARE_READ);
+    options.open(path)
+}
+
+pub(super) fn discard_output_reservation(file: File) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        mark_recording_for_deletion(&file)
+    }
+    #[cfg(not(windows))]
+    {
+        drop(file);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Handle-based reservation rollback is not supported on this platform",
+        ))
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn stamp_recording_ownership(path: &Path) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    // Deny writes and replacement during stamping. This does not prove which file was
+    // published at the path before the handle was opened.
+    options.read(true).write(true).share_mode(FILE_SHARE_READ);
+    let Some((mut file, metadata)) = open_regular_recording(path, options)? else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Not a regular video file",
+        ));
+    };
+    super::mp4::write_storage_ownership(&mut file, metadata.len())
+}
+
+#[cfg(not(windows))]
+pub(super) fn stamp_recording_ownership(_path: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Guarded recording ownership stamping is not supported on this platform",
+    ))
+}
 
 pub(crate) fn owned_recording_metadata(path: &Path) -> io::Result<Option<Metadata>> {
     Ok(open_owned_recording(path, OpenOptions::new())?.map(|(_, metadata)| metadata))
@@ -24,23 +72,38 @@ fn open_owned_recording(
     path: &Path,
     mut options: OpenOptions,
 ) -> io::Result<Option<(File, Metadata)>> {
+    options.read(true);
+    let Some((mut file, metadata)) = open_regular_recording(path, options)? else {
+        return Ok(None);
+    };
+    if !super::mp4::has_storage_ownership(&mut file, metadata.len())? {
+        return Ok(None);
+    }
+    Ok(Some((file, metadata)))
+}
+
+fn open_regular_recording(
+    path: &Path,
+    options: OpenOptions,
+) -> io::Result<Option<(File, Metadata)>> {
     #[cfg(windows)]
-    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+    let options = {
+        let mut options = options;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
+        options
+    };
     #[cfg(not(windows))]
     if !std::fs::symlink_metadata(path)?.is_file() {
         return Ok(None);
     }
 
-    let mut file = options.read(true).open(path)?;
+    let file = options.open(path)?;
     let metadata = file.metadata()?;
     #[cfg(windows)]
     if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Ok(None);
     }
-    if !metadata.is_file() || !super::mp4::has_storage_ownership(&mut file)? {
-        return Ok(None);
-    }
-    Ok(Some((file, metadata)))
+    Ok(metadata.is_file().then_some((file, metadata)))
 }
 
 #[cfg(windows)]
@@ -101,6 +164,23 @@ mod tests {
         tests::{write_library_mp4_fixture, RecordingTestFolder},
     };
     use std::fs;
+
+    #[test]
+    fn stamping_leaves_a_video_unowned_while_another_handle_can_write_it() {
+        let folder = RecordingTestFolder::new();
+        let path = folder.path().join("recording.mp4");
+        write_library_mp4_fixture(&path, 64);
+        let original = fs::read(&path).unwrap();
+        let writer = OpenOptions::new().write(true).open(&path).unwrap();
+
+        assert!(stamp_recording_ownership(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(owned_recording_metadata(&path).unwrap().is_none());
+
+        drop(writer);
+        stamp_recording_ownership(&path).unwrap();
+        assert!(owned_recording_metadata(&path).unwrap().is_some());
+    }
 
     #[test]
     fn automatic_deletion_cannot_remove_an_unrelated_path_replacement() {

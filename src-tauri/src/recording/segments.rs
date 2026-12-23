@@ -219,7 +219,7 @@ fn write_remuxed_video(
 
 fn replace_video(staged_path: &Path, output_path: &Path) -> Result<(), String> {
     // Stamp the workspace file, never a public path that another program can replace.
-    if let Err(error) = super::mp4::stamp_storage_ownership(staged_path) {
+    if let Err(error) = super::storage::stamp_recording_ownership(staged_path) {
         tracing::warn!(
             recording = %staged_path.display(),
             "Saved recording without storage ownership: {error}"
@@ -766,8 +766,12 @@ mod tests {
         .unwrap();
 
         assert_eq!(count_video_frames(&output), 20);
-        let mut published = fs::File::open(&output).unwrap();
-        assert!(super::super::mp4::has_storage_ownership(&mut published).unwrap());
+        assert_eq!(
+            super::super::storage::owned_recording_metadata(&output)
+                .unwrap()
+                .is_some(),
+            cfg!(windows)
+        );
         assert!(!workspace.exists());
     }
 
@@ -778,9 +782,12 @@ mod tests {
         let output = directory.0.join("capture.mp4");
         write_ffmpeg_segment(&output);
         super::remux_to_library_mp4(Path::new("ffmpeg"), &output).unwrap();
-        let mut published = fs::File::open(&output).unwrap();
-        assert!(super::super::mp4::has_storage_ownership(&mut published).unwrap());
-        drop(published);
+        assert_eq!(
+            super::super::storage::owned_recording_metadata(&output)
+                .unwrap()
+                .is_some(),
+            cfg!(windows)
+        );
 
         let replacement = directory.0.join("replacement.mp4");
         super::write_remuxed_video(Path::new("ffmpeg"), &output, &replacement).unwrap();
