@@ -157,7 +157,7 @@ pub async fn start_recording(
         // Serialize quota changes and publishing recording state with other starts and quit.
         let mut recording_state = state.blocking_write();
         ensure_recording_can_start(&recording_state)?;
-        let (output_path, cleanup_result) = prepare_recording_storage(
+        let (output_path, output_identity, cleanup_result) = prepare_recording_storage(
             Path::new(&output_folder),
             &prefix,
             &timestamp,
@@ -183,6 +183,7 @@ pub async fn start_recording(
             state,
             RecordingSessionConfig {
                 output_path: output_path.clone(),
+                output_identity,
                 ffmpeg_binary_path,
                 video_quality: recording_settings.video_quality,
                 video_encoder_preference: recording_settings.video_encoder_preference,
@@ -214,11 +215,24 @@ fn prepare_recording_storage(
     timestamp: &str,
     max_bytes: u64,
     required_space: u64,
-) -> Result<(String, crate::settings::CleanupResult), String> {
+) -> Result<
+    (
+        String,
+        storage::RecordingFileIdentity,
+        crate::settings::CleanupResult,
+    ),
+    String,
+> {
     // Secure a writable output before deleting anything. The unmarked reservation is not owned.
     let (output_path, reservation) = reserve_recording_output(folder, prefix, timestamp)?;
-    match crate::settings::cleanup_recording_storage(folder, max_bytes, required_space) {
-        Ok(result) => Ok((output_path, result)),
+    let prepared = storage::recording_file_identity(&reservation)
+        .map_err(|error| format!("Failed to identify reserved recording output: {error}"))
+        .and_then(|identity| {
+            crate::settings::cleanup_recording_storage(folder, max_bytes, required_space)
+                .map(|result| (identity, result))
+        });
+    match prepared {
+        Ok((identity, result)) => Ok((output_path, identity, result)),
         Err(error) => {
             if let Err(rollback_error) = storage::discard_output_reservation(reservation) {
                 tracing::warn!(
