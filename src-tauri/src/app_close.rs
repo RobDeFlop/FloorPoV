@@ -1,6 +1,7 @@
 //! Coordinates closing the window and quitting from the tray.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{
@@ -16,12 +17,18 @@ const STOP_AND_QUIT: &str = "Stop recording and quit";
 #[derive(Default)]
 pub(crate) struct AppExitState {
     allow_exit: AtomicBool,
-    close_pending: AtomicBool,
+    close_dispatch: Mutex<CloseDispatch>,
 }
 
 impl AppExitState {
     pub(crate) fn allows_exit(&self) -> bool {
         self.allow_exit.load(Ordering::Relaxed)
+    }
+
+    fn close_dispatch(&self) -> MutexGuard<'_, CloseDispatch> {
+        self.close_dispatch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -30,40 +37,81 @@ pub(crate) enum CloseRequest {
     TrayQuit,
 }
 
-impl CloseRequest {
-    fn should_hide_to_tray(self, read_saved_close_to_tray: impl FnOnce() -> bool) -> bool {
-        matches!(self, Self::MainWindow) && read_saved_close_to_tray()
+#[derive(Default)]
+enum CloseDispatch {
+    #[default]
+    Idle,
+    ClosingWindow,
+    ClosingWindowThenQuit,
+    Quitting,
+}
+
+impl CloseDispatch {
+    fn request(&mut self, request: &CloseRequest) -> bool {
+        match (&*self, request) {
+            (Self::Idle, CloseRequest::MainWindow) => {
+                *self = Self::ClosingWindow;
+                true
+            }
+            (Self::Idle, CloseRequest::TrayQuit) => {
+                self.begin_quit();
+                true
+            }
+            (Self::ClosingWindow, CloseRequest::TrayQuit) => {
+                *self = Self::ClosingWindowThenQuit;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn begin_quit(&mut self) {
+        // If the window close already quits, consume any queued Tray Quit in this attempt.
+        *self = Self::Quitting;
+    }
+
+    fn finish_and_take_queued_quit(&mut self) -> bool {
+        if matches!(self, Self::ClosingWindowThenQuit) {
+            self.begin_quit();
+            true
+        } else {
+            *self = Self::Idle;
+            false
+        }
     }
 }
 
 pub(crate) fn request_close(app: &AppHandle, request: CloseRequest) {
-    if app
+    if !app
         .state::<AppExitState>()
-        .close_pending
-        .swap(true, Ordering::Relaxed)
+        .close_dispatch()
+        .request(&request)
     {
         return;
     }
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        close_app(app, request).await;
+        match request {
+            CloseRequest::MainWindow => close_main_window(app).await,
+            CloseRequest::TrayQuit => quit_app(app).await,
+        }
     });
 }
 
-async fn close_app(app: AppHandle, request: CloseRequest) {
+async fn close_main_window(app: AppHandle) {
     // Read the saved preference, not the settings form or the store's unsaved cache.
     let settings_app = app.clone();
     match tauri::async_runtime::spawn_blocking(move || {
-        request.should_hide_to_tray(|| crate::settings::read_saved_close_to_tray(&settings_app))
+        crate::settings::read_saved_close_to_tray(&settings_app)
     })
     .await
     {
-        Ok(true) => {
-            schedule_close_action(&app, CloseAction::Hide);
-            return;
+        Ok(true) => schedule_close_action(&app, CloseAction::Hide),
+        Ok(false) => {
+            app.state::<AppExitState>().close_dispatch().begin_quit();
+            quit_app(app).await;
         }
-        Ok(false) => {}
         Err(error) => {
             tracing::error!("Could not check close-to-tray preference: {error}");
             show_close_error(
@@ -71,10 +119,11 @@ async fn close_app(app: AppHandle, request: CloseRequest) {
                 "Could not close FloorPoV. Try closing the window again.",
                 "Window not closed",
             );
-            return;
         }
     }
+}
 
+async fn quit_app(app: AppHandle) {
     let state = app.state::<SharedRecordingState>();
     let completion = match recording::prepare_for_window_quit(&state).await {
         RecordingOnQuit::Idle => {
@@ -84,7 +133,7 @@ async fn close_app(app: AppHandle, request: CloseRequest) {
         RecordingOnQuit::Capturing(completion) => {
             if !confirm_stop_and_quit(&app).await {
                 cancel_quit(&app).await;
-                release_close_request(&app);
+                finish_close_request(&app);
                 return;
             }
             completion
@@ -120,7 +169,7 @@ fn show_close_error(app: AppHandle, message: &str, title: &str) {
     close_dialog(&app, message)
         .title(title)
         .kind(MessageDialogKind::Error)
-        .show(move |_| release_close_request(&app));
+        .show(move |_| finish_close_request(&app));
 }
 
 async fn confirm_stop_and_quit(app: &AppHandle) -> bool {
@@ -153,7 +202,7 @@ fn schedule_close_action(app: &AppHandle, action: CloseAction) {
     let handle = app.clone();
     if let Err(error) = app.run_on_main_thread(move || match action {
         CloseAction::Hide => match tray::hide_main_window(&handle) {
-            Ok(()) => release_close_request(&handle),
+            Ok(()) => finish_close_request(&handle),
             Err(error) => {
                 tracing::warn!("Could not close to tray: {error}");
                 show_close_error(
@@ -176,7 +225,7 @@ fn schedule_close_action(app: &AppHandle, action: CloseAction) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             cancel_quit(&app).await;
-            release_close_request(&app);
+            finish_close_request(&app);
         });
     }
 }
@@ -194,26 +243,51 @@ async fn cancel_quit(app: &AppHandle) {
     recording::cancel_window_quit(&app.state::<SharedRecordingState>()).await;
 }
 
-fn release_close_request(app: &AppHandle) {
-    app.state::<AppExitState>()
-        .close_pending
-        .store(false, Ordering::Relaxed);
+fn finish_close_request(app: &AppHandle) {
+    if app
+        .state::<AppExitState>()
+        .close_dispatch()
+        .finish_and_take_queued_quit()
+    {
+        tauri::async_runtime::spawn(quit_app(app.clone()));
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::CloseRequest;
+    use super::{CloseDispatch, CloseRequest};
 
     #[test]
-    fn main_window_close_follows_the_saved_close_to_tray_preference() {
-        assert!(CloseRequest::MainWindow.should_hide_to_tray(|| true));
-        assert!(!CloseRequest::MainWindow.should_hide_to_tray(|| false));
+    fn tray_quit_queued_during_hide_runs_once_after_the_hide() {
+        let mut dispatch = CloseDispatch::default();
+        assert!(dispatch.request(&CloseRequest::MainWindow));
+        assert!(!dispatch.request(&CloseRequest::MainWindow));
+        assert!(!dispatch.request(&CloseRequest::TrayQuit));
+        assert!(!dispatch.request(&CloseRequest::TrayQuit));
+
+        assert!(dispatch.finish_and_take_queued_quit());
+        assert!(!dispatch.request(&CloseRequest::MainWindow));
+        assert!(!dispatch.request(&CloseRequest::TrayQuit));
+        assert!(!dispatch.finish_and_take_queued_quit());
     }
 
     #[test]
-    fn tray_quit_does_not_read_the_close_to_tray_preference() {
-        assert!(!CloseRequest::TrayQuit.should_hide_to_tray(|| {
-            panic!("Quit must bypass the Close to tray setting");
-        }));
+    fn window_hide_without_a_tray_quit_does_not_start_quitting() {
+        let mut dispatch = CloseDispatch::default();
+        assert!(dispatch.request(&CloseRequest::MainWindow));
+        assert!(!dispatch.finish_and_take_queued_quit());
+        assert!(dispatch.request(&CloseRequest::MainWindow));
+    }
+
+    #[test]
+    fn keep_recording_does_not_replay_tray_quit_when_window_close_already_quits() {
+        let mut dispatch = CloseDispatch::default();
+        assert!(dispatch.request(&CloseRequest::MainWindow));
+        assert!(!dispatch.request(&CloseRequest::TrayQuit));
+
+        dispatch.begin_quit();
+        assert!(!dispatch.request(&CloseRequest::TrayQuit));
+        assert!(!dispatch.finish_and_take_queued_quit());
+        assert!(dispatch.request(&CloseRequest::TrayQuit));
     }
 }
