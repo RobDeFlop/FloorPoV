@@ -62,7 +62,7 @@ export function ExportAnalysisReportButton({
       </button>
       {status && (
         <p
-          className={`max-w-[18rem] text-right text-[11px] ${
+          className={`max-w-[18rem] text-right text-xs ${
             status.tone === "error" ? "text-rose-200" : "text-emerald-200"
           }`}
           role="status"

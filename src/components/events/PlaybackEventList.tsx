@@ -121,7 +121,7 @@ function ManualMarkerNameForm({
             keyEvent.preventDefault();
             onCancel();
           }}
-          className="min-w-0 flex-1 rounded-sm border border-white/20 bg-black/30 px-2 py-1 text-xs text-neutral-100 transition-colors placeholder:text-neutral-500 focus:border-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:text-neutral-500"
+          className="min-w-0 flex-1 rounded-sm border border-white/20 bg-black/30 px-2 py-1 text-xs text-neutral-100 transition-colors placeholder:text-neutral-400 focus:border-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:text-neutral-500"
         />
         <button
           type="submit"
@@ -141,7 +141,7 @@ function ManualMarkerNameForm({
           <X className="h-3.5 w-3.5" />
         </button>
       </form>
-      {errorMessage && <p className="mt-1 text-[11px] text-rose-300">{errorMessage}</p>}
+      {errorMessage && <p className="mt-1 text-xs text-rose-300">{errorMessage}</p>}
     </div>
   );
 }
@@ -304,7 +304,7 @@ export function PlaybackEventList({ variant = "sidebar" }: PlaybackEventListProp
       }
     >
       <div className="flex flex-col gap-2 border-b border-white/10 px-3 py-2">
-        <div className="flex items-center gap-2 text-xs uppercase tracking-[0.12em] text-neutral-400">
+        <div className="flex items-center gap-2 text-sm font-semibold text-neutral-200">
           <ListVideo className="h-3.5 w-3.5 text-neutral-300" />
           Events
         </div>
@@ -317,16 +317,16 @@ export function PlaybackEventList({ variant = "sidebar" }: PlaybackEventListProp
       </div>
       <motion.div layoutScroll className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         {!videoSrc && !isRecording ? (
-          <p className="px-3 py-4 text-xs text-neutral-500">
+          <p className="px-3 py-4 text-xs text-neutral-400">
             Load a recording to see boss encounters, deaths, bloodlust, markers, and notes.
           </p>
         ) : !hasTimelineEvents ? (
-          <p className="px-3 py-4 text-xs text-neutral-500">
+          <p className="px-3 py-4 text-xs text-neutral-400">
             No encounters, deaths, bloodlust, markers, or notes in this recording. Import a combat
             log from the player controls to add them.
           </p>
         ) : listEvents.length === 0 ? (
-          <p className="px-3 py-4 text-xs text-neutral-500">No events match the current filters.</p>
+          <p className="px-3 py-4 text-xs text-neutral-400">No events match the current filters.</p>
         ) : (
           <ul className="py-1">
             {listEvents.map((event, index) => {
@@ -368,12 +368,12 @@ export function PlaybackEventList({ variant = "sidebar" }: PlaybackEventListProp
                           <span className="flex shrink-0 items-baseline gap-2">
                             {compactAmount ? (
                               <span
-                                className="font-mono text-[11px] text-orange-300"
+                                className="text-xs text-orange-300"
                               >
                                 {compactAmount}
                               </span>
                             ) : null}
-                            <span className="font-mono text-[11px] text-neutral-400">
+                            <span className="text-xs text-neutral-400">
                               {formatTime(event.timestamp)}
                             </span>
                           </span>

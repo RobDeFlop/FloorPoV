@@ -142,7 +142,7 @@ export function WclActivitySelectionModal({
           <div>
             <h2
               id="wcl-activity-selection-title"
-              className="text-sm font-semibold uppercase tracking-[0.11em] text-neutral-100"
+              className="text-base font-semibold text-neutral-100"
             >
               Select activities to upload
             </h2>
@@ -307,18 +307,18 @@ export function WclActivitySelectionModal({
                                         {activity.title}
                                       </span>
                                       <span
-                                        className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px]
-                                          uppercase tracking-wide ${statusClass(activity.status)}`}
+                                        className={`shrink-0 rounded-full border px-1.5 py-0.5 text-xs
+                                          uppercase tracking-caps ${statusClass(activity.status)}`}
                                       >
                                         {statusLabel(activity.status)}
                                       </span>
                                     </span>
                                     {activity.subtitle && (
-                                      <span className="mt-0.5 block truncate text-[11px] text-neutral-400">
+                                      <span className="mt-0.5 block truncate text-xs text-neutral-400">
                                         {activity.subtitle}
                                       </span>
                                     )}
-                                    <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-neutral-400">
+                                    <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-neutral-400">
                                       {activity.startedAt !== null && (
                                         <span>
                                           <span className="text-neutral-400">Started</span>{" "}

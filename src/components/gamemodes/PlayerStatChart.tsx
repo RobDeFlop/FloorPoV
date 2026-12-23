@@ -47,7 +47,7 @@ export function PlayerStatChart({ title, data, color }: PlayerStatChartProps) {
                 style={{ width: `${(entry.count / maxCount) * 100}%`, backgroundColor: color }}
               />
             </div>
-            <span className="w-8 shrink-0 text-right font-mono text-neutral-400">{entry.count}</span>
+            <span className="w-8 shrink-0 text-right text-neutral-400">{entry.count}</span>
           </div>
         ))}
       </div>

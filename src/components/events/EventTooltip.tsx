@@ -31,7 +31,7 @@ export function EventTooltip({ event, x }: EventTooltipProps) {
       </div>
       <div className="text-neutral-400">{getGameEventDescription(event)}</div>
       {compactAmount ? <div className="text-orange-300">{compactAmount}</div> : null}
-      <div className="text-neutral-500">{formatTime(event.timestamp)}</div>
+      <div className="text-neutral-400">{formatTime(event.timestamp)}</div>
     </AnimatedTooltip>
   );
 }

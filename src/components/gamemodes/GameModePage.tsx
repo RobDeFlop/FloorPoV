@@ -343,21 +343,21 @@ export function GameModePage({ gameMode }: GameModePageProps) {
                   <h2 className="text-sm font-semibold text-neutral-100">Recording summary</h2>
                   <div className="mt-2 grid grid-cols-1 gap-2 text-xs text-neutral-300 sm:grid-cols-2">
                     <div className="rounded-sm border border-white/10 bg-black/20 px-2 py-1.5">
-                      <div className="text-[10px] uppercase tracking-[0.09em] text-neutral-500">File</div>
+                      <div className="text-xs text-neutral-400">File</div>
                       <div className="mt-1 truncate text-neutral-100" title={selectedRecording.file_path}>
                         {selectedRecording.filename}
                       </div>
                     </div>
                     <div className="rounded-sm border border-white/10 bg-black/20 px-2 py-1.5">
-                      <div className="text-[10px] uppercase tracking-[0.09em] text-neutral-500">Created</div>
+                      <div className="text-xs text-neutral-400">Created</div>
                       <div className="mt-1 text-neutral-100">{formatDate(selectedRecording.created_at)}</div>
                     </div>
                     <div className="rounded-sm border border-white/10 bg-black/20 px-2 py-1.5">
-                      <div className="text-[10px] uppercase tracking-[0.09em] text-neutral-500">Size</div>
+                      <div className="text-xs text-neutral-400">Size</div>
                       <div className="mt-1 text-neutral-100">{formatBytes(selectedRecording.size_bytes)}</div>
                     </div>
                     <div className="rounded-sm border border-white/10 bg-black/20 px-2 py-1.5">
-                      <div className="text-[10px] uppercase tracking-[0.09em] text-neutral-500">Category</div>
+                      <div className="text-xs text-neutral-400">Category</div>
                       <div className="mt-1 text-neutral-100">
                         {formatEncounterCategory(
                           recordingMetadata?.encounterCategory ||
@@ -367,7 +367,7 @@ export function GameModePage({ gameMode }: GameModePageProps) {
                     </div>
                     {gameMode === "mythic-plus" && (
                       <div className="rounded-sm border border-white/10 bg-black/20 px-2 py-1.5">
-                        <div className="text-[10px] uppercase tracking-[0.09em] text-neutral-500">Key</div>
+                        <div className="text-xs text-neutral-400">Key</div>
                         <div className="mt-1 text-neutral-100">
                           {typeof (recordingMetadata?.keyLevel ?? selectedRecording.key_level) === "number"
                             ? `+${recordingMetadata?.keyLevel ?? selectedRecording.key_level}`
@@ -401,7 +401,7 @@ export function GameModePage({ gameMode }: GameModePageProps) {
                 ) : (
                   <>
                     <section className="mt-3 rounded-sm border border-white/10 bg-(--surface-1)/80 p-3">
-                      <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-neutral-300">
+                      <h3 className="text-sm font-semibold text-neutral-100">
                         Player overview
                       </h3>
                       <PlayerOverviewTable players={recordingMetadata.players ?? []} />
@@ -409,7 +409,7 @@ export function GameModePage({ gameMode }: GameModePageProps) {
 
                     {playerStats.deaths.length > 0 && (
                       <section className="mt-3 rounded-sm border border-white/10 bg-(--surface-1)/80 p-3">
-                        <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-neutral-300">
+                        <h3 className="text-sm font-semibold text-neutral-100">
                           Player stats
                         </h3>
                         <div className="mt-3 grid grid-cols-1 gap-4">
@@ -423,11 +423,11 @@ export function GameModePage({ gameMode }: GameModePageProps) {
                     )}
 
                     <section className="mt-3 rounded-sm border border-white/10 bg-(--surface-1)/80 p-3">
-                      <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-neutral-300">
+                      <h3 className="text-sm font-semibold text-neutral-100">
                         Encounter segments
                       </h3>
                       {encounters.length === 0 ? (
-                        <p className="mt-2 text-xs text-neutral-500">No encounter segments in metadata.</p>
+                        <p className="mt-2 text-xs text-neutral-400">No encounter segments in metadata.</p>
                       ) : (
                         <ul className="mt-2 space-y-1.5">
                           {encounters.map((encounter, index) => (
@@ -452,7 +452,7 @@ export function GameModePage({ gameMode }: GameModePageProps) {
                     </section>
 
                     <section className="mt-3 rounded-sm border border-white/10 bg-(--surface-1)/80 p-3">
-                      <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-neutral-300">
+                      <h3 className="text-sm font-semibold text-neutral-100">
                         Event counts
                       </h3>
                       <div className="mt-2 flex flex-wrap gap-1.5">
@@ -467,11 +467,11 @@ export function GameModePage({ gameMode }: GameModePageProps) {
                             </span>
                           ))
                         ) : (
-                          <p className="text-xs text-neutral-500">No important events recorded.</p>
+                          <p className="text-xs text-neutral-400">No important events recorded.</p>
                         )}
                       </div>
                       {(recordingMetadata.importantEventsDroppedCount ?? 0) > 0 && (
-                        <p className="mt-2 text-xs text-neutral-500">
+                        <p className="mt-2 text-xs text-neutral-400">
                           {recordingMetadata.importantEventsDroppedCount} high-volume events were dropped during buffering.
                         </p>
                       )}
@@ -486,19 +486,19 @@ export function GameModePage({ gameMode }: GameModePageProps) {
                         <ChevronDown
                           className={`h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform duration-200 ${isEventsOpen ? "rotate-180" : ""}`}
                         />
-                        <h3 className="text-sm font-semibold uppercase tracking-caps text-neutral-200">
+                        <h3 className="text-sm font-semibold text-neutral-100">
                           Important events
                         </h3>
                         <div className="ml-1 flex items-center gap-2">
                           <div className="flex items-baseline gap-1.5">
-                            <span className="text-[10px] uppercase tracking-caps text-neutral-500">Showing:</span>
+                            <span className="text-xs text-neutral-400">Showing:</span>
                             <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300 border border-emerald-500/25">
                               {importantEvents.length}
                             </span>
                           </div>
                           <span className="text-neutral-400">|</span>
                           <div className="flex items-baseline gap-1.5">
-                            <span className="text-[10px] uppercase tracking-caps text-neutral-500">Total:</span>
+                            <span className="text-xs text-neutral-400">Total:</span>
                             <span className="rounded bg-white/10 px-2 py-0.5 text-xs font-medium text-neutral-300 border border-white/15">
                               {recordingMetadata?.importantEvents?.length ?? 0}
                             </span>
@@ -518,7 +518,7 @@ export function GameModePage({ gameMode }: GameModePageProps) {
                           >
                             <div className="flex flex-col gap-3 border-t border-white/10 px-4 pb-4 pt-3">
                               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                                <span className="text-xs font-medium uppercase tracking-caps text-neutral-400">Show:</span>
+                                <span className="text-xs text-neutral-400">Show:</span>
                                 <label className="flex cursor-pointer items-center gap-2 text-sm text-neutral-300 hover:text-neutral-100 transition-colors">
                                   <input
                                     type="checkbox"
@@ -557,7 +557,7 @@ export function GameModePage({ gameMode }: GameModePageProps) {
                                 </label>
                               </div>
                               {importantEvents.length === 0 ? (
-                                <p className="text-xs text-neutral-500">No important events in metadata.</p>
+                                <p className="text-xs text-neutral-400">No important events in metadata.</p>
                               ) : (
                                 <div className="overflow-x-auto rounded-sm border border-white/10 bg-black/20">
                                   <table className="min-w-[40rem] text-left text-xs text-neutral-300">
@@ -568,7 +568,7 @@ export function GameModePage({ gameMode }: GameModePageProps) {
                                         <th className="px-2 py-1.5 font-medium">Ability</th>
                                         <th className="px-2 py-1.5 font-medium">Source</th>
                                         <th className="px-2 py-1.5 font-medium">Target</th>
-                                        <th className="px-2 py-1.5 font-medium">Amount</th>
+                                        <th className="px-2 py-1.5 text-right font-medium">Amount</th>
                                       </tr>
                                     </thead>
                                     <tbody>
@@ -589,7 +589,7 @@ export function GameModePage({ gameMode }: GameModePageProps) {
                                           </td>
                                           <td className="px-2 py-1.5 text-neutral-300">{event.source || "-"}</td>
                                           <td className="px-2 py-1.5 text-neutral-300">{event.target || "-"}</td>
-                                          <td className="px-2 py-1.5 font-mono text-neutral-300">
+                                          <td className="px-2 py-1.5 text-right text-neutral-300">
                                             {formatCompactAmount(event.amount) || "-"}
                                           </td>
                                         </tr>

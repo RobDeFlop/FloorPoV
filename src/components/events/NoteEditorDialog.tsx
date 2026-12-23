@@ -58,14 +58,14 @@ export function NoteEditorDialog({
         </div>
         <h3
           id={titleId}
-          className="text-sm font-semibold uppercase tracking-[0.11em] text-neutral-100"
+          className="text-base font-semibold text-neutral-100"
         >
           {title}
         </h3>
         <p id={descriptionId} className="mt-2 text-sm text-neutral-300">
           Attached to {formatTime(timestamp)}.
         </p>
-        <label htmlFor={textareaId} className="mt-3 block text-xs uppercase tracking-[0.12em] text-neutral-400">
+        <label htmlFor={textareaId} className="mt-3 block text-sm text-neutral-300">
           Note
         </label>
         <textarea
@@ -88,7 +88,7 @@ export function NoteEditorDialog({
           className="mt-1 w-full resize-y rounded-sm border border-white/20 bg-black/20 px-3 py-2 text-sm text-neutral-100 transition-colors placeholder:text-neutral-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
           placeholder="Add a review note for this timestamp"
         />
-        <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-neutral-500">
+        <div className="mt-1 flex items-center justify-between gap-2 text-xs text-neutral-400">
           <span>
             {draftText.trim().length}/{MAX_NOTE_TEXT_LENGTH}
           </span>

@@ -58,6 +58,8 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
   const isDebug = currentView === "debug";
   // When idle and the selected window is gone, shift the status box to amber.
   const idleTheme = isSelectedWindowAlive ? "emerald" : "amber";
+  // The idle amber label already reports a missing window, which outranks every other detail.
+  const statusDetail = !isRecording && !isSelectedWindowAlive ? null : appStatusDetail;
 
   const handleRecordingToggle = async () => {
     if (isRecordingBusy) {
@@ -228,7 +230,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
           type="button"
           onClick={handleRecordingToggle}
           disabled={isRecordingBusy || (!isRecording && !isSelectedWindowAlive)}
-          className={`relative rounded-sm px-3 py-2 transition-colors cursor-pointer w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 ${
+          className={`relative rounded-sm px-4 py-2.5 transition-colors cursor-pointer w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 ${
             isRecording
               ? "border border-rose-300/40 bg-rose-500/15 shadow-[0_0_0_1px_rgba(251,113,133,0.22)] hover:bg-rose-500/20"
               : idleTheme === "amber"
@@ -257,39 +259,30 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
             )}
           </AnimatePresence>
 
-          <div className="flex items-start gap-1.5">
-            <span className="mt-0.5 inline-flex h-3 w-3 shrink-0 items-center justify-center">
+          <div className="flex items-start gap-2">
+            <span className="inline-flex h-5 w-4 shrink-0 items-center justify-center">
               {getRecordingIcon()}
             </span>
-            <div className="flex-1">
-              <div className="flex items-center gap-1.5">
-                <div
-                  className={`text-[11px] uppercase tracking-[0.12em] ${
-                    isRecording ? "text-rose-200" : idleTheme === "amber" ? "text-amber-300" : "text-emerald-300"
-                  }`}
-                >
-                  Recording
-                </div>
-              </div>
-              <div className="mt-1 h-4 overflow-hidden">
+            <div className="min-w-0 flex-1">
+              <div className="h-5 overflow-hidden">
                 <AnimatePresence mode="wait" initial={false}>
                   {isRecording ? (
                     <motion.div
                       key="recording-status"
-                      className="flex h-4 items-center whitespace-nowrap text-xs text-rose-100"
+                      className="flex h-5 items-center whitespace-nowrap text-sm font-medium text-rose-100"
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
                       transition={contentTransition}
                     >
                       <span>
-                        Recording <span className="font-mono">{formatTime(recordingDuration)}</span>
+                        Recording {formatTime(recordingDuration)}
                       </span>
                     </motion.div>
                   ) : (
                     <motion.div
                       key="idle-status"
-                      className={`flex h-4 items-center whitespace-nowrap text-xs ${idleTheme === "amber" ? "text-amber-200" : "text-neutral-300"}`}
+                      className={`flex h-5 items-center whitespace-nowrap text-sm font-medium ${idleTheme === "amber" ? "text-amber-200" : "text-emerald-200"}`}
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
@@ -300,9 +293,9 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
                   )}
                 </AnimatePresence>
               </div>
-              {appStatusDetail && (
-                <p className="mt-1 truncate text-[10px] text-neutral-400" title={appStatusDetail}>
-                  {appStatusDetail}
+              {statusDetail && (
+                <p className="mt-1 line-clamp-2 text-xs text-neutral-400" title={statusDetail}>
+                  {statusDetail}
                 </p>
               )}
             </div>
@@ -338,7 +331,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
             </span>
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
-          <p className="mt-2 text-center text-[10px] tracking-[0.08em] text-neutral-500">{appVersion}</p>
+          <p className="mt-2 text-center text-xs text-neutral-400">{appVersion}</p>
         </footer>
       </div>
     </aside>

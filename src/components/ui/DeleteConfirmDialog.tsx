@@ -70,7 +70,7 @@ export function DeleteConfirmDialog({
         </div>
         <h3
           id={resolvedTitleId}
-          className="text-sm font-semibold uppercase tracking-[0.11em] text-neutral-100"
+          className="text-base font-semibold text-neutral-100"
         >
           {title}
         </h3>

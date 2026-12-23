@@ -985,7 +985,7 @@ export function VideoPlayer() {
                 </div>
               </div>
 
-              <span className="text-xs font-mono text-white">
+              <span className="text-xs text-white">
                 {formatTime(currentTime)} / {formatTime(duration)}
               </span>
             </div>
@@ -1080,7 +1080,7 @@ export function VideoPlayer() {
                 ) : (
                   hoverPreview && (
                     <div
-                      className="pointer-events-none absolute bottom-full mb-2 -translate-x-1/2 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 font-mono text-xs text-neutral-100"
+                      className="pointer-events-none absolute bottom-full mb-2 -translate-x-1/2 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-100"
                       style={{ left: hoverPreview.x }}
                     >
                       {formatTime(hoverPreview.time)}
@@ -1175,7 +1175,7 @@ export function VideoPlayer() {
                     role="region"
                     aria-label="Keyboard shortcuts"
                   >
-                    <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.14em] text-neutral-400">
+                    <p className="mb-2 text-xs font-medium text-neutral-400">
                       Keyboard shortcuts
                     </p>
                     <ul className="space-y-1.5">
@@ -1184,7 +1184,7 @@ export function VideoPlayer() {
                           key={shortcut.keys}
                           className="flex items-start justify-between gap-3 text-xs text-neutral-200"
                         >
-                          <kbd className="shrink-0 rounded border border-white/15 bg-black/30 px-1.5 py-0.5 font-mono text-[11px] text-neutral-100">
+                          <kbd className="shrink-0 rounded border border-white/15 bg-black/30 px-1.5 py-0.5 font-mono text-xs text-neutral-100">
                             {shortcut.keys}
                           </kbd>
                           <span className="text-right text-neutral-300">{shortcut.action}</span>
@@ -1235,7 +1235,7 @@ export function VideoPlayer() {
             >
               <ListVideo className="h-3.5 w-3.5" />
               <span
-                className="text-[11px] font-medium uppercase tracking-[0.14em]"
+                className="text-xs font-medium"
                 style={{ writingMode: "vertical-rl" }}
               >
                 Events

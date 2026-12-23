@@ -19,7 +19,7 @@ export function FormField({
     <div className={`space-y-2 ${className}`}>
       <label
         htmlFor={id}
-        className="block text-sm font-medium text-neutral-200"
+        className="block text-sm text-neutral-300"
       >
         {label}
       </label>

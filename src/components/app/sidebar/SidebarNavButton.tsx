@@ -25,7 +25,7 @@ const TONE_CLASSES: Record<SidebarNavTone, SidebarNavToneClasses> = {
   },
   muted: {
     indicator: "border-l-neutral-300/70 bg-neutral-500/10",
-    idle: "text-neutral-500 hover:border-neutral-300/15 hover:bg-white/3 hover:text-neutral-300",
+    idle: "text-neutral-400 hover:border-neutral-300/15 hover:bg-white/3 hover:text-neutral-300",
   },
 };
 
