@@ -737,7 +737,7 @@ pub fn get_wcl_live_upload_state() -> Result<WclLiveUploadState, String> {
         .map_err(|error| format!("Failed to lock live upload state: {error}"))?;
     if let Some(active) = state.as_ref() {
         return Ok(WclLiveUploadState {
-            is_running: active.is_running,
+            is_running: true,
             report_url: active.report_url.clone(),
             report_code: active.report_code.clone(),
         });
@@ -766,36 +766,38 @@ pub fn start_wcl_live_upload(
         return Err("WarcraftLogs live upload is already running".to_string());
     }
 
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    let cancel_for_worker = Arc::clone(&cancel_flag);
-    let app_handle_for_worker = app_handle.clone();
+    let stop_requested = Arc::new(AtomicBool::new(false));
+    let worker_stop_requested = Arc::clone(&stop_requested);
+    let worker_app_handle = app_handle.clone();
 
     let handle = std::thread::spawn(move || {
-        let worker_handle_clone = app_handle_for_worker.clone();
-        let live_result = run_live_upload(
-            app_handle_for_worker,
+        match run_live_upload(
+            &worker_app_handle,
             request,
-            cancel_for_worker,
+            &worker_stop_requested,
             session,
             user_name,
-        );
-        if let Err(error) = live_result {
-            if let Err(invalidation_error) =
-                auth_service.invalidate_if_authentication_failed(&error.to_string())
-            {
-                tracing::warn!("Failed to invalidate WarcraftLogs session: {invalidation_error}");
+        ) {
+            Ok(report_code) => {
+                let report_url = report_code
+                    .as_ref()
+                    .map(|code| format!("https://www.warcraftlogs.com/reports/{code}"));
+                emit_live_upload_complete(&worker_app_handle, report_url, report_code);
             }
-            if let Ok(mut state) = ACTIVE_LIVE_UPLOAD.lock() {
-                if let Some(active) = state.as_mut() {
-                    active.is_running = false;
+            Err(error) => {
+                if let Err(invalidation_error) =
+                    auth_service.invalidate_if_authentication_failed(&error.to_string())
+                {
+                    tracing::warn!(
+                        "Failed to invalidate WarcraftLogs session: {invalidation_error}"
+                    );
                 }
+                emit_upload_error(
+                    &worker_app_handle,
+                    "wcl-live-upload-error",
+                    &error.to_string(),
+                );
             }
-            emit_upload_error(
-                &worker_handle_clone,
-                "wcl-live-upload-error",
-                &error.to_string(),
-            );
-            set_live_report_info(None, None, false);
         }
 
         if let Ok(mut state) = ACTIVE_LIVE_UPLOAD.lock() {
@@ -804,9 +806,8 @@ pub fn start_wcl_live_upload(
     });
 
     *state = Some(ActiveLiveUpload {
-        cancel_flag,
+        stop_requested,
         handle: Some(handle),
-        is_running: true,
         report_url: None,
         report_code: None,
     });
@@ -823,33 +824,36 @@ pub fn stop_wcl_live_upload() -> Result<(), String> {
             .lock()
             .map_err(|error| format!("Failed to lock live upload state: {error}"))?;
         let Some(active) = state.as_mut() else {
-            return Err("No WarcraftLogs live upload is currently running".to_string());
+            return Ok(());
         };
 
-        active.cancel_flag.store(true, Ordering::SeqCst);
-        active.is_running = false;
+        active.stop_requested.store(true, Ordering::SeqCst);
         active.handle.take()
     };
 
     if let Some(handle) = handle_to_join {
-        let _ = handle.join();
+        if handle.join().is_err() {
+            let mut state = ACTIVE_LIVE_UPLOAD
+                .lock()
+                .map_err(|error| format!("Failed to lock live upload state: {error}"))?;
+            *state = None;
+            return Err("WarcraftLogs live upload worker panicked".to_string());
+        }
     }
 
-    let mut state = ACTIVE_LIVE_UPLOAD
-        .lock()
-        .map_err(|error| format!("Failed to lock live upload state: {error}"))?;
-    *state = None;
     Ok(())
 }
 
 fn run_live_upload(
-    app_handle: AppHandle,
+    app_handle: &AppHandle,
     request: StartWclLiveUploadRequest,
-    cancel_flag: Arc<AtomicBool>,
+    stop_requested: &AtomicBool,
     session: WclSession,
     user_name: Option<String>,
-) -> Result<(), UploadError> {
-    set_live_report_info(None, None, true);
+) -> Result<Option<String>, UploadError> {
+    if stop_requested.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
     let normalized_description = normalize_report_description(request.description.as_deref());
 
     let wow_folder = request.wow_folder.trim();
@@ -868,19 +872,18 @@ fn run_live_upload(
         .to_string();
 
     emit_upload_progress(
-        &app_handle,
+        app_handle,
         "wcl-live-upload-progress",
         "live",
         "Starting live upload session...",
         2,
     );
-    check_cancelled(&cancel_flag)?;
 
-    let node_binary_path = resolve_node_binary_path(&app_handle)?;
+    let node_binary_path = resolve_node_binary_path(app_handle)?;
     check_node_runtime(&node_binary_path)?;
 
     emit_upload_progress(
-        &app_handle,
+        app_handle,
         "wcl-live-upload-progress",
         "auth",
         "Authenticating with WarcraftLogs...",
@@ -888,7 +891,7 @@ fn run_live_upload(
     );
     if let Some(user_name) = user_name {
         emit_upload_progress(
-            &app_handle,
+            app_handle,
             "wcl-live-upload-progress",
             "auth",
             &format!("Logged in as {user_name}"),
@@ -896,7 +899,7 @@ fn run_live_upload(
         );
     } else {
         emit_upload_progress(
-            &app_handle,
+            app_handle,
             "wcl-live-upload-progress",
             "auth",
             "Authenticated with WarcraftLogs",
@@ -905,14 +908,14 @@ fn run_live_upload(
     }
 
     emit_upload_progress(
-        &app_handle,
+        app_handle,
         "wcl-live-upload-progress",
         "parser",
         "Fetching latest WarcraftLogs parser...",
         8,
     );
     let parser_assets = session.fetch_parser_assets()?;
-    let parser_harness_path = resolve_parser_harness_path(&app_handle)?;
+    let parser_harness_path = resolve_parser_harness_path(app_handle)?;
     let mut parser = ParserBridge::new(
         &node_binary_path,
         &parser_harness_path,
@@ -963,12 +966,15 @@ fn run_live_upload(
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0);
     emit_upload_progress(
-        &app_handle,
+        app_handle,
         "wcl-live-upload-progress",
         "report",
         "Creating WarcraftLogs live report...",
         10,
     );
+    if stop_requested.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
     let created_code = runtime.session.create_report(&CreateReportRequest {
         file_name: runtime.file_name.clone(),
         parser_version: runtime.parser_version,
@@ -982,17 +988,17 @@ fn run_live_upload(
     let report_url = format!("https://www.warcraftlogs.com/reports/{created_code}");
     runtime.report_code = Some(created_code.clone());
     emit_upload_progress(
-        &app_handle,
+        app_handle,
         "wcl-live-upload-progress",
         "report",
         &format!("Live report created: {report_url}"),
         12,
     );
-    emit_live_report_created(&app_handle, &report_url, &created_code);
-    set_live_report_info(Some(report_url), Some(created_code), true);
+    emit_live_report_created(app_handle, &report_url, &created_code);
+    set_live_report_info(report_url, created_code.clone());
 
     emit_upload_progress(
-        &app_handle,
+        app_handle,
         "wcl-live-upload-progress",
         "live",
         if runtime.include_existing_contents {
@@ -1003,58 +1009,74 @@ fn run_live_upload(
         14,
     );
 
-    loop {
-        if cancel_flag.load(Ordering::SeqCst) {
-            break;
+    let report_session = runtime.session.clone();
+    run_live_report(
+        stop_requested,
+        |final_batch| {
+            if final_batch {
+                return flush_live_buffer(app_handle, &mut runtime, true);
+            }
+
+            read_live_log_lines(&mut runtime)?;
+
+            let should_flush = runtime.buffered_lines.len() >= BATCH_SIZE
+                || (!runtime.buffered_lines.is_empty()
+                    && runtime.last_flush_at.elapsed()
+                        >= Duration::from_millis(LIVE_FLUSH_INTERVAL_MS));
+
+            if should_flush {
+                flush_live_buffer(app_handle, &mut runtime, false)?;
+            }
+
+            if runtime.include_existing_contents
+                && !runtime.reported_existing_contents
+                && runtime.file_offset >= runtime.initial_file_length
+            {
+                runtime.reported_existing_contents = true;
+                emit_upload_progress(
+                    app_handle,
+                    "wcl-live-upload-progress",
+                    "live",
+                    "Existing combat log contents processed. Waiting for new lines...",
+                    30,
+                );
+            }
+
+            if !stop_requested.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(LIVE_POLL_INTERVAL_MS));
+            }
+            Ok(())
+        },
+        || report_session.terminate_report(&created_code),
+    )?;
+
+    Ok(Some(created_code))
+}
+
+// A stop request only ends polling. Both the in-flight and final batches can still send.
+fn run_live_report(
+    stop_requested: &AtomicBool,
+    mut process_batch: impl FnMut(bool) -> Result<(), UploadError>,
+    close_report: impl FnOnce() -> Result<(), UploadError>,
+) -> Result<(), UploadError> {
+    let upload_result = loop {
+        let final_batch = stop_requested.load(Ordering::SeqCst);
+        let result = process_batch(final_batch);
+        if final_batch || result.is_err() {
+            break result;
         }
+    };
 
-        read_live_log_lines(&mut runtime)?;
-
-        let should_flush = runtime.buffered_lines.len() >= BATCH_SIZE
-            || (!runtime.buffered_lines.is_empty()
-                && runtime.last_flush_at.elapsed()
-                    >= Duration::from_millis(LIVE_FLUSH_INTERVAL_MS));
-
-        if should_flush {
-            flush_live_buffer(&app_handle, &mut runtime, &cancel_flag, false)?;
-        }
-
-        if runtime.include_existing_contents
-            && !runtime.reported_existing_contents
-            && runtime.file_offset >= runtime.initial_file_length
-        {
-            runtime.reported_existing_contents = true;
-            emit_upload_progress(
-                &app_handle,
-                "wcl-live-upload-progress",
-                "live",
-                "Existing combat log contents processed. Waiting for new lines...",
-                30,
+    let close_result = close_report();
+    if let Err(error) = upload_result {
+        if let Err(close_error) = close_result {
+            tracing::warn!(
+                "Failed to close WarcraftLogs live report after upload failed: {close_error}"
             );
         }
-
-        std::thread::sleep(Duration::from_millis(LIVE_POLL_INTERVAL_MS));
+        return Err(error);
     }
-
-    if !runtime.buffered_lines.is_empty() {
-        flush_live_buffer(&app_handle, &mut runtime, &cancel_flag, true)?;
-    }
-
-    if let Some(report_code) = runtime.report_code.clone() {
-        runtime.session.terminate_report(&report_code)?;
-        let report_url = format!("https://www.warcraftlogs.com/reports/{report_code}");
-        emit_live_upload_complete(
-            &app_handle,
-            Some(report_url.clone()),
-            Some(report_code.clone()),
-        );
-        set_live_report_info(Some(report_url), Some(report_code), false);
-    } else {
-        emit_live_upload_complete(&app_handle, None, None);
-        set_live_report_info(None, None, false);
-    }
-
-    Ok(())
+    close_result
 }
 
 fn run_upload(
@@ -1413,7 +1435,7 @@ fn process_batch(
         code,
         segment_id,
         last_master_ids,
-        cancel_flag,
+        Some(cancel_flag),
     );
     let master_uploaded = pipeline.prepare_master_info()?;
     let master_message = if master_uploaded {
@@ -1452,16 +1474,13 @@ fn process_batch(
 fn flush_live_buffer(
     app_handle: &AppHandle,
     runtime: &mut LiveUploadRuntime,
-    cancel_flag: &Arc<AtomicBool>,
     push_fight_if_needed: bool,
 ) -> Result<(), UploadError> {
-    if runtime.buffered_lines.is_empty() {
-        return Ok(());
+    if !runtime.buffered_lines.is_empty() {
+        runtime
+            .parser
+            .parse_lines(&runtime.buffered_lines, runtime.upload_params.region)?;
     }
-
-    runtime
-        .parser
-        .parse_lines(&runtime.buffered_lines, runtime.upload_params.region)?;
     let mut fights_data = runtime.parser.collect_fights(push_fight_if_needed)?;
     let original_fights = fights_data.fights.clone();
 
@@ -1528,7 +1547,7 @@ fn flush_live_buffer(
         code,
         &mut runtime.segment_id,
         &mut runtime.last_master_ids,
-        cancel_flag,
+        None,
     )
     .upload_segment(&fights_data, false)?;
 
@@ -1666,4 +1685,90 @@ fn sleep_with_backoff(attempt: u8) {
     let exponential = 2_u64.pow(attempt as u32);
     let delay = RETRY_BASE_DELAY_MS.saturating_mul(exponential);
     thread::sleep(Duration::from_millis(delay));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        begin_upload_session, cancel_wcl_upload, check_cancelled, end_upload_session,
+        run_live_report, AtomicBool, Ordering, UploadError,
+    };
+    use std::cell::RefCell;
+
+    #[test]
+    fn live_stop_sends_the_final_batch_before_closing_the_report() {
+        let stop_requested = AtomicBool::new(true);
+        let requests = RefCell::new(Vec::new());
+
+        run_live_report(
+            &stop_requested,
+            |final_batch| {
+                assert!(final_batch);
+                requests.borrow_mut().push("final batch");
+                Ok(())
+            },
+            || {
+                requests.borrow_mut().push("close report");
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(*requests.borrow(), ["final batch", "close report"]);
+    }
+
+    #[test]
+    fn live_stop_while_sending_finishes_that_send_then_finalizes() {
+        let stop_requested = AtomicBool::new(false);
+        let requests = RefCell::new(Vec::new());
+
+        run_live_report(
+            &stop_requested,
+            |final_batch| {
+                if final_batch {
+                    requests.borrow_mut().push("final batch");
+                } else {
+                    assert!(!stop_requested.swap(true, Ordering::SeqCst));
+                    requests.borrow_mut().push("in-flight batch sent");
+                }
+                Ok(())
+            },
+            || {
+                requests.borrow_mut().push("close report");
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            *requests.borrow(),
+            ["in-flight batch sent", "final batch", "close report"]
+        );
+    }
+
+    #[test]
+    fn regular_upload_still_observes_cancellation() {
+        let cancelled = begin_upload_session().unwrap();
+        let result = cancel_wcl_upload().map(|()| check_cancelled(&cancelled));
+        end_upload_session();
+        assert!(matches!(result, Ok(Err(UploadError::Cancelled))));
+    }
+
+    #[test]
+    fn live_final_send_failure_still_attempts_to_close_the_report() {
+        let stop_requested = AtomicBool::new(true);
+        let mut closed = false;
+
+        let result = run_live_report(
+            &stop_requested,
+            |_| Err(UploadError::Message("send failed".to_string())),
+            || {
+                closed = true;
+                Ok(())
+            },
+        );
+
+        assert!(closed);
+        assert_eq!(result.unwrap_err().to_string(), "send failed");
+    }
 }

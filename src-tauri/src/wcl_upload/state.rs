@@ -101,7 +101,7 @@ pub(crate) fn end_upload_session() {
     }
 }
 
-pub(crate) fn check_cancelled(cancel_flag: &Arc<AtomicBool>) -> Result<(), UploadError> {
+pub(crate) fn check_cancelled(cancel_flag: &AtomicBool) -> Result<(), UploadError> {
     if cancel_flag.load(Ordering::SeqCst) {
         Err(UploadError::Cancelled)
     } else {
@@ -109,16 +109,11 @@ pub(crate) fn check_cancelled(cancel_flag: &Arc<AtomicBool>) -> Result<(), Uploa
     }
 }
 
-pub(crate) fn set_live_report_info(
-    report_url: Option<String>,
-    report_code: Option<String>,
-    is_running: bool,
-) {
+pub(crate) fn set_live_report_info(report_url: String, report_code: String) {
     if let Ok(mut state) = ACTIVE_LIVE_UPLOAD.lock() {
         if let Some(active) = state.as_mut() {
-            active.report_url = report_url;
-            active.report_code = report_code;
-            active.is_running = is_running;
+            active.report_url = Some(report_url);
+            active.report_code = Some(report_code);
         }
     }
 }

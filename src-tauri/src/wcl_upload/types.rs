@@ -185,9 +185,8 @@ pub(crate) struct ActiveUpload {
 }
 
 pub(crate) struct ActiveLiveUpload {
-    pub cancel_flag: Arc<AtomicBool>,
+    pub stop_requested: Arc<AtomicBool>,
     pub handle: Option<std::thread::JoinHandle<()>>,
-    pub is_running: bool,
     pub report_url: Option<String>,
     pub report_code: Option<String>,
 }
