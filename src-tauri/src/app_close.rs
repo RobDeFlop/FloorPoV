@@ -9,7 +9,7 @@ use tauri_plugin_dialog::{
 };
 use tokio::sync::oneshot;
 
-use crate::recording::{self, RecordingOnQuit, SharedRecordingState};
+use crate::recording::{self, RecordingOnQuit, RecordingSaveError, SharedRecordingState};
 use crate::tray;
 
 const STOP_AND_QUIT: &str = "Stop recording and quit";
@@ -146,11 +146,17 @@ async fn quit_app(app: AppHandle) {
         Err(error) => {
             tracing::error!("Cannot quit after recording save failed: {error}");
             cancel_quit(&app).await;
-            show_close_error(
-                app,
-                "Could not save the recording. FloorPoV will stay open.",
-                "Recording not saved",
-            );
+            let (message, title) = match error {
+                RecordingSaveError::Video(_) => (
+                    "Could not save the recording. FloorPoV will stay open.",
+                    "Recording not saved",
+                ),
+                RecordingSaveError::Metadata(_) => (
+                    "The video was saved, but recent combat markers could not be saved. FloorPoV will stay open.",
+                    "Combat markers not saved",
+                ),
+            };
+            show_close_error(app, message, title);
         }
     }
 }

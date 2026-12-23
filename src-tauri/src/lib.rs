@@ -132,7 +132,7 @@ pub fn run() {
             combat_log::watch::stop_combat_watch,
             combat_log::watch::set_combat_watch_recording_output,
             combat_log::watch::validate_wow_folder,
-            combat_log::watch::emit_manual_marker,
+            recording::emit_manual_marker,
             combat_log::watch::update_manual_marker_name,
             combat_log::debug::parse_combat_log_file,
             combat_log::import::import_combat_log_onto_recording,
@@ -151,8 +151,7 @@ pub fn run() {
             wcl_upload::start_wcl_live_upload,
             wcl_upload::stop_wcl_live_upload,
             wcl_upload::get_wcl_live_upload_state,
-            hotkey::register_marker_hotkey,
-            hotkey::unregister_marker_hotkey,
+            hotkey::set_marker_hotkey,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
