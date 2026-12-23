@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -10,7 +10,38 @@ pub(crate) const MANUAL_MARKER_EVENT_TYPE: &str = "MANUAL_MARKER";
 pub(crate) const MANUAL_MARKER_NAME_MAX_CHARS: usize = 64;
 const MANUAL_MARKER_TIMESTAMP_EPSILON_SECONDS: f64 = 0.05;
 
-static RECORDING_METADATA_UPDATE: Mutex<()> = Mutex::new(());
+const RECENT_RENAME_LIMIT: usize = 32;
+static RECORDING_METADATA_UPDATE: Mutex<RecordingMetadataUpdate> =
+    Mutex::new(RecordingMetadataUpdate {
+        recent_renames: VecDeque::new(),
+    });
+
+pub(crate) struct RecordingMetadataUpdate {
+    recent_renames: VecDeque<(PathBuf, PathBuf)>,
+}
+
+impl RecordingMetadataUpdate {
+    fn record_rename(&mut self, original: &Path, finalized: &Path) {
+        self.recent_renames
+            .retain(|(candidate, _)| candidate != original);
+        if self.recent_renames.len() == RECENT_RENAME_LIMIT {
+            self.recent_renames.pop_front();
+        }
+        self.recent_renames
+            .push_back((original.to_path_buf(), finalized.to_path_buf()));
+    }
+
+    fn resolve_marker_path<'a>(&'a self, path: &'a Path) -> &'a Path {
+        // A live marker edit can reach the worker after the recording and sidecar move.
+        if path.exists() || metadata_sidecar_path(path).exists() {
+            return path;
+        }
+        self.recent_renames
+            .iter()
+            .find(|(original, finalized)| original == path && finalized.is_file())
+            .map_or(path, |(_, finalized)| finalized.as_path())
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -293,7 +324,8 @@ pub(crate) fn apply_manual_marker_name(
 }
 
 // Sidecar edits must hold this guard across both reading and replacing the metadata.
-pub(crate) fn lock_recording_metadata_update() -> Result<MutexGuard<'static, ()>, String> {
+pub(crate) fn lock_recording_metadata_update(
+) -> Result<MutexGuard<'static, RecordingMetadataUpdate>, String> {
     RECORDING_METADATA_UPDATE
         .lock()
         .map_err(|error| format!("Failed to lock recording metadata for update: {error}"))
@@ -338,7 +370,8 @@ pub(crate) fn update_manual_marker_name_in_sidecar(
     occurrence: usize,
     name: Option<String>,
 ) -> Result<(), String> {
-    let _metadata_update = lock_recording_metadata_update()?;
+    let metadata_update = lock_recording_metadata_update()?;
+    let recording_path = metadata_update.resolve_marker_path(recording_path);
     let Some(mut metadata) = read_recording_metadata(recording_path)? else {
         return Err("Recording metadata sidecar not found".to_string());
     };
@@ -487,7 +520,7 @@ pub(crate) fn rename_finalized_recording_if_named(output_path: &str) -> String {
 }
 
 fn try_rename_finalized_recording(output_path: &Path) -> Result<Option<PathBuf>, String> {
-    let _metadata_update = lock_recording_metadata_update()?;
+    let mut metadata_update = lock_recording_metadata_update()?;
     if !output_path.exists() {
         return Ok(None);
     }
@@ -530,12 +563,13 @@ fn try_rename_finalized_recording(output_path: &Path) -> Result<Option<PathBuf>,
     let source_sidecar = metadata_sidecar_path(output_path);
     let target_sidecar = metadata_sidecar_path(&target_path);
     if source_sidecar.exists() {
-        if let Err(error) = std::fs::rename(&source_sidecar, &target_sidecar) {
-            tracing::warn!(
+        match std::fs::rename(&source_sidecar, &target_sidecar) {
+            Ok(()) => metadata_update.record_rename(output_path, &target_path),
+            Err(error) => tracing::warn!(
                 source = %source_sidecar.display(),
                 target = %target_sidecar.display(),
                 "Failed to rename recording metadata sidecar after library rename: {error}"
-            );
+            ),
         }
     }
 
@@ -1193,6 +1227,7 @@ mod tests {
         metadata.key_level = Some(14);
         write_recording_metadata(&recording_path, &metadata)
             .expect("Expected metadata write to succeed");
+        super::append_manual_marker(&recording_path, 15.5).unwrap();
 
         let renamed_path = rename_finalized_recording_if_named(
             recording_path.to_str().expect("test path is utf-8"),
@@ -1202,6 +1237,8 @@ mod tests {
         assert_eq!(Path::new(&renamed_path), expected_path.as_path());
         assert!(expected_path.exists());
         assert!(!recording_path.exists());
+        update_manual_marker_name_in_sidecar(&recording_path, 15.5, 0, Some("Interrupt".into()))
+            .unwrap();
 
         let renamed_metadata = read_recording_metadata(&expected_path)
             .expect("Expected metadata read to succeed")
@@ -1209,6 +1246,10 @@ mod tests {
         assert_eq!(
             renamed_metadata.recording_file,
             "voidscar-arena-14-20260908-1518.mp4"
+        );
+        assert_eq!(
+            renamed_metadata.important_events[0].name.as_deref(),
+            Some("Interrupt")
         );
 
         delete_recording_metadata(&expected_path).expect("Expected metadata delete to succeed");
