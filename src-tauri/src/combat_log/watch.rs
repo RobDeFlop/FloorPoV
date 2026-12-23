@@ -3,21 +3,24 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Instant;
+use std::thread;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::recording::metadata::{
-    normalize_manual_marker_name, update_manual_marker_name_in_sidecar,
-};
+use crate::recording::metadata::{update_manual_marker_name_in_sidecar, RecordingMetadataSnapshot};
+use crate::recording::SharedRecordingState;
 
-use super::metadata::{persist_recording_metadata_snapshot, RecordingMetadataAccumulator};
+use super::metadata::{
+    persist_recording_metadata_snapshot, write_recording_metadata_snapshot,
+    RecordingMetadataAccumulator,
+};
 use super::parse::{extract_combat_trigger_event, extract_log_timestamp, LogTimestamp};
 use super::{
     build_combat_log_directory_path, find_latest_combat_log_in_directory,
     find_latest_combat_log_path, is_combat_log_file_name, CombatEvent, CombatTriggerEvent,
-    CombatWatchStatusEvent, EVENT_MANUAL_MARKER,
+    CombatWatchStatusEvent,
 };
 
 struct WatchState {
@@ -57,28 +60,18 @@ struct SeedStatus {
 }
 
 #[tauri::command]
-pub async fn start_combat_watch(
-    app_handle: AppHandle,
-    wow_folder: String,
-    recording_output_path: Option<String>,
-) -> Result<(), String> {
+pub async fn start_combat_watch(app_handle: AppHandle, wow_folder: String) -> Result<(), String> {
     let generation = WATCH_STATE
         .lock()
         .map_err(|error| error.to_string())?
         .generation;
-    let output_path = normalized_output_recording_path(recording_output_path.as_deref());
     tokio::task::spawn_blocking(move || {
         start_watch(
             &WATCH_STATE,
             generation,
             || prepare_watch(&wow_folder),
-            |running| {
-                if let Some(output_path) = output_path.clone() {
-                    begin_watch_recording_session(running, output_path);
-                }
-                emit_combat_watch_status(&app_handle, "info", "Combatlog watcher active!", None);
-            },
-            |prepared| activate_watch(&app_handle, prepared, output_path.clone()),
+            |_| emit_combat_watch_status(&app_handle, "info", "Combatlog watcher active!", None),
+            |prepared| activate_watch(&app_handle, prepared),
         )
     })
     .await
@@ -168,11 +161,7 @@ fn prepare_watch(wow_folder: &str) -> Result<PreparedWatch, String> {
     })
 }
 
-fn activate_watch(
-    app_handle: &AppHandle,
-    prepared: PreparedWatch,
-    recording_output_path: Option<PathBuf>,
-) -> WatchState {
+fn activate_watch(app_handle: &AppHandle, prepared: PreparedWatch) -> WatchState {
     let PreparedWatch {
         logs_directory,
         log_path,
@@ -203,16 +192,6 @@ fn activate_watch(
         }
     });
 
-    let mut watch_state = WatchState {
-        handle: Some(handle),
-        start_time,
-        recording_output_path: None,
-        metadata_accumulator,
-    };
-    if let Some(output_path) = recording_output_path {
-        begin_watch_recording_session(&mut watch_state, output_path);
-    }
-
     if log_path.is_some() {
         emit_combat_watch_status(app_handle, "info", "Combatlog watcher active!", None);
     } else {
@@ -224,14 +203,12 @@ fn activate_watch(
         );
     }
 
-    watch_state
-}
-
-fn normalized_output_recording_path(recording_output_path: Option<&str>) -> Option<PathBuf> {
-    recording_output_path
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
+    WatchState {
+        handle: Some(handle),
+        start_time,
+        recording_output_path: None,
+        metadata_accumulator,
+    }
 }
 
 #[tauri::command]
@@ -252,32 +229,71 @@ pub async fn stop_combat_watch(app_handle: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn set_combat_watch_recording_output(
-    recording_output_path: Option<String>,
+pub async fn set_combat_watch_recording_output(
+    recording_output_path: String,
+    recording_state: tauri::State<'_, SharedRecordingState>,
 ) -> Result<(), String> {
+    // Keep finalization from passing between the active-path check and attachment.
+    let recording = recording_state.read().await;
+    if recording.is_stopping
+        || recording.current_output_path.as_deref() != Some(recording_output_path.as_str())
+    {
+        return Ok(());
+    }
+
     let mut state = WATCH_STATE.lock().map_err(|error| error.to_string())?;
     let Some(watch_state) = state.running.as_mut() else {
         return Err("Combat watch not running".to_string());
     };
 
-    if let Some(output_path) = normalized_output_recording_path(recording_output_path.as_deref()) {
+    let output_path = PathBuf::from(recording_output_path);
+    if watch_state.recording_output_path.as_ref() != Some(&output_path) {
         begin_watch_recording_session(watch_state, output_path);
-        return Ok(());
     }
-
-    persist_watch_metadata_if_configured(watch_state);
-    watch_state.recording_output_path = None;
-    match watch_state.metadata_accumulator.lock() {
-        Ok(mut metadata_accumulator) => metadata_accumulator.finish_recording_session(),
-        Err(error) => {
-            tracing::warn!(
-                metadata_error = %error,
-                "Failed to lock metadata accumulator while clearing recording output"
-            );
-        }
-    }
-
     Ok(())
+}
+
+pub(crate) fn finish_combat_watch_recording(output_path: &Path) -> Result<(), String> {
+    let snapshot = {
+        let mut state = WATCH_STATE.lock().map_err(|error| error.to_string())?;
+        let Some(watch_state) = state.running.as_mut() else {
+            return Ok(());
+        };
+        take_watch_recording_snapshot(watch_state, output_path)?
+    };
+    if let Some(snapshot) = snapshot {
+        retry_final_metadata_write(|| {
+            write_recording_metadata_snapshot(output_path, snapshot.clone())
+        })?;
+    }
+    Ok(())
+}
+
+fn take_watch_recording_snapshot(
+    watch_state: &mut WatchState,
+    output_path: &Path,
+) -> Result<Option<RecordingMetadataSnapshot>, String> {
+    if watch_state.recording_output_path.as_deref() != Some(output_path) {
+        return Ok(None);
+    }
+    let mut accumulator = watch_state
+        .metadata_accumulator
+        .lock()
+        .map_err(|error| error.to_string())?;
+    accumulator.finish_recording_session();
+    watch_state.recording_output_path = None;
+    Ok(Some(accumulator.snapshot()))
+}
+
+fn retry_final_metadata_write(mut write: impl FnMut() -> Result<(), String>) -> Result<(), String> {
+    // A scanner or sync client can briefly hold the sidecar open on Windows.
+    for _ in 0..2 {
+        if write().is_ok() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    write()
 }
 
 fn begin_watch_recording_session(watch_state: &mut WatchState, output_path: PathBuf) {
@@ -353,127 +369,27 @@ pub fn validate_wow_folder(path: String) -> bool {
 }
 
 #[tauri::command]
-pub async fn emit_manual_marker(app_handle: AppHandle) -> Result<(), String> {
-    let state = WATCH_STATE.lock().map_err(|error| error.to_string())?;
-
-    if let Some(watch_state) = state.running.as_ref() {
-        let elapsed = watch_state.start_time.elapsed().as_secs_f64();
-        let mut should_emit_event = false;
-        let mut event_timestamp = elapsed;
-
-        match watch_state.metadata_accumulator.lock() {
-            Ok(mut metadata_accumulator) => {
-                if metadata_accumulator.is_recording_session_active() {
-                    metadata_accumulator.record_manual_marker(elapsed);
-                    if let Some(recording_elapsed_seconds) =
-                        metadata_accumulator.recording_elapsed_seconds(elapsed, None)
-                    {
-                        event_timestamp = recording_elapsed_seconds;
-                    }
-                    should_emit_event = true;
-                }
-            }
-            Err(error) => {
-                tracing::error!(
-                    metadata_error = %error,
-                    "Failed to lock metadata accumulator for manual marker"
-                );
-            }
-        }
-
-        if should_emit_event {
-            let event = CombatEvent {
-                timestamp: event_timestamp,
-                event_type: EVENT_MANUAL_MARKER.to_string(),
-                source: None,
-                target: None,
-                extra_spell_name: None,
-                amount: None,
-                ability_name: None,
-                name: None,
-            };
-            emit_combat_event(&app_handle, &event);
-            persist_watch_metadata_if_configured(watch_state);
-        }
-
-        return Ok(());
-    }
-
-    Err("Combat watch not running".to_string())
-}
-
-/// Names the manual marker at `timestamp_seconds`, or clears the name when `name` is absent.
-///
-/// A marker from the session that is still recording lives in the accumulator, which owns the
-/// sidecar while the watch runs. Markers from an older recording are edited in the sidecar
-/// directly, so `file_path` is required for that case.
-#[tauri::command]
-pub fn update_manual_marker_name(
+pub async fn update_manual_marker_name(
     file_path: Option<String>,
     timestamp_seconds: f64,
     occurrence: Option<u32>,
     name: Option<String>,
 ) -> Result<(), String> {
-    let normalized_name = normalize_manual_marker_name(name);
-    let occurrence = occurrence.unwrap_or(0) as usize;
-
-    if update_live_manual_marker_name(timestamp_seconds, occurrence, normalized_name.clone())? {
-        return Ok(());
-    }
-
-    let recording_path = file_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Recording path is required to name a marker".to_string())?;
-
-    update_manual_marker_name_in_sidecar(
-        Path::new(recording_path),
-        timestamp_seconds,
-        occurrence,
-        normalized_name,
-    )
-}
-
-fn update_live_manual_marker_name(
-    timestamp_seconds: f64,
-    occurrence: usize,
-    name: Option<String>,
-) -> Result<bool, String> {
-    let state = WATCH_STATE.lock().map_err(|error| error.to_string())?;
-    let Some(watch_state) = state.running.as_ref() else {
-        return Ok(false);
-    };
-
-    let marker_was_named = {
-        let mut metadata_accumulator = watch_state
-            .metadata_accumulator
-            .lock()
-            .map_err(|error| error.to_string())?;
-        if !metadata_accumulator.is_recording_session_active() {
-            return Ok(false);
-        }
-
-        metadata_accumulator.set_manual_marker_name(timestamp_seconds, occurrence, name)
-    };
-
-    if !marker_was_named {
-        return Ok(false);
-    }
-
-    if let Some(recording_output_path) = watch_state.recording_output_path.as_deref() {
-        persist_recording_metadata_snapshot(
-            recording_output_path,
-            &watch_state.metadata_accumulator,
-        )?;
-    } else {
-        tracing::warn!(
+    tauri::async_runtime::spawn_blocking(move || {
+        let recording_path = file_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| "Recording path is required to name a marker".to_string())?;
+        update_manual_marker_name_in_sidecar(
+            Path::new(recording_path),
             timestamp_seconds,
-            "Named a live manual marker with no recording output path, name is not persisted yet"
-        );
-    }
-
-    Ok(true)
+            occurrence.unwrap_or(0) as usize,
+            name,
+        )
+    })
+    .await
+    .map_err(|error| format!("Save manual marker name task failed: {error}"))?
 }
 
 fn emit_combat_event(app_handle: &AppHandle, event: &CombatEvent) {
@@ -847,6 +763,100 @@ mod tests {
         });
         assert!(lifecycle.lock().unwrap().running.is_some());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn finishing_a_recording_saves_its_markers_before_mythic_plus_rename() {
+        use crate::recording::metadata::{
+            append_manual_marker, read_recording_metadata, rename_finalized_recording_if_named,
+            update_manual_marker_name_in_sidecar, MANUAL_MARKER_EVENT_TYPE,
+        };
+
+        let root = temp_dir("watch-recording-finish");
+        let output_path = root.join("screen_recording_20260908_151832.mp4");
+        fs::write(&output_path, b"video").unwrap();
+        let mut watch_state = running_watch();
+        super::begin_watch_recording_session(&mut watch_state, output_path.clone());
+        {
+            let mut accumulator = watch_state.metadata_accumulator.lock().unwrap();
+            accumulator.consume_combat_log_line(
+                "2/22 20:15:11.000  CHALLENGE_MODE_START,\"Voidscar Arena\",2805,557,14",
+                0.25,
+            );
+        }
+        append_manual_marker(&output_path, 1.0).unwrap();
+        update_manual_marker_name_in_sidecar(&output_path, 1.0, 0, Some("Hold kick".into()))
+            .unwrap();
+
+        assert!(
+            super::take_watch_recording_snapshot(&mut watch_state, &root.join("other.mp4"))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            watch_state.recording_output_path.as_ref(),
+            Some(&output_path)
+        );
+        assert_eq!(
+            read_recording_metadata(&output_path)
+                .unwrap()
+                .unwrap()
+                .key_level,
+            None
+        );
+
+        let snapshot = super::take_watch_recording_snapshot(&mut watch_state, &output_path)
+            .unwrap()
+            .unwrap();
+        let mut writes = 0;
+        super::retry_final_metadata_write(|| {
+            writes += 1;
+            if writes == 1 {
+                return Err("sidecar temporarily locked".into());
+            }
+            super::write_recording_metadata_snapshot(&output_path, snapshot.clone())
+        })
+        .unwrap();
+        assert_eq!(writes, 2);
+        assert!(watch_state.recording_output_path.is_none());
+        assert!(!watch_state
+            .metadata_accumulator
+            .lock()
+            .unwrap()
+            .is_recording_session_active());
+
+        let renamed_path = rename_finalized_recording_if_named(output_path.to_str().unwrap());
+        assert_eq!(
+            PathBuf::from(&renamed_path),
+            root.join("voidscar-arena-14-20260908-1518.mp4")
+        );
+        let renamed_metadata = read_recording_metadata(renamed_path.as_ref())
+            .unwrap()
+            .unwrap();
+        let markers = renamed_metadata
+            .important_events
+            .iter()
+            .filter(|event| event.event_type == MANUAL_MARKER_EVENT_TYPE)
+            .collect::<Vec<_>>();
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].name.as_deref(), Some("Hold kick"));
+        assert_eq!(
+            renamed_metadata.important_event_counts[MANUAL_MARKER_EVENT_TYPE],
+            1
+        );
+        assert!(read_recording_metadata(&output_path).unwrap().is_none());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn returns_final_metadata_error_after_bounded_retries() {
+        let mut writes = 0;
+        let result = super::retry_final_metadata_write(|| {
+            writes += 1;
+            Err("sidecar locked".into())
+        });
+        assert_eq!(result, Err("sidecar locked".into()));
+        assert_eq!(writes, 3);
     }
 
     #[test]

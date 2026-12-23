@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-#[cfg(windows)]
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,7 +9,7 @@ pub(crate) const RECORDING_METADATA_SCHEMA_VERSION: u32 = 2;
 pub(crate) const MANUAL_MARKER_EVENT_TYPE: &str = "MANUAL_MARKER";
 pub(crate) const MANUAL_MARKER_NAME_MAX_CHARS: usize = 64;
 const MANUAL_MARKER_TIMESTAMP_EPSILON_SECONDS: f64 = 0.05;
-#[cfg(windows)]
+
 static RECORDING_METADATA_UPDATE: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -294,11 +293,43 @@ pub(crate) fn apply_manual_marker_name(
 }
 
 // Sidecar edits must hold this guard across both reading and replacing the metadata.
-#[cfg(windows)]
 pub(crate) fn lock_recording_metadata_update() -> Result<MutexGuard<'static, ()>, String> {
     RECORDING_METADATA_UPDATE
         .lock()
         .map_err(|error| format!("Failed to lock recording metadata for update: {error}"))
+}
+
+pub(crate) fn append_manual_marker(
+    recording_path: &Path,
+    timestamp_seconds: f64,
+) -> Result<(), String> {
+    let _metadata_update = lock_recording_metadata_update()?;
+    let mut metadata = read_recording_metadata(recording_path)?
+        .unwrap_or_else(|| RecordingMetadata::new(recording_path));
+    metadata
+        .important_events
+        .push(RecordingImportantEventMetadata {
+            timestamp_seconds,
+            log_timestamp: None,
+            event_type: MANUAL_MARKER_EVENT_TYPE.to_string(),
+            source: None,
+            target: None,
+            target_kind: None,
+            extra_spell_name: None,
+            ability_name: None,
+            amount: None,
+            zone_name: None,
+            encounter_name: None,
+            encounter_category: None,
+            key_level: None,
+            name: None,
+        });
+    *metadata
+        .important_event_counts
+        .entry(MANUAL_MARKER_EVENT_TYPE.to_string())
+        .or_insert(0) += 1;
+    write_recording_metadata(recording_path, &metadata)?;
+    Ok(())
 }
 
 pub(crate) fn update_manual_marker_name_in_sidecar(
@@ -307,6 +338,7 @@ pub(crate) fn update_manual_marker_name_in_sidecar(
     occurrence: usize,
     name: Option<String>,
 ) -> Result<(), String> {
+    let _metadata_update = lock_recording_metadata_update()?;
     let Some(mut metadata) = read_recording_metadata(recording_path)? else {
         return Err("Recording metadata sidecar not found".to_string());
     };
@@ -455,6 +487,7 @@ pub(crate) fn rename_finalized_recording_if_named(output_path: &str) -> String {
 }
 
 fn try_rename_finalized_recording(output_path: &Path) -> Result<Option<PathBuf>, String> {
+    let _metadata_update = lock_recording_metadata_update()?;
     if !output_path.exists() {
         return Ok(None);
     }

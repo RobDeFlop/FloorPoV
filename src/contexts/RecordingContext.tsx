@@ -116,24 +116,11 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       return false;
     }
 
-    await invoke("start_combat_watch", {
-      wowFolder,
-      recordingOutputPath: null,
-    });
+    await invoke("start_combat_watch", { wowFolder });
     setIsCombatWatchRunning(true);
     setCombatWatchWowFolder(wowFolder);
     return true;
   }, [settings.enableAutoRecording, settings.wowFolder]);
-
-  const detachCombatWatchRecordingOutput = useCallback(async () => {
-    try {
-      await invoke("set_combat_watch_recording_output", {
-        recordingOutputPath: null,
-      });
-    } catch (error) {
-      console.warn("Failed to detach combat watch recording output:", error);
-    }
-  }, []);
 
   const waitForEvent = async (eventName: string, timeoutMs: number): Promise<boolean> => {
     return new Promise((resolve) => {
@@ -437,7 +424,6 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         }
       } catch (error) {
         if (recordingStarted) {
-          await detachCombatWatchRecordingOutput();
           await invoke("stop_recording").catch(() => undefined);
           setIsRecording(false);
           setRecordingStartTime(null);
@@ -454,7 +440,6 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     },
     [
       clearEvents,
-      detachCombatWatchRecordingOutput,
       ensureCombatWatchRunning,
       settings.captureSource,
       settings.captureWindowHwnd,
@@ -507,10 +492,12 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         const waitForFinalize = waitForEvent("recording-finalized", RECORDING_EVENT_TIMEOUT_MS);
         const waitForStopped = waitForEvent("recording-stopped", RECORDING_EVENT_TIMEOUT_MS);
 
-        await detachCombatWatchRecordingOutput();
         await invoke("stop_recording");
 
-        const finalizedReceived = await waitForFinalize;
+        const finalizedReceived = await Promise.race([
+          waitForFinalize,
+          waitForStopped.then(() => false),
+        ]);
         if (shouldDiscardAutoRaidRecording && recordingPathSnapshot && finalizedReceived) {
           try {
             await invoke("delete_recording", { filePath: recordingPathSnapshot });
@@ -526,7 +513,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         const stoppedReceived = await waitForStopped;
 
         if (!finalizedReceived) {
-          console.warn("Timed out waiting for recording-finalized event");
+          console.warn("Recording stopped without a recording-finalized event");
         }
         if (!stoppedReceived) {
           console.warn("Timed out waiting for recording-stopped event");
@@ -563,7 +550,6 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     [
       activeAutoTriggerMode,
       clearPendingAutoStop,
-      detachCombatWatchRecordingOutput,
       isCombatWatchRunning,
       recordingPath,
       recordingStartTime,

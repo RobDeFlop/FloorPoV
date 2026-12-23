@@ -6,7 +6,6 @@ use super::MAX_PERSISTED_HIGH_VOLUME_EVENTS;
 fn caps_high_volume_events_but_keeps_structural_events() {
     let mut accumulator = RecordingMetadataAccumulator::default();
     accumulator.begin_recording_session(0.0);
-    accumulator.record_manual_marker(0.25);
 
     let encounter_start_line = build_line("ENCOUNTER_START", &["1", "\"Training Boss\"", "16"]);
     accumulator.consume_combat_log_line(&encounter_start_line, 0.5);
@@ -40,36 +39,7 @@ fn caps_high_volume_events_but_keeps_structural_events() {
     assert!(snapshot
         .important_events
         .iter()
-        .any(|event| event.event_type == "MANUAL_MARKER"));
-    assert!(snapshot
-        .important_events
-        .iter()
         .any(|event| event.event_type == "ENCOUNTER_START"));
-}
-
-#[test]
-fn names_recorded_manual_markers() {
-    let mut accumulator = RecordingMetadataAccumulator::default();
-    accumulator.begin_recording_session(0.0);
-    accumulator.record_manual_marker(4.0);
-    accumulator.record_manual_marker(12.0);
-
-    let first_timestamp = accumulator.snapshot().important_events[0].timestamp_seconds;
-    assert!(accumulator.set_manual_marker_name(
-        first_timestamp,
-        0,
-        Some("  hold kick  ".to_string())
-    ));
-
-    let snapshot = accumulator.snapshot();
-    let manual_markers = snapshot
-        .important_events
-        .iter()
-        .filter(|event| event.event_type == "MANUAL_MARKER")
-        .collect::<Vec<_>>();
-    assert_eq!(manual_markers.len(), 2);
-    assert_eq!(manual_markers[0].name.as_deref(), Some("hold kick"));
-    assert_eq!(manual_markers[1].name, None);
 }
 
 #[test]

@@ -11,15 +11,18 @@ mod window_capture;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::time::Instant;
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, watch};
 
 pub(crate) use ffmpeg::resolve_ffmpeg_binary_path;
 pub use model::RecordingState;
-pub(crate) use model::SharedRecordingState;
 pub(crate) use model::CREATE_NO_WINDOW;
 use model::{CaptureInput, RecordingCompletion, RecordingSessionConfig};
+pub(crate) use model::{RecordingSaveError, SharedRecordingState};
+
+use crate::combat_log::CombatEvent;
 
 fn sanitize_for_filename(input: &str) -> String {
     let mut result = String::new();
@@ -164,6 +167,7 @@ pub async fn start_recording(
         recording_state.is_recording = true;
         recording_state.is_stopping = false;
         recording_state.current_output_path = Some(output_path.clone());
+        recording_state.started_at = Some(Instant::now());
         recording_state.stop_tx = Some(stop_tx);
         recording_state.completion = Some(completion_rx);
         drop(recording_state);
@@ -286,6 +290,47 @@ pub async fn stop_recording(
     Ok(output_path)
 }
 
+#[tauri::command]
+pub async fn emit_manual_marker(app_handle: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_handle.state::<SharedRecordingState>();
+        // Serialize marker saves and emissions with each other and with finalization.
+        let recording = state.blocking_write();
+        if let Some(event) = record_manual_marker(&recording)? {
+            app_handle
+                .emit("combat-event", event)
+                .map_err(|error| format!("Failed to emit manual marker: {error}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("Manual marker task failed: {error}"))?
+}
+
+fn record_manual_marker(recording: &RecordingState) -> Result<Option<CombatEvent>, String> {
+    if !recording.is_recording || recording.is_stopping {
+        return Ok(None);
+    }
+
+    let (Some(output_path), Some(started_at)) =
+        (&recording.current_output_path, recording.started_at)
+    else {
+        return Err("Active recording is missing its output path or start time".to_string());
+    };
+    let timestamp = started_at.elapsed().as_secs_f64();
+    metadata::append_manual_marker(Path::new(output_path), timestamp)?;
+    Ok(Some(CombatEvent {
+        timestamp,
+        event_type: metadata::MANUAL_MARKER_EVENT_TYPE.to_string(),
+        source: None,
+        target: None,
+        extra_spell_name: None,
+        amount: None,
+        ability_name: None,
+        name: None,
+    }))
+}
+
 async fn signal_stop(stop_tx: mpsc::Sender<()>) {
     if let Err(error) = stop_tx.send(()).await {
         tracing::warn!("Failed to send stop signal to recording task: {error}");
@@ -327,31 +372,19 @@ pub(crate) async fn cancel_window_quit(state: &SharedRecordingState) {
 pub(crate) async fn save_before_window_quit(
     state: &SharedRecordingState,
     mut completion: RecordingCompletion,
-) -> Result<(), String> {
+) -> Result<(), RecordingSaveError> {
     let stop_tx = state.write().await.take_stop_signal();
     if let Some(stop_tx) = stop_tx {
-        // Manual stops flush combat metadata before finalization can rename the recording.
-        match tauri::async_runtime::spawn_blocking(|| {
-            crate::combat_log::watch::set_combat_watch_recording_output(None)
-        })
-        .await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                tracing::debug!("Could not detach combat watch for window quit: {error}")
-            }
-            Err(error) => tracing::error!("Combat metadata flush task failed: {error}"),
-        }
         signal_stop(stop_tx).await;
     }
 
     let result = completion
         .wait_for(Option::is_some)
         .await
-        .map_err(|_| "Recording ended without a save result".to_string())?;
+        .map_err(|_| RecordingSaveError::Video("Recording ended without a save result".into()))?;
     result
         .as_ref()
-        .ok_or_else(|| "Missing recording save result".to_string())?
+        .ok_or_else(|| RecordingSaveError::Video("Missing recording save result".into()))?
         .clone()
 }
 
@@ -473,6 +506,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn recording_saves_a_manual_marker_without_a_combat_watch() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("floorpov-manual-marker-{unique}"));
+        std::fs::create_dir(&directory).unwrap();
+        let output_path = directory.join("manual.mp4");
+        let mut recording = RecordingState {
+            current_output_path: Some(output_path.to_string_lossy().into_owned()),
+            ..RecordingState::default()
+        };
+
+        assert!(record_manual_marker(&recording).unwrap().is_none());
+        assert!(metadata::read_recording_metadata(&output_path)
+            .unwrap()
+            .is_none());
+
+        recording.is_recording = true;
+        recording.started_at = Some(Instant::now() - std::time::Duration::from_secs(2));
+        let marker = record_manual_marker(&recording).unwrap().unwrap();
+        assert_eq!(marker.event_type, "MANUAL_MARKER");
+        assert!(marker.timestamp >= 2.0);
+        recording.is_stopping = true;
+        assert!(record_manual_marker(&recording).unwrap().is_none());
+
+        let metadata = metadata::read_recording_metadata(&output_path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(metadata.important_events.len(), 1);
+        assert_eq!(metadata.important_events[0].event_type, marker.event_type);
+        assert_eq!(
+            metadata.important_events[0].timestamp_seconds,
+            marker.timestamp
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn keeping_the_window_open_releases_the_start_gate_without_stopping_capture() {
         tauri::async_runtime::block_on(async {
             let state = SharedRecordingState::default();
@@ -502,7 +574,11 @@ pub(crate) mod tests {
     #[test]
     fn closing_while_saving_waits_for_the_result_without_sending_a_second_stop() {
         tauri::async_runtime::block_on(async {
-            for outcome in [Ok(()), Err("disk full".to_string())] {
+            for outcome in [
+                Ok(()),
+                Err(RecordingSaveError::Video("disk full".into())),
+                Err(RecordingSaveError::Metadata("sidecar locked".into())),
+            ] {
                 let state = SharedRecordingState::default();
                 let (stop_tx, mut stop_rx) = mpsc::channel(1);
                 let (completion_tx, completion_rx) = watch::channel(None);

@@ -1,6 +1,7 @@
-//! Coordinates main-window close requests without changing the tray menu's Quit action.
+//! Coordinates closing the window and quitting from the tray.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{
@@ -8,23 +9,93 @@ use tauri_plugin_dialog::{
 };
 use tokio::sync::oneshot;
 
-use crate::recording::{self, RecordingOnQuit, SharedRecordingState};
-use crate::tray::{self, AppExitState};
+use crate::recording::{self, RecordingOnQuit, RecordingSaveError, SharedRecordingState};
+use crate::tray;
 
 const STOP_AND_QUIT: &str = "Stop recording and quit";
 
-pub(crate) fn request_main_window_close(app: &AppHandle) {
-    if app
+#[derive(Default)]
+pub(crate) struct AppExitState {
+    allow_exit: AtomicBool,
+    close_dispatch: Mutex<CloseDispatch>,
+}
+
+impl AppExitState {
+    pub(crate) fn allows_exit(&self) -> bool {
+        self.allow_exit.load(Ordering::Relaxed)
+    }
+
+    fn close_dispatch(&self) -> MutexGuard<'_, CloseDispatch> {
+        self.close_dispatch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+pub(crate) enum CloseRequest {
+    MainWindow,
+    TrayQuit,
+}
+
+#[derive(Default)]
+enum CloseDispatch {
+    #[default]
+    Idle,
+    ClosingWindow,
+    ClosingWindowThenQuit,
+    Quitting,
+}
+
+impl CloseDispatch {
+    fn request(&mut self, request: &CloseRequest) -> bool {
+        match (&*self, request) {
+            (Self::Idle, CloseRequest::MainWindow) => {
+                *self = Self::ClosingWindow;
+                true
+            }
+            (Self::Idle, CloseRequest::TrayQuit) => {
+                self.begin_quit();
+                true
+            }
+            (Self::ClosingWindow, CloseRequest::TrayQuit) => {
+                *self = Self::ClosingWindowThenQuit;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn begin_quit(&mut self) {
+        // If the window close already quits, consume any queued Tray Quit in this attempt.
+        *self = Self::Quitting;
+    }
+
+    fn finish_and_take_queued_quit(&mut self) -> bool {
+        if matches!(self, Self::ClosingWindowThenQuit) {
+            self.begin_quit();
+            true
+        } else {
+            *self = Self::Idle;
+            false
+        }
+    }
+}
+
+pub(crate) fn request_close(app: &AppHandle, request: CloseRequest) {
+    if !app
         .state::<AppExitState>()
-        .window_close_pending
-        .swap(true, Ordering::Relaxed)
+        .close_dispatch()
+        .request(&request)
     {
         return;
     }
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        close_main_window(app).await;
+        match request {
+            CloseRequest::MainWindow => close_main_window(app).await,
+            CloseRequest::TrayQuit => quit_app(app).await,
+        }
     });
 }
 
@@ -36,11 +107,11 @@ async fn close_main_window(app: AppHandle) {
     })
     .await
     {
-        Ok(true) => {
-            schedule_window_close(&app, CloseAction::Hide);
-            return;
+        Ok(true) => schedule_close_action(&app, CloseAction::Hide),
+        Ok(false) => {
+            app.state::<AppExitState>().close_dispatch().begin_quit();
+            quit_app(app).await;
         }
-        Ok(false) => {}
         Err(error) => {
             tracing::error!("Could not check close-to-tray preference: {error}");
             show_close_error(
@@ -48,20 +119,21 @@ async fn close_main_window(app: AppHandle) {
                 "Could not close FloorPoV. Try closing the window again.",
                 "Window not closed",
             );
-            return;
         }
     }
+}
 
+async fn quit_app(app: AppHandle) {
     let state = app.state::<SharedRecordingState>();
     let completion = match recording::prepare_for_window_quit(&state).await {
         RecordingOnQuit::Idle => {
-            schedule_window_close(&app, CloseAction::Quit);
+            schedule_close_action(&app, CloseAction::Quit);
             return;
         }
         RecordingOnQuit::Capturing(completion) => {
             if !confirm_stop_and_quit(&app).await {
                 cancel_quit(&app).await;
-                release_close_request(&app);
+                finish_close_request(&app);
                 return;
             }
             completion
@@ -70,20 +142,28 @@ async fn close_main_window(app: AppHandle) {
     };
 
     match recording::save_before_window_quit(&state, completion).await {
-        Ok(()) => schedule_window_close(&app, CloseAction::Quit),
+        Ok(()) => schedule_close_action(&app, CloseAction::Quit),
         Err(error) => {
             tracing::error!("Cannot quit after recording save failed: {error}");
             cancel_quit(&app).await;
-            show_close_error(
-                app,
-                "Could not save the recording. FloorPoV will stay open.",
-                "Recording not saved",
-            );
+            let (message, title) = match error {
+                RecordingSaveError::Video(_) => (
+                    "Could not save the recording. FloorPoV will stay open.",
+                    "Recording not saved",
+                ),
+                RecordingSaveError::Metadata(_) => (
+                    "The video was saved, but recent combat markers could not be saved. FloorPoV will stay open.",
+                    "Combat markers not saved",
+                ),
+            };
+            show_close_error(app, message, title);
         }
     }
 }
 
-fn window_close_dialog(app: &AppHandle, message: &str) -> MessageDialogBuilder<tauri::Wry> {
+fn close_dialog(app: &AppHandle, message: &str) -> MessageDialogBuilder<tauri::Wry> {
+    // Tray Quit can prompt while the dialog's parent is hidden or minimized.
+    tray::show_main_window(app);
     let dialog = app.dialog().message(message);
     match app.get_webview_window("main") {
         Some(window) => dialog.parent(&window),
@@ -92,15 +172,15 @@ fn window_close_dialog(app: &AppHandle, message: &str) -> MessageDialogBuilder<t
 }
 
 fn show_close_error(app: AppHandle, message: &str, title: &str) {
-    window_close_dialog(&app, message)
+    close_dialog(&app, message)
         .title(title)
         .kind(MessageDialogKind::Error)
-        .show(move |_| release_close_request(&app));
+        .show(move |_| finish_close_request(&app));
 }
 
 async fn confirm_stop_and_quit(app: &AppHandle) -> bool {
     let (answer_tx, answer_rx) = oneshot::channel();
-    window_close_dialog(
+    close_dialog(
         app,
         "A recording is in progress. Stop and save it before quitting?",
     )
@@ -112,7 +192,7 @@ async fn confirm_stop_and_quit(app: &AppHandle) -> bool {
     ))
     .show_with_result(move |answer| {
         if answer_tx.send(answer).is_err() {
-            tracing::debug!("Window close no longer awaiting confirmation");
+            tracing::debug!("App close no longer awaiting confirmation");
         }
     });
 
@@ -124,11 +204,11 @@ enum CloseAction {
     Quit,
 }
 
-fn schedule_window_close(app: &AppHandle, action: CloseAction) {
+fn schedule_close_action(app: &AppHandle, action: CloseAction) {
     let handle = app.clone();
     if let Err(error) = app.run_on_main_thread(move || match action {
         CloseAction::Hide => match tray::hide_main_window(&handle) {
-            Ok(()) => release_close_request(&handle),
+            Ok(()) => finish_close_request(&handle),
             Err(error) => {
                 tracing::warn!("Could not close to tray: {error}");
                 show_close_error(
@@ -140,14 +220,18 @@ fn schedule_window_close(app: &AppHandle, action: CloseAction) {
         },
         CloseAction::Quit => {
             restore_playback_before_quit(&handle);
-            tray::request_quit(&handle);
+            handle
+                .state::<AppExitState>()
+                .allow_exit
+                .store(true, Ordering::Relaxed);
+            handle.exit(0);
         }
     }) {
-        tracing::error!("Could not schedule window close: {error}");
+        tracing::error!("Could not schedule app close: {error}");
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             cancel_quit(&app).await;
-            release_close_request(&app);
+            finish_close_request(&app);
         });
     }
 }
@@ -165,8 +249,51 @@ async fn cancel_quit(app: &AppHandle) {
     recording::cancel_window_quit(&app.state::<SharedRecordingState>()).await;
 }
 
-fn release_close_request(app: &AppHandle) {
-    app.state::<AppExitState>()
-        .window_close_pending
-        .store(false, Ordering::Relaxed);
+fn finish_close_request(app: &AppHandle) {
+    if app
+        .state::<AppExitState>()
+        .close_dispatch()
+        .finish_and_take_queued_quit()
+    {
+        tauri::async_runtime::spawn(quit_app(app.clone()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CloseDispatch, CloseRequest};
+
+    #[test]
+    fn tray_quit_queued_during_hide_runs_once_after_the_hide() {
+        let mut dispatch = CloseDispatch::default();
+        assert!(dispatch.request(&CloseRequest::MainWindow));
+        assert!(!dispatch.request(&CloseRequest::MainWindow));
+        assert!(!dispatch.request(&CloseRequest::TrayQuit));
+        assert!(!dispatch.request(&CloseRequest::TrayQuit));
+
+        assert!(dispatch.finish_and_take_queued_quit());
+        assert!(!dispatch.request(&CloseRequest::MainWindow));
+        assert!(!dispatch.request(&CloseRequest::TrayQuit));
+        assert!(!dispatch.finish_and_take_queued_quit());
+    }
+
+    #[test]
+    fn window_hide_without_a_tray_quit_does_not_start_quitting() {
+        let mut dispatch = CloseDispatch::default();
+        assert!(dispatch.request(&CloseRequest::MainWindow));
+        assert!(!dispatch.finish_and_take_queued_quit());
+        assert!(dispatch.request(&CloseRequest::MainWindow));
+    }
+
+    #[test]
+    fn keep_recording_does_not_replay_tray_quit_when_window_close_already_quits() {
+        let mut dispatch = CloseDispatch::default();
+        assert!(dispatch.request(&CloseRequest::MainWindow));
+        assert!(!dispatch.request(&CloseRequest::TrayQuit));
+
+        dispatch.begin_quit();
+        assert!(!dispatch.request(&CloseRequest::TrayQuit));
+        assert!(!dispatch.finish_and_take_queued_quit());
+        assert!(dispatch.request(&CloseRequest::TrayQuit));
+    }
 }
