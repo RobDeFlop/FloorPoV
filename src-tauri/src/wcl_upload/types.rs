@@ -186,7 +186,8 @@ pub(crate) struct ActiveUpload {
 
 pub(crate) struct ActiveLiveUpload {
     pub(crate) stop_requested: Arc<AtomicBool>,
-    pub(crate) completion: tokio::sync::watch::Receiver<bool>,
+    // A reserved start has no worker to wait for until authentication succeeds.
+    pub(crate) completion: Option<tokio::sync::watch::Receiver<bool>>,
     pub(crate) is_running: bool,
     pub(crate) report_url: Option<String>,
     pub(crate) report_code: Option<String>,

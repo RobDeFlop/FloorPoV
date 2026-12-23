@@ -198,19 +198,23 @@ pub async fn start_wcl_live_upload(
     auth_service: tauri::State<'_, WclAuthService>,
     request: types::StartWclLiveUploadRequest,
 ) -> Result<types::StartWclLiveUploadResponse, String> {
+    validation::validate_live_request(&request)?;
+    let pending = state::PendingLiveUpload::reserve(&state::ACTIVE_LIVE_UPLOAD)?;
     run_wcl_auth_task(
         &app_handle,
         &auth_service,
         move |app_handle, auth_service| {
-            let authenticated = auth_service
-                .session_or_restore(app_handle)
-                .map_err(|error| error.to_string())?;
+            pending.check_stopped()?;
+            let authenticated = auth_service.session_or_restore(app_handle);
+            pending.check_stopped()?;
+            let authenticated = authenticated.map_err(|error| error.to_string())?;
             core::start_wcl_live_upload(
                 app_handle.clone(),
                 request,
                 authenticated.session,
                 authenticated.user_name,
                 auth_service.clone(),
+                pending,
             )
         },
     )
@@ -219,5 +223,5 @@ pub async fn start_wcl_live_upload(
 
 #[tauri::command]
 pub async fn stop_wcl_live_upload() -> Result<(), String> {
-    core::stop_wcl_live_upload().await
+    state::stop_live_upload(&state::ACTIVE_LIVE_UPLOAD).await
 }
