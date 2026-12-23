@@ -83,7 +83,7 @@ pub(crate) fn spawn_ffmpeg_recording_task(
                         {
                             tracing::error!("Failed to save combat metadata: {metadata_error}");
                         }
-                        remove_empty_output(Path::new(&session_config.output_path));
+                        remove_empty_output(&session_config);
                         clear_recording_state(&state);
                         emit_recording_stopped(&app_handle);
                         completion_tx.send_replace(Some(Err(RecordingSaveError::Video(error))));
@@ -220,6 +220,7 @@ pub(crate) fn spawn_ffmpeg_recording_task(
             remux_to_library_mp4(
                 &session_config.ffmpeg_binary_path,
                 Path::new(&session_config.output_path),
+                Some(session_config.output_identity),
             )
         };
 
@@ -231,7 +232,7 @@ pub(crate) fn spawn_ffmpeg_recording_task(
                 output_path = %session_config.output_path,
                 "Recording finalization did not complete: {error}"
             );
-            remove_empty_output(Path::new(&session_config.output_path));
+            remove_empty_output(&session_config);
         } else {
             let finalized_output_path =
                 super::metadata::rename_finalized_recording_if_named(&session_config.output_path);
@@ -254,10 +255,9 @@ fn begin_recording_finalization(
     finish_combat_watch_recording(Path::new(output_path))
 }
 
-fn remove_empty_output(path: &Path) {
-    if path.metadata().is_ok_and(|metadata| metadata.len() == 0) {
-        if let Err(error) = std::fs::remove_file(path) {
-            tracing::warn!(output_path = %path.display(), "Failed to remove empty output: {error}");
-        }
+fn remove_empty_output(config: &RecordingSessionConfig) {
+    let path = Path::new(&config.output_path);
+    if let Err(error) = super::storage::discard_empty_recording(path, config.output_identity) {
+        tracing::warn!(output_path = %path.display(), "Failed to remove empty output: {error}");
     }
 }

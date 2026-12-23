@@ -181,6 +181,7 @@ pub type SharedRecordingState = Arc<RwLock<RecordingState>>;
 
 pub(crate) struct RecordingSessionConfig {
     pub(crate) output_path: String,
+    pub(super) output_identity: super::storage::RecordingFileIdentity,
     pub(crate) ffmpeg_binary_path: PathBuf,
     pub(crate) video_quality: String,
     pub(crate) video_encoder_preference: String,

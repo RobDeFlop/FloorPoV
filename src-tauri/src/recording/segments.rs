@@ -159,15 +159,27 @@ fn stage_segmented_recording(
                 segment_durations,
                 staged_path,
             )?;
-            remux_to_library_mp4(ffmpeg_binary_path, staged_path)
+            remux_to_library_mp4(ffmpeg_binary_path, staged_path, None)
         }
     }
 }
 
-pub(crate) fn remux_to_library_mp4(
+pub(super) fn remux_to_library_mp4(
     ffmpeg_binary_path: &Path,
     output_path: &Path,
+    reserved_identity: Option<super::storage::RecordingFileIdentity>,
 ) -> Result<(), String> {
+    let capture_handle = if let Some(reserved_identity) = reserved_identity {
+        // Monitor capture is visible at its reserved path while FFmpeg is recording.
+        let (file, identity) = super::storage::open_recording_source(output_path)
+            .map_err(|error| format!("Failed to open recorded monitor capture: {error}"))?;
+        if identity != reserved_identity {
+            return Err("The monitor recording file was replaced before finalization".into());
+        }
+        Some(file)
+    } else {
+        None
+    };
     let probe = super::mp4::probe_mp4(output_path);
     if probe.is_library_ready() {
         return Ok(());
@@ -180,8 +192,10 @@ pub(crate) fn remux_to_library_mp4(
 
     let workspace = create_segment_workspace(output_path)?;
     let temp_path = workspace.join(STAGED_RECORDING_FILE_NAME);
-    let result = write_remuxed_video(ffmpeg_binary_path, output_path, &temp_path)
-        .and_then(|()| replace_video(&temp_path, output_path));
+    let result = write_remuxed_video(ffmpeg_binary_path, output_path, &temp_path);
+    // Only the staged output is stamped. Release the input handle so Windows can replace it.
+    drop(capture_handle);
+    let result = result.and_then(|()| replace_video(&temp_path, output_path));
     cleanup_segment_workspace(&workspace);
     result
 }
@@ -765,6 +779,7 @@ mod tests {
                 "-hide_banner",
                 "-loglevel",
                 "error",
+                "-y",
                 "-f",
                 "lavfi",
                 "-i",
@@ -832,8 +847,12 @@ mod tests {
     fn remux_stamps_the_candidate_without_marking_an_existing_public_video() {
         let directory = TestRecordingDirectory::new();
         let output = directory.0.join("capture.mp4");
+        let reserved = super::super::storage::create_output_reservation(&output).unwrap();
+        let expected = super::super::storage::recording_file_identity(&reserved).unwrap();
+        drop(reserved);
         write_ffmpeg_segment(&output);
-        super::remux_to_library_mp4(Path::new("ffmpeg"), &output).unwrap();
+        let captured = fs::File::open(&output).unwrap();
+        super::remux_to_library_mp4(Path::new("ffmpeg"), &output, Some(expected)).unwrap();
         assert_eq!(
             super::super::storage::owned_recording_metadata(&output)
                 .unwrap()
@@ -842,12 +861,18 @@ mod tests {
         );
 
         let replacement = directory.0.join("replacement.mp4");
-        super::write_remuxed_video(Path::new("ffmpeg"), &output, &replacement).unwrap();
+        write_ffmpeg_segment(&replacement);
         fs::rename(replacement, &output).unwrap();
         let contents = fs::read(&output).unwrap();
-        assert!(super::super::mp4::probe_mp4(&output).is_library_ready());
-        super::remux_to_library_mp4(Path::new("ffmpeg"), &output).unwrap();
+        assert!(super::super::mp4::probe_mp4(&output).has_media_fragment());
+        let error =
+            super::remux_to_library_mp4(Path::new("ffmpeg"), &output, Some(expected)).unwrap_err();
+        assert!(error.contains("replaced before finalization"));
         assert_eq!(fs::read(&output).unwrap(), contents);
+        assert!(super::super::storage::owned_recording_metadata(&output)
+            .unwrap()
+            .is_none());
+        drop(captured);
     }
 
     #[test]
