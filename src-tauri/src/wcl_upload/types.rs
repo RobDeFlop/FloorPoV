@@ -186,7 +186,7 @@ pub(crate) struct ActiveUpload {
 
 pub(crate) struct ActiveLiveUpload {
     pub stop_requested: Arc<AtomicBool>,
-    pub handle: Option<std::thread::JoinHandle<()>>,
+    pub completion: tokio::sync::watch::Receiver<bool>,
     pub report_url: Option<String>,
     pub report_code: Option<String>,
 }

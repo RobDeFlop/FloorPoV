@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::recording::metadata::{
-    backup_recording_metadata, read_recording_metadata, write_recording_metadata,
-    RecordingEncounterMetadata, RecordingEncounterSnapshot, RecordingImportantEventMetadata,
-    RecordingMetadata, RecordingMetadataSnapshot, RecordingPlayerMetadata,
+    backup_recording_metadata, lock_recording_metadata_update, read_recording_metadata,
+    write_recording_metadata, RecordingEncounterMetadata, RecordingEncounterSnapshot,
+    RecordingImportantEventMetadata, RecordingMetadata, RecordingMetadataSnapshot,
+    RecordingPlayerMetadata,
 };
 
 use super::metadata::{rebase_recording_metadata_from_log_clock, RecordingMetadataAccumulator};
@@ -57,19 +58,23 @@ pub(crate) struct RecordingClock {
 }
 
 #[tauri::command]
-pub fn import_combat_log_onto_recording(
+pub async fn import_combat_log_onto_recording(
     app_handle: AppHandle,
     recording_path: String,
     combat_log_path: String,
     mode: ImportCombatLogMode,
     video_duration_seconds: Option<f64>,
 ) -> Result<ImportCombatLogResult, String> {
-    let result = import_combat_log_onto_recording_inner(
-        recording_path,
-        combat_log_path,
-        mode,
-        video_duration_seconds,
-    )?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        import_combat_log_onto_recording_inner(
+            recording_path,
+            combat_log_path,
+            mode,
+            video_duration_seconds,
+        )
+    })
+    .await
+    .map_err(|error| format!("Combat log import task failed: {error}"))??;
 
     if let Err(error) = app_handle.emit("combat-log-imported", result.recording_path.clone()) {
         tracing::warn!(
@@ -94,8 +99,9 @@ fn import_combat_log_onto_recording_inner(
     validate_combat_log_path(&combat_log_file)?;
 
     let parsed_snapshot = parse_combat_log_file_to_snapshot(&combat_log_file)?;
-    let existing_metadata = read_recording_metadata(&recording_file)?;
     let video_duration_seconds = required_video_duration(video_duration_seconds)?;
+    let _metadata_update = lock_recording_metadata_update()?;
+    let existing_metadata = read_recording_metadata(&recording_file)?;
     let aligned_snapshot = align_snapshot_to_recording(
         parsed_snapshot,
         &recording_file,
@@ -858,13 +864,17 @@ mod tests {
         parse_combat_log_file_to_snapshot, parse_recording_clock_from_stem,
         window_snapshot_to_clock, ImportCombatLogMode, RecordingClock, MATCH_SLACK_SECONDS,
     };
+    use crate::combat_log::metadata::{
+        persist_recording_metadata_snapshot, RecordingMetadataAccumulator,
+    };
     use crate::recording::metadata::{
         backup_recording_metadata, metadata_sidecar_backup_path, read_recording_metadata,
-        write_recording_metadata, RecordingImportantEventMetadata, RecordingMetadata,
-        RecordingMetadataSnapshot,
+        update_manual_marker_name_in_sidecar, upsert_recording_note, write_recording_metadata,
+        RecordingImportantEventMetadata, RecordingMetadata, RecordingMetadataSnapshot,
     };
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Barrier, Mutex};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_temp_directory() -> PathBuf {
@@ -1141,6 +1151,69 @@ mod tests {
         let mut existing = vec![event.clone()];
         super::merge_important_events(&mut existing, vec![event]);
         assert_eq!(existing.len(), 1);
+    }
+
+    #[test]
+    fn concurrent_import_note_save_and_marker_rename_all_persist() {
+        let directory = unique_temp_directory();
+        let recording_path = directory.join("screen_recording_20260911_175201.mp4");
+        std::fs::write(&recording_path, b"test").unwrap();
+        let log_path = write_log(
+            &directory,
+            "WoWCombatLog.txt",
+            &format!(
+                "{}\n",
+                player_death_line("9/11/2026 17:52:05.000", "Enemy0")
+            ),
+        );
+        let mut accumulator = RecordingMetadataAccumulator::default();
+        accumulator.begin_recording_session(0.0);
+        accumulator.record_manual_marker(8.0);
+        persist_recording_metadata_snapshot(&recording_path, &Arc::new(Mutex::new(accumulator)))
+            .unwrap();
+
+        let start = Barrier::new(4);
+        std::thread::scope(|scope| {
+            let import = scope.spawn(|| {
+                start.wait();
+                import_combat_log_onto_recording_inner(
+                    recording_path.to_string_lossy().to_string(),
+                    log_path.to_string_lossy().to_string(),
+                    ImportCombatLogMode::Overwrite,
+                    Some(40.0),
+                )
+            });
+            let note = scope.spawn(|| {
+                start.wait();
+                upsert_recording_note(&recording_path, None, 2.0, "Review the pull")
+            });
+            let marker = scope.spawn(|| {
+                start.wait();
+                update_manual_marker_name_in_sidecar(
+                    &recording_path,
+                    8.0,
+                    0,
+                    Some("Check positioning".to_string()),
+                )
+            });
+            start.wait();
+            import.join().unwrap().unwrap();
+            note.join().unwrap().unwrap();
+            marker.join().unwrap().unwrap();
+        });
+
+        let metadata = read_recording_metadata(&recording_path).unwrap().unwrap();
+        assert_eq!(metadata.notes.len(), 1);
+        assert_eq!(metadata.notes[0].text, "Review the pull");
+        assert!(metadata
+            .important_events
+            .iter()
+            .any(|event| event.event_type == "UNIT_DIED"));
+        assert!(metadata.important_events.iter().any(|event| {
+            event.event_type == "MANUAL_MARKER"
+                && event.name.as_deref() == Some("Check positioning")
+        }));
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

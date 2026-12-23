@@ -2,12 +2,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const RECORDING_METADATA_SCHEMA_VERSION: u32 = 2;
 pub(crate) const MANUAL_MARKER_EVENT_TYPE: &str = "MANUAL_MARKER";
 pub(crate) const MANUAL_MARKER_NAME_MAX_CHARS: usize = 64;
 const MANUAL_MARKER_TIMESTAMP_EPSILON_SECONDS: f64 = 0.05;
+static RECORDING_METADATA_UPDATE: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -289,12 +291,20 @@ pub(crate) fn apply_manual_marker_name(
     true
 }
 
+// Sidecar edits must hold this guard across both reading and replacing the metadata.
+pub(crate) fn lock_recording_metadata_update() -> Result<MutexGuard<'static, ()>, String> {
+    RECORDING_METADATA_UPDATE
+        .lock()
+        .map_err(|error| format!("Failed to lock recording metadata for update: {error}"))
+}
+
 pub(crate) fn update_manual_marker_name_in_sidecar(
     recording_path: &Path,
     timestamp_seconds: f64,
     occurrence: usize,
     name: Option<String>,
 ) -> Result<(), String> {
+    let _metadata_update = lock_recording_metadata_update()?;
     let Some(mut metadata) = read_recording_metadata(recording_path)? else {
         return Err("Recording metadata sidecar not found".to_string());
     };
@@ -687,6 +697,7 @@ pub(crate) fn upsert_recording_note(
     }
 
     let normalized_text = normalize_note_text(text)?;
+    let _metadata_update = lock_recording_metadata_update()?;
     let normalized_id = normalize_note_id(note_id)?;
     let mut metadata = read_recording_metadata(recording_path)?
         .unwrap_or_else(|| RecordingMetadata::new(recording_path));
@@ -722,6 +733,7 @@ pub(crate) fn delete_recording_note(recording_path: &Path, note_id: &str) -> Res
         return Err("Note id cannot be empty".to_string());
     }
 
+    let _metadata_update = lock_recording_metadata_update()?;
     let mut metadata = read_recording_metadata(recording_path)?
         .ok_or_else(|| "Recording metadata does not exist".to_string())?;
     let Some(note_index) = metadata.notes.iter().position(|note| note.id == trimmed_id) else {

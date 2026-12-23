@@ -211,8 +211,10 @@ pub fn get_folder_size(path: String) -> Result<u64, String> {
 }
 
 #[tauri::command]
-pub fn get_recordings_list(folder_path: String) -> Result<Vec<RecordingInfo>, String> {
-    read_recordings_list(&folder_path)
+pub async fn get_recordings_list(folder_path: String) -> Result<Vec<RecordingInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || read_recordings_list(&folder_path))
+        .await
+        .map_err(|error| format!("Recordings list task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -262,23 +264,31 @@ pub fn write_export_file(file_path: String, contents: String) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub fn save_recording_note(
+pub async fn save_recording_note(
     file_path: String,
     note_id: Option<String>,
     timestamp_seconds: f64,
     text: String,
 ) -> Result<recording_metadata::RecordingNoteMetadata, String> {
-    recording_metadata::upsert_recording_note(
-        Path::new(&file_path),
-        note_id,
-        timestamp_seconds,
-        &text,
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        recording_metadata::upsert_recording_note(
+            Path::new(&file_path),
+            note_id,
+            timestamp_seconds,
+            &text,
+        )
+    })
+    .await
+    .map_err(|error| format!("Save recording note task failed: {error}"))?
 }
 
 #[tauri::command]
-pub fn delete_recording_note(file_path: String, note_id: String) -> Result<(), String> {
-    recording_metadata::delete_recording_note(Path::new(&file_path), &note_id)
+pub async fn delete_recording_note(file_path: String, note_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        recording_metadata::delete_recording_note(Path::new(&file_path), &note_id)
+    })
+    .await
+    .map_err(|error| format!("Delete recording note task failed: {error}"))?
 }
 
 #[tauri::command]

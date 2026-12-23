@@ -407,7 +407,20 @@ pub async fn emit_manual_marker(app_handle: AppHandle) -> Result<(), String> {
 /// sidecar while the watch runs. Markers from an older recording are edited in the sidecar
 /// directly, so `file_path` is required for that case.
 #[tauri::command]
-pub fn update_manual_marker_name(
+pub async fn update_manual_marker_name(
+    file_path: Option<String>,
+    timestamp_seconds: f64,
+    occurrence: Option<u32>,
+    name: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        save_manual_marker_name(file_path, timestamp_seconds, occurrence, name)
+    })
+    .await
+    .map_err(|error| format!("Save manual marker name task failed: {error}"))?
+}
+
+fn save_manual_marker_name(
     file_path: Option<String>,
     timestamp_seconds: f64,
     occurrence: Option<u32>,

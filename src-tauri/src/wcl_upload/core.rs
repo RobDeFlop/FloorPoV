@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
+use tokio::sync::watch;
 
 use crate::combat_log::find_latest_combat_log_path;
 use crate::combat_log::tail::{complete_log_end_offset, open_log_tail, read_complete_log_line};
@@ -769,11 +770,11 @@ pub fn start_wcl_live_upload(
 
     let stop_requested = Arc::new(AtomicBool::new(false));
     let worker_stop_requested = Arc::clone(&stop_requested);
-    let worker_app_handle = app_handle.clone();
+    let (completion_sender, completion) = watch::channel(false);
 
-    let handle = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         match run_live_upload(
-            &worker_app_handle,
+            &app_handle,
             request,
             &worker_stop_requested,
             session,
@@ -783,7 +784,7 @@ pub fn start_wcl_live_upload(
                 let report_url = report_code
                     .as_ref()
                     .map(|code| format!("https://www.warcraftlogs.com/reports/{code}"));
-                emit_live_upload_complete(&worker_app_handle, report_url, report_code);
+                emit_live_upload_complete(&app_handle, report_url, report_code);
             }
             Err(error) => {
                 if let Err(invalidation_error) =
@@ -793,22 +794,19 @@ pub fn start_wcl_live_upload(
                         "Failed to invalidate WarcraftLogs session: {invalidation_error}"
                     );
                 }
-                emit_upload_error(
-                    &worker_app_handle,
-                    "wcl-live-upload-error",
-                    &error.to_string(),
-                );
+                emit_upload_error(&app_handle, "wcl-live-upload-error", &error.to_string());
             }
         }
 
         if let Ok(mut state) = ACTIVE_LIVE_UPLOAD.lock() {
             *state = None;
         }
+        completion_sender.send_replace(true);
     });
 
     *state = Some(ActiveLiveUpload {
         stop_requested,
-        handle: Some(handle),
+        completion,
         report_url: None,
         report_code: None,
     });
@@ -819,30 +817,36 @@ pub fn start_wcl_live_upload(
     })
 }
 
-pub fn stop_wcl_live_upload() -> Result<(), String> {
-    let handle_to_join = {
-        let mut state = ACTIVE_LIVE_UPLOAD
+pub async fn stop_wcl_live_upload() -> Result<(), String> {
+    let (mut completion, stop_requested) = {
+        let state = ACTIVE_LIVE_UPLOAD
             .lock()
             .map_err(|error| format!("Failed to lock live upload state: {error}"))?;
-        let Some(active) = state.as_mut() else {
+        let Some(active) = state.as_ref() else {
             return Ok(());
         };
 
         active.stop_requested.store(true, Ordering::SeqCst);
-        active.handle.take()
+        (
+            active.completion.clone(),
+            Arc::clone(&active.stop_requested),
+        )
     };
 
-    if let Some(handle) = handle_to_join {
-        if handle.join().is_err() {
-            let mut state = ACTIVE_LIVE_UPLOAD
-                .lock()
-                .map_err(|error| format!("Failed to lock live upload state: {error}"))?;
-            *state = None;
-            return Err("WarcraftLogs live upload worker panicked".to_string());
-        }
+    if completion.wait_for(|complete| *complete).await.is_ok() {
+        return Ok(());
     }
 
-    Ok(())
+    let mut state = ACTIVE_LIVE_UPLOAD
+        .lock()
+        .map_err(|error| format!("Failed to lock live upload state: {error}"))?;
+    if state
+        .as_ref()
+        .is_some_and(|active| Arc::ptr_eq(&active.stop_requested, &stop_requested))
+    {
+        *state = None;
+    }
+    Err("WarcraftLogs live upload worker panicked".to_string())
 }
 
 fn run_live_upload(
@@ -1700,12 +1704,15 @@ fn sleep_with_backoff(attempt: u8) {
 mod tests {
     use super::{
         begin_upload_session, cancel_wcl_upload, check_cancelled, end_upload_session,
-        read_live_log_lines, run_live_report, AtomicBool, Ordering, UploadError,
-        LIVE_MAX_READ_LINES_PER_POLL,
+        read_live_log_lines, run_live_report, stop_wcl_live_upload, ActiveLiveUpload, Arc,
+        AtomicBool, Ordering, UploadError, ACTIVE_LIVE_UPLOAD, LIVE_MAX_READ_LINES_PER_POLL,
     };
     use std::cell::RefCell;
     use std::fs::{self, OpenOptions};
+    use std::future::{poll_fn, Future};
     use std::io::Write;
+    use std::pin::pin;
+    use std::task::Poll;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -1765,6 +1772,45 @@ mod tests {
         );
         assert_eq!(lines, ["last complete", "new complete", "new incomplete"]);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn concurrent_live_stop_requests_yield_until_the_worker_finishes() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let stop_requested = Arc::new(AtomicBool::new(false));
+            let (completion_sender, completion) = tokio::sync::watch::channel(false);
+            let active = ActiveLiveUpload {
+                stop_requested: Arc::clone(&stop_requested),
+                completion,
+                report_url: None,
+                report_code: None,
+            };
+            *ACTIVE_LIVE_UPLOAD.lock().unwrap() = Some(active);
+
+            let mut first_stop = pin!(stop_wcl_live_upload());
+            let mut second_stop = pin!(stop_wcl_live_upload());
+            poll_fn(|context| {
+                assert!(first_stop.as_mut().poll(context).is_pending());
+                assert!(second_stop.as_mut().poll(context).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            assert!(stop_requested.load(Ordering::SeqCst));
+            assert!(ACTIVE_LIVE_UPLOAD.lock().unwrap().is_some());
+
+            *ACTIVE_LIVE_UPLOAD.lock().unwrap() = None;
+            completion_sender.send_replace(true);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                first_stop.await.unwrap();
+                second_stop.await.unwrap();
+            })
+            .await
+            .unwrap();
+        });
     }
 
     #[test]

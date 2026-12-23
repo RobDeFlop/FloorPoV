@@ -636,6 +636,7 @@ pub(crate) fn persist_recording_metadata_snapshot(
         return Ok(());
     }
 
+    let _metadata_update = crate::recording::metadata::lock_recording_metadata_update()?;
     let mut metadata = crate::recording::metadata::read_recording_metadata(recording_output_path)?
         .unwrap_or_else(|| RecordingMetadata::new(recording_output_path));
     metadata.apply_combat_log_snapshot(snapshot.clone());
