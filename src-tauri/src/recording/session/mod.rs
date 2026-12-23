@@ -9,14 +9,17 @@ use std::time::Duration;
 use tauri::AppHandle;
 use tokio::sync::{mpsc, watch};
 
+use crate::combat_log::watch::finish_combat_watch_recording;
+
 use super::ffmpeg::select_video_encoder;
 use super::model::{
-    RecordingSessionConfig, RuntimeCaptureMode, SegmentConfig, SegmentTransition,
-    SharedRecordingState, WindowCaptureAvailability, WINDOW_CAPTURE_UNAVAILABLE_WARNING,
+    RecordingSaveError, RecordingSessionConfig, RuntimeCaptureMode, SegmentConfig,
+    SegmentTransition, SharedRecordingState, WindowCaptureAvailability,
+    WINDOW_CAPTURE_UNAVAILABLE_WARNING,
 };
 use super::segments::{
-    build_segment_output_path, cleanup_segment_workspace, create_segment_workspace,
-    finalize_segmented_recording, remux_to_library_mp4,
+    build_segment_output_path, create_segment_workspace, finalize_segmented_recording,
+    remux_to_library_mp4,
 };
 use super::window_capture::{
     evaluate_window_capture_availability, resolve_capture_dimensions,
@@ -35,7 +38,7 @@ pub(crate) fn spawn_ffmpeg_recording_task(
     state: SharedRecordingState,
     session_config: RecordingSessionConfig,
     mut stop_rx: mpsc::Receiver<()>,
-    completion_tx: watch::Sender<Option<Result<(), String>>>,
+    completion_tx: watch::Sender<Option<Result<(), RecordingSaveError>>>,
 ) {
     thread::spawn(move || {
         let mut capture_input = session_config.capture_input;
@@ -75,9 +78,15 @@ pub(crate) fn spawn_ffmpeg_recording_task(
                     Ok(workspace) => Some(workspace),
                     Err(error) => {
                         tracing::error!("{error}");
+                        if let Err(metadata_error) =
+                            begin_recording_finalization(&state, &session_config.output_path)
+                        {
+                            tracing::error!("Failed to save combat metadata: {metadata_error}");
+                        }
+                        remove_empty_output(Path::new(&session_config.output_path));
                         clear_recording_state(&state);
                         emit_recording_stopped(&app_handle);
-                        completion_tx.send_replace(Some(Err(error)));
+                        completion_tx.send_replace(Some(Err(RecordingSaveError::Video(error))));
                         return;
                     }
                 }
@@ -137,25 +146,28 @@ pub(crate) fn spawn_ffmpeg_recording_task(
                 &mut stop_rx,
             );
 
-            if run_result.output_written {
+            if run_result.output_written && run_result.force_killed {
                 let probe = super::mp4::probe_mp4(&segment_output_path);
-                if run_result.force_killed && !probe.has_media_fragment() {
+                if probe.has_media_fragment() {
                     tracing::warn!(
                         segment_path = %segment_output_path.display(),
                         wall_clock_secs = run_result.wall_clock_duration.as_secs_f32(),
-                        "FFmpeg was force-killed before a media fragment was written; segment discarded"
+                        "FFmpeg was force-killed, but the fragmented MP4 still has media"
                     );
                 } else {
-                    if run_result.force_killed {
-                        tracing::warn!(
-                            segment_path = %segment_output_path.display(),
-                            wall_clock_secs = run_result.wall_clock_duration.as_secs_f32(),
-                            "FFmpeg was force-killed, but the fragmented MP4 still has media"
-                        );
-                    }
-                    segment_paths.push(segment_output_path);
-                    segment_durations.push(run_result.wall_clock_duration);
+                    tracing::warn!(
+                        segment_path = %segment_output_path.display(),
+                        wall_clock_secs = run_result.wall_clock_duration.as_secs_f32(),
+                        "FFmpeg was force-killed before a media fragment was written"
+                    );
                 }
+            }
+            // Count even incomplete files so a join that omits them cannot delete them.
+            if segment_workspace.is_some()
+                && (run_result.output_written || segment_output_path.is_file())
+            {
+                segment_paths.push(segment_output_path);
+                segment_durations.push(run_result.wall_clock_duration);
             }
 
             if run_result.ffmpeg_succeeded {
@@ -195,18 +207,15 @@ pub(crate) fn spawn_ffmpeg_recording_task(
             }
         }
 
-        state.blocking_write().is_stopping = true;
-        let save_result = if let Some(workspace) = &segment_workspace {
-            let finalize_result = finalize_segmented_recording(
+        let metadata_result = begin_recording_finalization(&state, &session_config.output_path);
+        let video_result = if let Some(workspace) = &segment_workspace {
+            finalize_segmented_recording(
                 &session_config.ffmpeg_binary_path,
                 workspace,
                 &segment_paths,
                 &segment_durations,
                 &session_config.output_path,
-            );
-
-            cleanup_segment_workspace(workspace);
-            finalize_result
+            )
         } else {
             remux_to_library_mp4(
                 &session_config.ffmpeg_binary_path,
@@ -214,11 +223,15 @@ pub(crate) fn spawn_ffmpeg_recording_task(
             )
         };
 
+        let save_result = video_result
+            .map_err(RecordingSaveError::Video)
+            .and(metadata_result.map_err(RecordingSaveError::Metadata));
         if let Err(error) = &save_result {
             tracing::error!(
                 output_path = %session_config.output_path,
-                "Failed to save recording: {error}"
+                "Recording finalization did not complete: {error}"
             );
+            remove_empty_output(Path::new(&session_config.output_path));
         } else {
             let finalized_output_path =
                 super::metadata::rename_finalized_recording_if_named(&session_config.output_path);
@@ -230,4 +243,21 @@ pub(crate) fn spawn_ffmpeg_recording_task(
         emit_recording_stopped(&app_handle);
         completion_tx.send_replace(Some(save_result));
     });
+}
+
+fn begin_recording_finalization(
+    state: &SharedRecordingState,
+    output_path: &str,
+) -> Result<(), String> {
+    state.blocking_write().is_stopping = true;
+    // Flush under the original path before a successful finalization can rename it.
+    finish_combat_watch_recording(Path::new(output_path))
+}
+
+fn remove_empty_output(path: &Path) {
+    if path.metadata().is_ok_and(|metadata| metadata.len() == 0) {
+        if let Err(error) = std::fs::remove_file(path) {
+            tracing::warn!(output_path = %path.display(), "Failed to remove empty output: {error}");
+        }
+    }
 }

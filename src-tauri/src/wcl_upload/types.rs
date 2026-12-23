@@ -6,6 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::wcl_upload::parser::ParserBridge;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartWclUploadRequest {
@@ -360,7 +362,7 @@ pub(crate) struct UploadSessionParams {
 }
 
 pub(crate) struct LiveUploadRuntime {
-    pub parser: crate::wcl_upload::core::PublicParserBridge,
+    pub parser: ParserBridge,
     pub parser_version: u32,
     pub report_code: Option<String>,
     pub segment_id: u64,

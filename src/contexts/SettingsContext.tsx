@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Store } from '@tauri-apps/plugin-store';
 import { RecordingSettings, DEFAULT_SETTINGS } from '../types/settings';
@@ -6,6 +6,7 @@ import { applyAppTheme, normalizeAppTheme, persistAppTheme } from '../utils/them
 import {
   checkRecordingSettingsPlayback,
   saveRecordingSettings,
+  setMarkerHotkey,
   SettingsSaveResult,
   type RecordingSettingsState,
 } from "../services/save-recording-settings";
@@ -39,6 +40,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const { settings } = recordingSettings;
   const [isLoading, setIsLoading] = useState(true);
   const [store, setStore] = useState<Store | null>(null);
+  const settingsSaveInFlight = useRef(false);
 
   useEffect(() => {
     const initStore = async () => {
@@ -105,14 +107,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         }
 
         setRecordingSettings(await checkRecordingSettingsPlayback(mergedSettings));
-        
-        if (mergedSettings.markerHotkey && mergedSettings.markerHotkey !== 'none') {
-          try {
-            await invoke('register_marker_hotkey', { hotkey: mergedSettings.markerHotkey });
-          } catch (error) {
-            console.error('Failed to register hotkey:', error);
-          }
-        }
+
+        await setMarkerHotkey(mergedSettings.markerHotkey);
       } else {
         const defaultFolder = await invoke<string>('get_default_output_folder');
         const initialSettings = { ...DEFAULT_SETTINGS, outputFolder: defaultFolder };
@@ -120,14 +116,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         await store.set('recording-settings', initialSettings);
         await store.set(FORK_IN_APP_UPDATES_KEY, true);
         await store.save();
-        
-        if (initialSettings.markerHotkey !== 'none') {
-          try {
-            await invoke('register_marker_hotkey', { hotkey: initialSettings.markerHotkey });
-          } catch (error) {
-            console.error('Failed to register hotkey:', error);
-          }
-        }
+
+        await setMarkerHotkey(initialSettings.markerHotkey);
       }
     } catch (error) {
       console.error('Failed to load settings:', error);
@@ -144,34 +134,17 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     persistAppTheme(applyAppTheme(settings.appTheme, document.documentElement));
   }, [isLoading, settings.appTheme]);
 
-  const updateSettings = async (newSettings: RecordingSettings) => {
-    try {
-      if (!store) {
-        throw new Error("Settings store is unavailable");
-      }
+  const updateSettings = async (newSettings: RecordingSettings): Promise<SettingsSaveResult> => {
+    if (!store || isLoading || settingsSaveInFlight.current) {
+      throw new Error("Settings are not ready to save");
+    }
 
-      const oldHotkey = settings.markerHotkey;
-      const newHotkey = newSettings.markerHotkey;
+    settingsSaveInFlight.current = true;
+    try {
       const nextSettings: RecordingSettings = {
         ...newSettings,
         appTheme: normalizeAppTheme(newSettings.appTheme),
       };
-      
-      if (oldHotkey !== newHotkey) {
-        if (oldHotkey !== 'none') {
-          await invoke('unregister_marker_hotkey');
-        }
-        
-        if (newHotkey !== 'none') {
-          try {
-            await invoke('register_marker_hotkey', { hotkey: newHotkey });
-          } catch (error) {
-            console.error('Failed to register hotkey:', error);
-            throw error;
-          }
-        }
-      }
-      
       const saved = await saveRecordingSettings(store, nextSettings, recordingSettings);
       setRecordingSettings(saved);
       return saved.playbackUnavailable
@@ -180,6 +153,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       console.error('Failed to save settings:', error);
       throw error;
+    } finally {
+      settingsSaveInFlight.current = false;
     }
   };
 

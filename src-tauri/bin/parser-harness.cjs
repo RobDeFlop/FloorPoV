@@ -58,9 +58,6 @@ function startCommandLoop() {
           logStartDate = logCurrDate = command.startDate;
           respond({ ok: true });
           break;
-        case "set-report-code":
-          respond({ ok: true });
-          break;
         case "parse-lines": {
           for (let i = 0; i < command.lines.length; i += 1) {
             parsedLineCount += 1;
@@ -142,15 +139,6 @@ function startCommandLoop() {
           logFights = { fights: [] };
           scannedRaids = [];
           respond({ ok: true });
-          break;
-        case "get-parser-version":
-          respond({
-            ok: true,
-            parserVersion: typeof parserVersion !== "undefined" ? parserVersion : "unknown",
-          });
-          break;
-        case "ping":
-          respond({ ok: true, pong: true });
           break;
         default:
           respond({ ok: false, error: `Unknown action: ${command.action}` });
