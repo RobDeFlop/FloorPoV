@@ -9,10 +9,13 @@ use std::time::Duration;
 use tauri::AppHandle;
 use tokio::sync::{mpsc, watch};
 
+use crate::combat_log::watch::finish_combat_watch_recording;
+
 use super::ffmpeg::select_video_encoder;
 use super::model::{
-    RecordingSessionConfig, RuntimeCaptureMode, SegmentConfig, SegmentTransition,
-    SharedRecordingState, WindowCaptureAvailability, WINDOW_CAPTURE_UNAVAILABLE_WARNING,
+    RecordingSaveError, RecordingSessionConfig, RuntimeCaptureMode, SegmentConfig,
+    SegmentTransition, SharedRecordingState, WindowCaptureAvailability,
+    WINDOW_CAPTURE_UNAVAILABLE_WARNING,
 };
 use super::segments::{
     build_segment_output_path, cleanup_segment_workspace, create_segment_workspace,
@@ -35,7 +38,7 @@ pub(crate) fn spawn_ffmpeg_recording_task(
     state: SharedRecordingState,
     session_config: RecordingSessionConfig,
     mut stop_rx: mpsc::Receiver<()>,
-    completion_tx: watch::Sender<Option<Result<(), String>>>,
+    completion_tx: watch::Sender<Option<Result<(), RecordingSaveError>>>,
 ) {
     thread::spawn(move || {
         let mut capture_input = session_config.capture_input;
@@ -75,9 +78,14 @@ pub(crate) fn spawn_ffmpeg_recording_task(
                     Ok(workspace) => Some(workspace),
                     Err(error) => {
                         tracing::error!("{error}");
+                        if let Err(metadata_error) =
+                            begin_recording_finalization(&state, &session_config.output_path)
+                        {
+                            tracing::error!("Failed to save combat metadata: {metadata_error}");
+                        }
                         clear_recording_state(&state);
                         emit_recording_stopped(&app_handle);
-                        completion_tx.send_replace(Some(Err(error)));
+                        completion_tx.send_replace(Some(Err(RecordingSaveError::Video(error))));
                         return;
                     }
                 }
@@ -195,8 +203,8 @@ pub(crate) fn spawn_ffmpeg_recording_task(
             }
         }
 
-        state.blocking_write().is_stopping = true;
-        let save_result = if let Some(workspace) = &segment_workspace {
+        let metadata_result = begin_recording_finalization(&state, &session_config.output_path);
+        let video_result = if let Some(workspace) = &segment_workspace {
             let finalize_result = finalize_segmented_recording(
                 &session_config.ffmpeg_binary_path,
                 workspace,
@@ -214,10 +222,13 @@ pub(crate) fn spawn_ffmpeg_recording_task(
             )
         };
 
+        let save_result = video_result
+            .map_err(RecordingSaveError::Video)
+            .and(metadata_result.map_err(RecordingSaveError::Metadata));
         if let Err(error) = &save_result {
             tracing::error!(
                 output_path = %session_config.output_path,
-                "Failed to save recording: {error}"
+                "Recording finalization did not complete: {error}"
             );
         } else {
             let finalized_output_path =
@@ -230,4 +241,13 @@ pub(crate) fn spawn_ffmpeg_recording_task(
         emit_recording_stopped(&app_handle);
         completion_tx.send_replace(Some(save_result));
     });
+}
+
+fn begin_recording_finalization(
+    state: &SharedRecordingState,
+    output_path: &str,
+) -> Result<(), String> {
+    state.blocking_write().is_stopping = true;
+    // Flush under the original path before a successful finalization can rename it.
+    finish_combat_watch_recording(Path::new(output_path))
 }
