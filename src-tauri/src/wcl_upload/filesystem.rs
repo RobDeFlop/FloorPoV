@@ -22,46 +22,22 @@ pub(crate) fn resolve_parser_harness_path(app_handle: &AppHandle) -> Result<Path
         candidates.push(resource_path);
     }
 
-    let manifest_candidate = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("bin")
-        .join("parser-harness.cjs");
+    let manifest_candidate =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(PARSER_HARNESS_RESOURCE_PATH);
     candidates.push(manifest_candidate.clone());
-    candidates.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("bin")
-            .join("parser-harness.js"),
-    );
 
     if let Ok(current_executable) = std::env::current_exe() {
         if let Some(executable_directory) = current_executable.parent() {
-            candidates.push(executable_directory.join("parser-harness.js"));
             candidates.push(executable_directory.join("parser-harness.cjs"));
             candidates.push(
                 executable_directory
                     .join("resources")
-                    .join("bin")
-                    .join("parser-harness.js"),
-            );
-            candidates.push(
-                executable_directory
-                    .join("resources")
-                    .join("bin")
-                    .join("parser-harness.cjs"),
+                    .join(PARSER_HARNESS_RESOURCE_PATH),
             );
         }
     }
 
-    if let Some(found_path) = candidates.into_iter().find(|candidate| {
-        candidate
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(|name| {
-                (name.eq_ignore_ascii_case("parser-harness.cjs")
-                    || name.eq_ignore_ascii_case("parser-harness.js"))
-                    && candidate.is_file()
-            })
-            .unwrap_or(false)
-    }) {
+    if let Some(found_path) = candidates.into_iter().find(|candidate| candidate.is_file()) {
         return found_path.canonicalize().map_err(|error| {
             UploadError::Message(format!(
                 "Failed to canonicalize parser harness path '{}': {error}",
