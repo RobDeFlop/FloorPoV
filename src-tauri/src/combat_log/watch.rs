@@ -1,6 +1,6 @@
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
@@ -14,6 +14,7 @@ use crate::recording::metadata::{
 
 use super::metadata::{persist_recording_metadata_snapshot, RecordingMetadataAccumulator};
 use super::parse::{extract_combat_trigger_event, extract_log_timestamp, LogTimestamp};
+use super::tail::{complete_log_end_offset, open_log_tail, read_complete_log_line};
 use super::{
     build_combat_log_directory_path, find_latest_combat_log_in_directory,
     find_latest_combat_log_path, is_combat_log_file_name, CombatEvent, CombatTriggerEvent,
@@ -132,32 +133,30 @@ fn prepare_watch(wow_folder: &str) -> Result<PreparedWatch, String> {
     })?;
 
     let log_path = find_latest_combat_log_path(wow_folder)?;
-    let initial_offset = match &log_path {
-        Some(path) => std::fs::metadata(path)
-            .map_err(|error| error.to_string())?
-            .len(),
-        None => 0,
-    };
-
     let start_time = Instant::now();
     let metadata_accumulator = Arc::new(Mutex::new(RecordingMetadataAccumulator::default()));
-    let seed_status =
-        log_path.as_ref().and_then(|path| {
-            match seed_metadata_context_from_log_tail(path, &metadata_accumulator) {
-                Err(error) => Some(SeedStatus {
-                    level: "warn",
-                    message: format!("Combat context seed failed: {error}"),
+    let (initial_offset, seed_status) = if let Some(path) = &log_path {
+        let mut file = File::open(path).map_err(|error| error.to_string())?;
+        let offset = complete_log_end_offset(&mut file).map_err(|error| error.to_string())?;
+        let status = match seed_metadata_context_from_log_tail(file, offset, &metadata_accumulator)
+        {
+            Err(error) => Some(SeedStatus {
+                level: "warn",
+                message: format!("Combat context seed failed: {error}"),
+            }),
+            Ok(()) => metadata_accumulator
+                .lock()
+                .ok()
+                .and_then(|accumulator| accumulator.current_context_zone_name())
+                .map(|name| SeedStatus {
+                    level: "info",
+                    message: format!("Context seeded: {name}"),
                 }),
-                Ok(()) => metadata_accumulator
-                    .lock()
-                    .ok()?
-                    .current_context_zone_name()
-                    .map(|name| SeedStatus {
-                        level: "info",
-                        message: format!("Context seeded: {name}"),
-                    }),
-            }
-        });
+        };
+        (offset, status)
+    } else {
+        (0, None)
+    };
     Ok(PreparedWatch {
         logs_directory,
         log_path,
@@ -298,20 +297,20 @@ fn begin_watch_recording_session(watch_state: &mut WatchState, output_path: Path
 }
 
 fn seed_metadata_context_from_log_tail(
-    log_path: &Path,
+    mut file: File,
+    complete_end_offset: u64,
     metadata_accumulator: &Arc<Mutex<RecordingMetadataAccumulator>>,
 ) -> Result<(), String> {
     const CONTEXT_SEED_BYTES: u64 = 256 * 1024;
 
-    let mut file = File::open(log_path).map_err(|error| error.to_string())?;
-    let file_length = file.metadata().map_err(|error| error.to_string())?.len();
-    let seed_start_offset = file_length.saturating_sub(CONTEXT_SEED_BYTES);
+    let seed_start_offset = complete_end_offset.saturating_sub(CONTEXT_SEED_BYTES);
 
     file.seek(SeekFrom::Start(seed_start_offset))
         .map_err(|error| error.to_string())?;
 
     let mut buffer = Vec::new();
-    file.read_to_end(&mut buffer)
+    file.take(complete_end_offset - seed_start_offset)
+        .read_to_end(&mut buffer)
         .map_err(|error| error.to_string())?;
 
     let text = String::from_utf8_lossy(&buffer);
@@ -679,29 +678,12 @@ fn read_and_emit_new_events(
     start_time: Instant,
     metadata_accumulator: &Arc<Mutex<RecordingMetadataAccumulator>>,
 ) -> Result<(), String> {
-    let mut file = File::open(log_path).map_err(|error| error.to_string())?;
-    let file_length = file.metadata().map_err(|error| error.to_string())?.len();
+    let mut reader = open_log_tail(log_path, file_offset).map_err(|error| error.to_string())?;
+    let mut buffer = Vec::new();
 
-    if file_length < *file_offset {
-        *file_offset = 0;
-    }
-
-    file.seek(SeekFrom::Start(*file_offset))
-        .map_err(|error| error.to_string())?;
-
-    let mut reader = BufReader::new(file);
-    let mut line = String::new();
-
-    loop {
-        line.clear();
-        let bytes_read = reader
-            .read_line(&mut line)
-            .map_err(|error| error.to_string())?;
-        if bytes_read == 0 {
-            break;
-        }
-
-        *file_offset = file_offset.saturating_add(bytes_read as u64);
+    while let Some(line) = read_complete_log_line(&mut reader, &mut buffer, file_offset)
+        .map_err(|error| error.to_string())?
+    {
         let elapsed_seconds = start_time.elapsed().as_secs_f64();
         let log_timestamp_seconds = line.trim().split(',').next().and_then(|header| {
             let ts = extract_log_timestamp(header);
@@ -711,7 +693,7 @@ fn read_and_emit_new_events(
             let mut accumulator = metadata_accumulator
                 .lock()
                 .map_err(|error| error.to_string())?;
-            let parsed_event = accumulator.consume_combat_log_line(&line, elapsed_seconds);
+            let parsed_event = accumulator.consume_combat_log_line(line, elapsed_seconds);
             let recording_active = accumulator.is_recording_session_active();
             let recording_elapsed_seconds =
                 accumulator.recording_elapsed_seconds(elapsed_seconds, log_timestamp_seconds);
@@ -846,6 +828,29 @@ mod tests {
             pending.join().unwrap().unwrap();
         });
         assert!(lifecycle.lock().unwrap().running.is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn watcher_seeds_only_completed_lines_and_starts_reading_at_the_partial_line() {
+        let root = temp_dir("watch-seed");
+        let logs = root.join("Logs");
+        fs::create_dir(&logs).unwrap();
+        let complete_line = "2/22 20:15:10.000  ZONE_CHANGED,\"Complete zone\"\r\n";
+        let partial_line = "2/22 20:15:11.000  ZONE_CHANGED,\"Partial zone\"";
+        fs::write(
+            logs.join("WoWCombatLog.txt"),
+            format!("{complete_line}{partial_line}"),
+        )
+        .unwrap();
+
+        let prepared = super::prepare_watch(logs.to_str().unwrap()).unwrap();
+
+        assert_eq!(prepared.initial_offset, complete_line.len() as u64);
+        assert_eq!(
+            prepared.seed_status.unwrap().message,
+            "Context seeded: Complete zone"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

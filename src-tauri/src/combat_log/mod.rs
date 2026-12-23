@@ -2,6 +2,7 @@ pub(crate) mod debug;
 pub(crate) mod import;
 pub(crate) mod metadata;
 pub(crate) mod parse;
+pub(crate) mod tail;
 pub(crate) mod watch;
 
 use serde::Serialize;
