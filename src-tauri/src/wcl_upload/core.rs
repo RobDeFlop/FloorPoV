@@ -1629,9 +1629,6 @@ pub(crate) fn resolve_client_version() -> String {
     CLIENT_VERSION_FALLBACK.to_string()
 }
 
-pub(crate) type PublicWclSession = WclSession;
-pub(crate) type PublicParserBridge = ParserBridge;
-
 fn fetch_latest_archon_version() -> Result<String, UploadError> {
     #[derive(Deserialize)]
     struct LatestRelease {
