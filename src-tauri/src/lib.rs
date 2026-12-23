@@ -8,11 +8,12 @@ mod settings;
 mod tray;
 mod wcl_upload;
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::Manager;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tokio::sync::RwLock;
+
+use app_close::{AppExitState, CloseRequest};
 
 #[tauri::command]
 fn is_debug_build() -> bool {
@@ -58,12 +59,12 @@ pub fn run() {
         .manage(recording_state)
         .manage(playback_window::PlaybackWindowState::default())
         .manage(wcl_upload::WclAuthService::new())
-        .manage(tray::AppExitState::new())
+        .manage(AppExitState::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();
-                    app_close::request_main_window_close(window.app_handle());
+                    app_close::request_close(window.app_handle(), CloseRequest::MainWindow);
                 }
             }
         })
@@ -157,11 +158,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
-                if !app_handle
-                    .state::<tray::AppExitState>()
-                    .allow_exit
-                    .load(Ordering::Relaxed)
-                {
+                if !app_handle.state::<AppExitState>().allows_exit() {
                     api.prevent_exit();
                 }
             }
