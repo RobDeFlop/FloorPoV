@@ -34,6 +34,11 @@ pub fn run() {
     let recording_state = Arc::new(RwLock::new(recording::RecordingState::default()));
 
     tauri::Builder::default()
+        // Register first so a second launch exits before app setup. On Windows the plugin
+        // hands us foreground permission before calling back; restore the window immediately.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            tray::show_main_window(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_window_state::Builder::default()
