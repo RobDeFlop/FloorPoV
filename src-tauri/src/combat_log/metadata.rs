@@ -259,30 +259,6 @@ impl RecordingMetadataAccumulator {
         self.last_damage_by_dest.clear();
     }
 
-    pub(crate) fn record_manual_marker(&mut self, elapsed_seconds: f64) {
-        if !self.recording_active {
-            return;
-        }
-
-        let manual_event = ImportantCombatEvent {
-            raw_event_type: EVENT_MANUAL_MARKER.to_string(),
-            log_timestamp: None,
-            event_type: EVENT_MANUAL_MARKER.to_string(),
-            source: None,
-            target: None,
-            target_kind: None,
-            extra_spell_name: None,
-            dest_guid: None,
-            amount: None,
-            ability_name: None,
-            zone_name: self.zone_name.clone(),
-            encounter_name: self.latest_encounter_name.clone(),
-            encounter_category: self.latest_encounter_category.clone(),
-            key_level: self.key_level,
-        };
-        self.record_important_event(&manual_event, elapsed_seconds);
-    }
-
     fn record_important_event(&mut self, event: &ImportantCombatEvent, elapsed_seconds: f64) {
         let log_timestamp_seconds = event
             .log_timestamp
@@ -351,20 +327,6 @@ impl RecordingMetadataAccumulator {
 
         self.last_damage_by_dest
             .insert(sample.dest_guid.clone(), sample.amount);
-    }
-
-    pub(crate) fn set_manual_marker_name(
-        &mut self,
-        timestamp_seconds: f64,
-        occurrence: usize,
-        name: Option<String>,
-    ) -> bool {
-        crate::recording::metadata::apply_manual_marker_name(
-            &mut self.important_events,
-            timestamp_seconds,
-            occurrence,
-            name,
-        )
     }
 
     fn reset_player_roster(&mut self) {
@@ -631,14 +593,35 @@ pub(crate) fn persist_recording_metadata_snapshot(
             .map_err(|error| error.to_string())?;
         accumulator.snapshot()
     };
+    write_recording_metadata_snapshot(recording_output_path, snapshot)
+}
 
+pub(super) fn write_recording_metadata_snapshot(
+    recording_output_path: &Path,
+    mut snapshot: RecordingMetadataSnapshot,
+) -> Result<(), String> {
     if !snapshot.has_content() {
         return Ok(());
     }
 
+    let _metadata_update = crate::recording::metadata::lock_recording_metadata_update()?;
     let mut metadata = crate::recording::metadata::read_recording_metadata(recording_output_path)?
         .unwrap_or_else(|| RecordingMetadata::new(recording_output_path));
-    metadata.apply_combat_log_snapshot(snapshot.clone());
+    // The recorder owns manual markers even when there is no combat-log watcher.
+    let events_before_markers = snapshot.important_events.len();
+    snapshot.important_events.extend(
+        metadata
+            .important_events
+            .drain(..)
+            .filter(|event| event.event_type == EVENT_MANUAL_MARKER),
+    );
+    let marker_count = snapshot.important_events.len() - events_before_markers;
+    if marker_count > 0 {
+        snapshot
+            .important_event_counts
+            .insert(EVENT_MANUAL_MARKER.to_string(), marker_count as u64);
+    }
+    metadata.apply_combat_log_snapshot(snapshot);
 
     crate::recording::metadata::write_recording_metadata(recording_output_path, &metadata)?;
     Ok(())

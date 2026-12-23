@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, watch, RwLock};
 
@@ -140,6 +140,7 @@ pub struct RecordingState {
     pub(crate) is_recording: bool,
     pub(crate) is_stopping: bool,
     pub(crate) current_output_path: Option<String>,
+    pub(crate) started_at: Option<Instant>,
     pub(crate) stop_tx: Option<mpsc::Sender<()>>,
     pub(crate) completion: Option<RecordingCompletion>,
     pub(crate) starts_blocked_for_quit: bool,
@@ -156,7 +157,25 @@ impl RecordingState {
     }
 }
 
-pub(crate) type RecordingCompletion = watch::Receiver<Option<Result<(), String>>>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RecordingSaveError {
+    Video(String),
+    Metadata(String),
+}
+
+impl std::fmt::Display for RecordingSaveError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Video(error) => formatter.write_str(error),
+            Self::Metadata(error) => write!(
+                formatter,
+                "Video saved, but combat metadata failed: {error}"
+            ),
+        }
+    }
+}
+
+pub(crate) type RecordingCompletion = watch::Receiver<Option<Result<(), RecordingSaveError>>>;
 
 pub type SharedRecordingState = Arc<RwLock<RecordingState>>;
 

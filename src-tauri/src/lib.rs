@@ -8,11 +8,12 @@ mod settings;
 mod tray;
 mod wcl_upload;
 
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::Manager;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tokio::sync::RwLock;
+
+use app_close::{AppExitState, CloseRequest};
 
 #[tauri::command]
 fn is_debug_build() -> bool {
@@ -34,6 +35,11 @@ pub fn run() {
     let recording_state = Arc::new(RwLock::new(recording::RecordingState::default()));
 
     tauri::Builder::default()
+        // Register first so a second launch exits before app setup. On Windows the plugin
+        // hands us foreground permission before calling back; restore the window immediately.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            tray::show_main_window(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_window_state::Builder::default()
@@ -53,12 +59,12 @@ pub fn run() {
         .manage(recording_state)
         .manage(playback_window::PlaybackWindowState::default())
         .manage(wcl_upload::WclAuthService::new())
-        .manage(tray::AppExitState::new())
+        .manage(AppExitState::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();
-                    app_close::request_main_window_close(window.app_handle());
+                    app_close::request_close(window.app_handle(), CloseRequest::MainWindow);
                 }
             }
         })
@@ -126,7 +132,7 @@ pub fn run() {
             combat_log::watch::stop_combat_watch,
             combat_log::watch::set_combat_watch_recording_output,
             combat_log::watch::validate_wow_folder,
-            combat_log::watch::emit_manual_marker,
+            recording::emit_manual_marker,
             combat_log::watch::update_manual_marker_name,
             combat_log::debug::parse_combat_log_file,
             combat_log::import::import_combat_log_onto_recording,
@@ -145,18 +151,13 @@ pub fn run() {
             wcl_upload::start_wcl_live_upload,
             wcl_upload::stop_wcl_live_upload,
             wcl_upload::get_wcl_live_upload_state,
-            hotkey::register_marker_hotkey,
-            hotkey::unregister_marker_hotkey,
+            hotkey::set_marker_hotkey,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
-                if !app_handle
-                    .state::<tray::AppExitState>()
-                    .allow_exit
-                    .load(Ordering::Relaxed)
-                {
+                if !app_handle.state::<AppExitState>().allows_exit() {
                     api.prevent_exit();
                 }
             }

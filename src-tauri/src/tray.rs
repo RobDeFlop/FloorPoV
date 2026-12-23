@@ -1,27 +1,12 @@
 //! System tray and window visibility controls.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Emitter, Manager};
 
+use crate::app_close::{self, CloseRequest};
 use crate::playback_window::restore_playback_for_tray;
-
-pub(crate) struct AppExitState {
-    pub(crate) allow_exit: AtomicBool,
-    pub(crate) window_close_pending: AtomicBool,
-}
-
-impl AppExitState {
-    pub(crate) fn new() -> Self {
-        Self {
-            allow_exit: AtomicBool::new(false),
-            window_close_pending: AtomicBool::new(false),
-        }
-    }
-}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,14 +82,6 @@ pub(crate) fn show_main_window(app_handle: &AppHandle) {
     }
 }
 
-pub(crate) fn request_quit(app_handle: &AppHandle) {
-    app_handle
-        .state::<AppExitState>()
-        .allow_exit
-        .store(true, Ordering::Relaxed);
-    app_handle.exit(0);
-}
-
 pub(crate) fn install_tray(app: &App) -> Result<(), String> {
     let show_item = MenuItem::with_id(app, "show", "Show FloorPoV", true, None::<&str>)
         .map_err(|error| format!("Failed to create tray Show item: {error}"))?;
@@ -125,7 +102,7 @@ pub(crate) fn install_tray(app: &App) -> Result<(), String> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app_handle, event| match event.id().as_ref() {
             "show" => show_main_window(app_handle),
-            "quit" => request_quit(app_handle),
+            "quit" => app_close::request_close(app_handle, CloseRequest::TrayQuit),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

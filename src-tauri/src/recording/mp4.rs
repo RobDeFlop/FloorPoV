@@ -7,7 +7,9 @@
 //! can read duration without range requests.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+#[cfg(windows)]
+use std::io::Write;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// Walk at most this many top-level boxes. Live fMP4 finds `moov`/`moof` immediately;
@@ -16,6 +18,91 @@ const MAX_TOP_LEVEL_BOXES: usize = 10_000;
 
 pub(crate) const RECORDING_MOVFLAGS: &str = "+frag_keyframe+empty_moov+default_base_moof";
 pub(crate) const LIBRARY_MOVFLAGS: &str = "+faststart";
+
+// A v1 FloorPoV storage-ownership box. Its UUID identifies the format, not a path or sidecar.
+const STORAGE_OWNERSHIP_BOX: &[u8; 24] =
+    b"\x00\x00\x00\x18uuid\xec\x96\x0c\x0a\xad\x98\x44\xc3\xbc\xbc\xf8\x56\x28\x71\x1c\x17";
+
+#[cfg(windows)]
+pub(super) fn write_storage_ownership(file: &mut File, end: u64) -> io::Result<()> {
+    if has_storage_ownership(file, end)? {
+        return Ok(());
+    }
+    if !has_complete_library_boxes(file, end)? {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Cannot add an ownership box after incomplete MP4 boxes",
+        ));
+    }
+
+    file.seek(SeekFrom::Start(end))?;
+    if let Err(error) = file.write_all(STORAGE_OWNERSHIP_BOX) {
+        // A short write must not leave a partial extra box on a playable recording.
+        if let Err(truncate_error) = file.set_len(end) {
+            return Err(io::Error::new(
+                error.kind(),
+                format!("{error}; failed to remove partial ownership box: {truncate_error}"),
+            ));
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+pub(super) fn has_storage_ownership(file: &mut File, file_len: u64) -> io::Result<bool> {
+    let Some(box_start) = file_len.checked_sub(STORAGE_OWNERSHIP_BOX.len() as u64) else {
+        return Ok(false);
+    };
+    file.seek(SeekFrom::Start(box_start))?;
+    let mut trailer = [0; STORAGE_OWNERSHIP_BOX.len()];
+    file.read_exact(&mut trailer)?;
+    if trailer != *STORAGE_OWNERSHIP_BOX {
+        return Ok(false);
+    }
+
+    // Verify that the trailer is a top-level box, not bytes inside an unrelated payload.
+    has_complete_library_boxes(file, box_start)
+}
+
+fn has_complete_library_boxes(file: &mut File, end: u64) -> io::Result<bool> {
+    let mut offset = 0;
+    let mut has_movie = false;
+    let mut has_media = false;
+    for _ in 0..MAX_TOP_LEVEL_BOXES {
+        if end - offset < 8 {
+            return Ok(false);
+        }
+        file.seek(SeekFrom::Start(offset))?;
+        let mut header = [0; 8];
+        file.read_exact(&mut header)?;
+        let box_type = &header[4..];
+        if offset == 0 && box_type != b"ftyp" {
+            return Ok(false);
+        }
+        let (size, header_len) =
+            match u32::from_be_bytes([header[0], header[1], header[2], header[3]]) {
+                // A box extending to EOF would swallow the ownership box as payload.
+                0 => return Ok(false),
+                1 if end - offset >= 16 => {
+                    let mut extended_size = [0; 8];
+                    file.read_exact(&mut extended_size)?;
+                    (u64::from_be_bytes(extended_size), 16)
+                }
+                1 => return Ok(false),
+                size => (u64::from(size), 8),
+            };
+        if size < header_len || size > end - offset {
+            return Ok(false);
+        }
+        has_movie |= box_type == b"moov";
+        has_media |= box_type == b"mdat";
+        offset += size;
+        if offset == end {
+            return Ok(has_movie && has_media);
+        }
+    }
+    Ok(false)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Mp4Probe {
@@ -47,6 +134,99 @@ pub(crate) fn probe_mp4(path: &Path) -> Mp4Probe {
     probe_mp4_reader(file)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SegmentMedia {
+    Complete,
+    Truncated { complete_prefix_len: u64 },
+    Missing,
+}
+
+pub(super) fn has_complete_segment_media(path: &Path) -> bool {
+    probe_segment_media(path) == SegmentMedia::Complete
+}
+
+/// A forced stop can leave a torn fragment after earlier complete fragments.
+pub(super) fn probe_segment_media(path: &Path) -> SegmentMedia {
+    File::open(path).map_or(SegmentMedia::Missing, probe_segment_media_reader)
+}
+
+fn probe_segment_media_reader<R: Read + Seek>(mut reader: R) -> SegmentMedia {
+    let Ok(file_len) = reader.seek(SeekFrom::End(0)) else {
+        return SegmentMedia::Missing;
+    };
+    let mut offset = 0;
+    let mut pending_fragment = false;
+    let mut has_media_data = false;
+    let mut complete_prefix_len = None;
+
+    while offset < file_len {
+        let Some(header) = read_box_header(&mut reader, offset, file_len) else {
+            break;
+        };
+        if header.size > file_len - offset {
+            break;
+        }
+        let box_end = offset + header.size;
+        match &header.box_type {
+            b"moof" if pending_fragment => break,
+            b"moof" => pending_fragment = true,
+            b"mdat" if header.size > header.header_len => {
+                if pending_fragment {
+                    complete_prefix_len = Some(box_end);
+                    pending_fragment = false;
+                }
+                has_media_data = true;
+            }
+            _ => {}
+        }
+        offset = box_end;
+    }
+
+    if offset == file_len && has_media_data && !pending_fragment {
+        SegmentMedia::Complete
+    } else if let Some(complete_prefix_len) = complete_prefix_len {
+        SegmentMedia::Truncated {
+            complete_prefix_len,
+        }
+    } else {
+        SegmentMedia::Missing
+    }
+}
+
+struct Mp4BoxHeader {
+    box_type: [u8; 4],
+    size: u64,
+    header_len: u64,
+}
+
+fn read_box_header<R: Read + Seek>(
+    reader: &mut R,
+    offset: u64,
+    file_end: u64,
+) -> Option<Mp4BoxHeader> {
+    let remaining = file_end.checked_sub(offset)?;
+    if remaining < 8 {
+        return None;
+    }
+    reader.seek(SeekFrom::Start(offset)).ok()?;
+    let mut header = [0; 8];
+    reader.read_exact(&mut header).ok()?;
+    let (size, header_len) = match u32::from_be_bytes(header[..4].try_into().ok()?) {
+        0 => (remaining, 8),
+        1 => {
+            let mut size = [0; 8];
+            reader.read_exact(&mut size).ok()?;
+            (u64::from_be_bytes(size), 16)
+        }
+        size => (u64::from(size), 8),
+    };
+    (size >= header_len).then_some(Mp4BoxHeader {
+        box_type: header[4..].try_into().ok()?,
+        size,
+        header_len,
+    })
+}
+
 fn probe_mp4_reader<R: Read + Seek>(mut reader: R) -> Mp4Probe {
     let Ok(file_len) = reader.seek(SeekFrom::End(0)) else {
         return Mp4Probe::default();
@@ -59,43 +239,15 @@ fn probe_mp4_reader<R: Read + Seek>(mut reader: R) -> Mp4Probe {
     let mut offset = 0_u64;
 
     for _ in 0..MAX_TOP_LEVEL_BOXES {
-        if offset + 8 > file_len {
+        let Some(header) = read_box_header(&mut reader, offset, file_len) else {
             break;
-        }
-        if reader.seek(SeekFrom::Start(offset)).is_err() {
-            break;
-        }
+        };
 
-        let mut header = [0_u8; 8];
-        if reader.read_exact(&mut header).is_err() {
-            break;
-        }
-
-        let mut box_size = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as u64;
-        let box_type = &header[4..8];
-        let mut header_len = 8_u64;
-
-        if box_size == 1 {
-            let mut large_size = [0_u8; 8];
-            if reader.read_exact(&mut large_size).is_err() {
-                break;
-            }
-            box_size = u64::from_be_bytes(large_size);
-            header_len = 16;
-            if box_size < header_len {
-                break;
-            }
-        } else if box_size == 0 {
-            box_size = file_len.saturating_sub(offset);
-        } else if box_size < 8 {
-            break;
-        }
-
-        if box_type == b"moov" {
+        if &header.box_type == b"moov" {
             probe.has_moov = true;
             probe.has_movie_extends =
-                box_contains_child(&mut reader, offset, box_size, header_len, b"mvex");
-        } else if box_type == b"moof" {
+                box_contains_child(&mut reader, offset, header.size, header.header_len, b"mvex");
+        } else if &header.box_type == b"moof" {
             probe.has_moof = true;
         }
 
@@ -103,7 +255,7 @@ fn probe_mp4_reader<R: Read + Seek>(mut reader: R) -> Mp4Probe {
             break;
         }
 
-        let next_offset = offset.saturating_add(box_size);
+        let next_offset = offset.saturating_add(header.size);
         if next_offset <= offset {
             break;
         }
@@ -166,7 +318,10 @@ fn box_contains_child<R: Read + Seek>(
 
 #[cfg(test)]
 mod tests {
-    use super::{probe_mp4_reader, Mp4Probe, LIBRARY_MOVFLAGS, RECORDING_MOVFLAGS};
+    use super::{
+        probe_mp4_reader, probe_segment_media_reader, Mp4Probe, SegmentMedia, LIBRARY_MOVFLAGS,
+        RECORDING_MOVFLAGS,
+    };
     use std::io::Cursor;
 
     fn box_bytes(box_type: &[u8; 4], payload: &[u8]) -> Vec<u8> {
@@ -214,6 +369,50 @@ mod tests {
         assert!(probe.has_media_fragment());
         assert!(probe.is_usable_segment());
         assert!(!probe.is_library_ready());
+    }
+
+    #[test]
+    fn segment_media_requires_payload_after_every_movie_fragment() {
+        let mut bytes = box_bytes(b"moov", &box_bytes(b"mvex", &[]));
+        bytes.extend_from_slice(&box_bytes(b"moof", &[]));
+        assert_eq!(
+            probe_segment_media_reader(Cursor::new(&bytes)),
+            SegmentMedia::Missing
+        );
+        bytes.extend_from_slice(&box_bytes(b"mdat", &[0, 1, 2, 3]));
+        assert_eq!(
+            probe_segment_media_reader(Cursor::new(&bytes)),
+            SegmentMedia::Complete
+        );
+        let complete_prefix_len = bytes.len() as u64;
+        bytes.extend_from_slice(&box_bytes(b"moof", &[]));
+        bytes.extend_from_slice(&box_bytes(b"mdat", &[0, 1, 2, 3]));
+        bytes.pop();
+        assert_eq!(
+            probe_segment_media_reader(Cursor::new(&bytes)),
+            SegmentMedia::Truncated {
+                complete_prefix_len
+            }
+        );
+    }
+
+    #[test]
+    fn segment_media_rejects_empty_or_out_of_file_mdat_boxes() {
+        let mut bytes = box_bytes(b"moov", &box_bytes(b"mvex", &[]));
+        bytes.extend_from_slice(&box_bytes(b"moof", &[]));
+        let mut empty = bytes.clone();
+        empty.extend_from_slice(&box_bytes(b"mdat", &[]));
+        assert_eq!(
+            probe_segment_media_reader(Cursor::new(empty)),
+            SegmentMedia::Missing
+        );
+
+        bytes.extend_from_slice(&box_bytes(b"mdat", &[0, 1, 2, 3]));
+        bytes.pop();
+        assert_eq!(
+            probe_segment_media_reader(Cursor::new(bytes)),
+            SegmentMedia::Missing
+        );
     }
 
     #[test]
