@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(cleanup.deleted_count, 0);
         assert_eq!(measure_folder_size(&folder), 0);
         assert!(unrelated.is_file() && legacy.is_file() && renamed_legacy.is_file());
-        assert_eq!(get_recordings_list(folder.path_arg()).unwrap().len(), 3);
+        assert_eq!(read_recordings_list(&folder.path_arg()).unwrap().len(), 3);
     }
 
     #[test]

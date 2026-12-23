@@ -880,18 +880,15 @@ mod tests {
         parse_recording_clock_from_stem, window_snapshot_to_clock, ImportCombatLogMode,
         RecordingClock, MATCH_SLACK_SECONDS,
     };
-    use crate::combat_log::metadata::{
-        persist_recording_metadata_snapshot, RecordingMetadataAccumulator,
-    };
     use crate::recording::metadata::{
-        backup_recording_metadata, metadata_sidecar_backup_path, metadata_sidecar_path,
-        read_recording_metadata, update_manual_marker_name_in_sidecar, upsert_recording_note,
-        write_recording_metadata, RecordingImportantEventMetadata, RecordingMetadata,
-        RecordingMetadataSnapshot,
+        append_manual_marker, backup_recording_metadata, metadata_sidecar_backup_path,
+        metadata_sidecar_path, read_recording_metadata, update_manual_marker_name_in_sidecar,
+        upsert_recording_note, write_recording_metadata, RecordingImportantEventMetadata,
+        RecordingMetadata, RecordingMetadataSnapshot,
     };
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Barrier, Mutex};
+    use std::sync::Barrier;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn unique_temp_directory() -> PathBuf {
@@ -1216,11 +1213,7 @@ mod tests {
                 player_death_line("9/11/2026 17:52:05.000", "Enemy0")
             ),
         );
-        let mut accumulator = RecordingMetadataAccumulator::default();
-        accumulator.begin_recording_session(0.0);
-        accumulator.record_manual_marker(8.0);
-        persist_recording_metadata_snapshot(&recording_path, &Arc::new(Mutex::new(accumulator)))
-            .unwrap();
+        append_manual_marker(&recording_path, 8.0).unwrap();
 
         let start = Barrier::new(4);
         std::thread::scope(|scope| {
