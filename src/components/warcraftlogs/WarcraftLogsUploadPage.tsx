@@ -274,7 +274,7 @@ export function WarcraftLogsUploadPage() {
     setHasSavedCredentialsForCurrentEmail(status.hasSavedCredentialsForEmail);
   }, []);
 
-  const supersedePassiveAuth = useCallback(() => {
+  const invalidatePendingAuth = useCallback(() => {
     authActionGenerationRef.current += 1;
     setIsAuthStatusLoaded(true);
   }, []);
@@ -459,7 +459,7 @@ export function WarcraftLogsUploadPage() {
     }
 
     const request = resolveGuildRequest();
-    supersedePassiveAuth();
+    invalidatePendingAuth();
     setWclError(null);
     setLoginFeedback(null);
     setIsLoggingIn(true);
@@ -517,7 +517,7 @@ export function WarcraftLogsUploadPage() {
     loadGuilds,
     resolveGuildRequest,
     setWclError,
-    supersedePassiveAuth,
+    invalidatePendingAuth,
   ]);
 
   useEffect(() => {
@@ -561,7 +561,7 @@ export function WarcraftLogsUploadPage() {
     if (isAuthBusy) {
       return;
     }
-    supersedePassiveAuth();
+    invalidatePendingAuth();
     setIsClearingAuth(true);
     try {
       const authStatus = await invoke<WclAuthStatus>("clear_wcl_saved_login");
@@ -586,7 +586,7 @@ export function WarcraftLogsUploadPage() {
     if (isAuthBusy) {
       return;
     }
-    supersedePassiveAuth();
+    invalidatePendingAuth();
     setIsClearingAuth(true);
     try {
       const authStatus = await invoke<WclAuthStatus>("sign_out_wcl");

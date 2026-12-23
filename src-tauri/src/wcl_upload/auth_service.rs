@@ -29,13 +29,13 @@ struct AuthState {
 }
 
 impl AuthState {
-    fn supersede_pending_auth(&mut self) {
+    fn invalidate_pending_auth(&mut self) {
         self.generation += 1;
         self.login_pending = false;
     }
 
     fn begin_login(&mut self) -> u64 {
-        self.supersede_pending_auth();
+        self.invalidate_pending_auth();
         self.login_pending = true;
         self.generation
     }
@@ -66,7 +66,7 @@ impl AuthState {
     ) -> Result<(), UploadError> {
         if self.restore_generation() == Some(generation) {
             let session = result?;
-            self.supersede_pending_auth();
+            self.invalidate_pending_auth();
             self.session = Some(session);
         }
         Ok(())
@@ -189,7 +189,7 @@ impl WclAuthService {
 
     pub(crate) fn sign_out(&self, app_handle: &AppHandle) -> Result<WclAuthStatus, UploadError> {
         let mut state = self.lock_state()?;
-        state.supersede_pending_auth();
+        state.invalidate_pending_auth();
         state.session = None;
         Self::read_status(app_handle, &state, None)
     }
@@ -206,7 +206,7 @@ impl WclAuthService {
 
     pub(crate) fn forget(&self, app_handle: &AppHandle) -> Result<WclAuthStatus, UploadError> {
         let mut state = self.lock_state()?;
-        state.supersede_pending_auth();
+        state.invalidate_pending_auth();
         clear_saved_login(app_handle)?;
         state.session = None;
         Self::read_status(app_handle, &state, None)
@@ -259,7 +259,7 @@ mod tests {
     fn slow_restore_does_not_restore_forgotten_session_or_report_its_error() {
         let mut state = AuthState::default();
         let restore = state.restore_generation().unwrap();
-        state.supersede_pending_auth();
+        state.invalidate_pending_auth();
 
         state.finish_restore(restore, Ok(session("saved"))).unwrap();
         state
@@ -275,7 +275,7 @@ mod tests {
     fn forget_prevents_pending_login_from_saving_credentials() {
         let mut state = AuthState::default();
         let login = state.begin_login();
-        state.supersede_pending_auth();
+        state.invalidate_pending_auth();
 
         assert!(state
             .finish_login(login, || panic!("stale login tried to commit"))
