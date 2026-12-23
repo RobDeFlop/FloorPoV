@@ -45,16 +45,18 @@ pub async fn start_wcl_upload(
         })
         .await?;
     let result = core::start_wcl_upload(
-        app_handle,
+        app_handle.clone(),
         request,
         authenticated.session,
         authenticated.user_name,
     )
     .await;
     if let Err(error) = &result {
-        auth_service
-            .invalidate_if_authentication_failed(error)
-            .map_err(|invalidation_error| invalidation_error.to_string())?;
+        let error = error.clone();
+        run_wcl_auth_task(&app_handle, &auth_service, move |_, auth_service| {
+            auth_service.invalidate_if_authentication_failed(&error)
+        })
+        .await?;
     }
     result
 }
@@ -71,11 +73,19 @@ pub async fn scan_wcl_log(
             auth_service.session_or_restore(app_handle)
         })
         .await?;
-    let result = core::scan_wcl_log(app_handle, log_file_path, region, authenticated.session).await;
+    let result = core::scan_wcl_log(
+        app_handle.clone(),
+        log_file_path,
+        region,
+        authenticated.session,
+    )
+    .await;
     if let Err(error) = &result {
-        auth_service
-            .invalidate_if_authentication_failed(error)
-            .map_err(|invalidation_error| invalidation_error.to_string())?;
+        let error = error.clone();
+        run_wcl_auth_task(&app_handle, &auth_service, move |_, auth_service| {
+            auth_service.invalidate_if_authentication_failed(&error)
+        })
+        .await?;
     }
     result
 }

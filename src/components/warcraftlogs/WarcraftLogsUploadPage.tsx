@@ -128,6 +128,7 @@ export function WarcraftLogsUploadPage() {
   const [guildOptions, setGuildOptions] = useState<WclGuild[]>([]);
   const [selectedGuildId, setSelectedGuildId] = useState("none");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isClearingAuth, setIsClearingAuth] = useState(false);
   const [isLoadingGuilds, setIsLoadingGuilds] = useState(false);
   const [hasAutoLoadedGuilds, setHasAutoLoadedGuilds] = useState(false);
   const [isAuthStatusLoaded, setIsAuthStatusLoaded] = useState(false);
@@ -147,8 +148,9 @@ export function WarcraftLogsUploadPage() {
   } | null>(null);
   const [selectedActivityIds, setSelectedActivityIds] = useState<Set<string>>(new Set());
   const lastAuthStatusEmailRef = useRef("");
+  const authActionGenerationRef = useRef(0);
 
-  const isAuthBusy = isLoggingIn || isLoadingGuilds;
+  const isAuthBusy = isLoggingIn || isClearingAuth || isLoadingGuilds;
 
   const hasLoginInput =
     email.trim().length > 0 &&
@@ -272,16 +274,26 @@ export function WarcraftLogsUploadPage() {
     setHasSavedCredentialsForCurrentEmail(status.hasSavedCredentialsForEmail);
   }, []);
 
+  const supersedePassiveAuth = useCallback(() => {
+    authActionGenerationRef.current += 1;
+    setIsAuthStatusLoaded(true);
+  }, []);
+
   useEffect(() => {
     let mounted = true;
+    const generation = authActionGenerationRef.current;
+    const isCurrent = () => mounted && authActionGenerationRef.current === generation;
 
     const loadAuthState = async () => {
       try {
         let authStatus = await invoke<WclAuthStatus>("get_wcl_auth_status");
+        if (!isCurrent()) {
+          return;
+        }
         if (authStatus.status === "signedOut" && authStatus.hasAnySavedCredentials) {
           authStatus = await invoke<WclAuthStatus>("restore_wcl_session");
         }
-        if (!mounted) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -295,11 +307,11 @@ export function WarcraftLogsUploadPage() {
           setUseSavedLogin(false);
         }
       } catch (error) {
-        if (mounted) {
+        if (isCurrent()) {
           setWclError(getErrorMessage(error));
         }
       } finally {
-        if (mounted) {
+        if (isCurrent()) {
           setIsAuthStatusLoaded(true);
         }
       }
@@ -313,7 +325,7 @@ export function WarcraftLogsUploadPage() {
   }, [applyAuthStatus, setWclError]);
 
   useEffect(() => {
-    if (!isAuthStatusLoaded) {
+    if (!isAuthStatusLoaded || isAuthBusy) {
       return;
     }
 
@@ -331,10 +343,11 @@ export function WarcraftLogsUploadPage() {
     }
 
     let mounted = true;
+    const generation = authActionGenerationRef.current;
     const syncAuthStatus = async () => {
       try {
         const status = await refreshAuthStatus(trimmedEmail);
-        if (!mounted) {
+        if (!mounted || authActionGenerationRef.current !== generation) {
           return;
         }
 
@@ -353,7 +366,7 @@ export function WarcraftLogsUploadPage() {
     return () => {
       mounted = false;
     };
-  }, [applyAuthStatus, email, isAuthStatusLoaded, refreshAuthStatus, useSavedLogin]);
+  }, [applyAuthStatus, email, isAuthBusy, isAuthStatusLoaded, refreshAuthStatus, useSavedLogin]);
 
   const canStartUpload =
     !isUploading &&
@@ -446,6 +459,7 @@ export function WarcraftLogsUploadPage() {
     }
 
     const request = resolveGuildRequest();
+    supersedePassiveAuth();
     setWclError(null);
     setLoginFeedback(null);
     setIsLoggingIn(true);
@@ -503,6 +517,7 @@ export function WarcraftLogsUploadPage() {
     loadGuilds,
     resolveGuildRequest,
     setWclError,
+    supersedePassiveAuth,
   ]);
 
   useEffect(() => {
@@ -543,6 +558,11 @@ export function WarcraftLogsUploadPage() {
   }, [guildOptions, selectedGuildId]);
 
   const handleClearSavedLogin = async () => {
+    if (isAuthBusy) {
+      return;
+    }
+    supersedePassiveAuth();
+    setIsClearingAuth(true);
     try {
       const authStatus = await invoke<WclAuthStatus>("clear_wcl_saved_login");
       applyAuthStatus(authStatus);
@@ -557,10 +577,17 @@ export function WarcraftLogsUploadPage() {
       setPassword("");
     } catch (error) {
       setWclError(getErrorMessage(error));
+    } finally {
+      setIsClearingAuth(false);
     }
   };
 
   const handleSignOut = async () => {
+    if (isAuthBusy) {
+      return;
+    }
+    supersedePassiveAuth();
+    setIsClearingAuth(true);
     try {
       const authStatus = await invoke<WclAuthStatus>("sign_out_wcl");
       applyAuthStatus(authStatus);
@@ -571,6 +598,8 @@ export function WarcraftLogsUploadPage() {
       setPassword("");
     } catch (error) {
       setWclError(getErrorMessage(error));
+    } finally {
+      setIsClearingAuth(false);
     }
   };
 
