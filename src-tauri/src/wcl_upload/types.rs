@@ -185,10 +185,11 @@ pub(crate) struct ActiveUpload {
 }
 
 pub(crate) struct ActiveLiveUpload {
-    pub stop_requested: Arc<AtomicBool>,
-    pub completion: tokio::sync::watch::Receiver<bool>,
-    pub report_url: Option<String>,
-    pub report_code: Option<String>,
+    pub(crate) stop_requested: Arc<AtomicBool>,
+    pub(crate) completion: tokio::sync::watch::Receiver<bool>,
+    pub(crate) is_running: bool,
+    pub(crate) report_url: Option<String>,
+    pub(crate) report_code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -358,7 +359,6 @@ pub(crate) struct UploadSessionParams {
 }
 
 pub(crate) struct LiveUploadRuntime {
-    pub session: crate::wcl_upload::core::PublicWclSession,
     pub parser: crate::wcl_upload::core::PublicParserBridge,
     pub parser_version: u32,
     pub report_code: Option<String>,
@@ -369,10 +369,9 @@ pub(crate) struct LiveUploadRuntime {
     pub file_name: String,
     pub log_path: PathBuf,
     pub file_offset: u64,
-    pub buffered_lines: Vec<String>,
     pub last_flush_at: Instant,
     pub total_uploaded_lines: u64,
-    pub initial_file_length: u64,
+    pub initial_complete_end_offset: u64,
     pub include_existing_contents: bool,
     pub reported_existing_contents: bool,
 }
