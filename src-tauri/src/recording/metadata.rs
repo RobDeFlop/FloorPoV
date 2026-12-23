@@ -385,15 +385,6 @@ pub(crate) fn write_recording_metadata(
         )
     })?;
 
-    if sidecar_path.exists() {
-        std::fs::remove_file(&sidecar_path).map_err(|error| {
-            format!(
-                "Failed to replace existing recording metadata '{}': {error}",
-                sidecar_path.display()
-            )
-        })?;
-    }
-
     if let Err(error) = std::fs::rename(&temp_path, &sidecar_path) {
         let cleanup_error = std::fs::remove_file(&temp_path).err();
         if let Some(cleanup_error) = cleanup_error {
@@ -815,6 +806,40 @@ mod tests {
         std::fs::remove_file(&recording_path).expect("Failed to remove test recording file");
         std::fs::remove_dir_all(&temp_directory)
             .expect("Failed to remove temporary metadata test directory");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn write_recording_metadata_keeps_the_sidecar_when_replacement_fails() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let temp_directory = unique_temp_directory();
+        let recording_path = temp_directory.join("capture.mp4");
+        let mut metadata = RecordingMetadata::new(&recording_path);
+        let sidecar_path = write_recording_metadata(&recording_path, &metadata)
+            .expect("Expected original metadata write to succeed");
+        let original = std::fs::read(&sidecar_path).expect("Expected original metadata");
+        let destination_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&sidecar_path)
+            .expect("Failed to lock the metadata sidecar");
+
+        metadata.key_level = Some(12);
+        assert!(write_recording_metadata(&recording_path, &metadata).is_err());
+        drop(destination_lock);
+        assert_eq!(std::fs::read(&sidecar_path).unwrap(), original);
+        assert_eq!(std::fs::read_dir(&temp_directory).unwrap().count(), 1);
+
+        write_recording_metadata(&recording_path, &metadata).unwrap();
+        assert_eq!(
+            read_recording_metadata(&recording_path)
+                .unwrap()
+                .unwrap()
+                .key_level,
+            Some(12)
+        );
+        std::fs::remove_dir_all(&temp_directory).unwrap();
     }
 
     #[test]

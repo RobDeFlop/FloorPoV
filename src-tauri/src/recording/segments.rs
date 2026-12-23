@@ -65,45 +65,13 @@ fn write_concat_file(
     Ok(concat_path)
 }
 
-fn move_segment_to_final_output(segment_path: &Path, output_path: &str) -> Result<(), String> {
-    let output = PathBuf::from(output_path);
-
-    if output.exists() {
-        fs::remove_file(&output)
-            .map_err(|error| format!("Failed to replace existing output recording: {error}"))?;
-    }
-
-    match fs::rename(segment_path, &output) {
-        Ok(()) => Ok(()),
-        Err(rename_error) => {
-            fs::copy(segment_path, &output).map_err(|copy_error| {
-                format!(
-                    "Failed to move final segment into output recording. rename error: {rename_error}; copy error: {copy_error}"
-                )
-            })?;
-            fs::remove_file(segment_path).map_err(|remove_error| {
-                format!("Failed to remove copied segment file after fallback copy: {remove_error}")
-            })?;
-            Ok(())
-        }
-    }
-}
-
-fn finalize_with_exact_segments(
+fn concat_segments(
     ffmpeg_binary_path: &Path,
     segment_workspace: &Path,
     segment_paths: &[PathBuf],
     segment_durations: &[Duration],
-    output_path: &str,
+    output_path: &Path,
 ) -> Result<(), String> {
-    if segment_paths.is_empty() {
-        return Err("No recording segments were produced".to_string());
-    }
-
-    if segment_paths.len() == 1 {
-        return move_segment_to_final_output(&segment_paths[0], output_path);
-    }
-
     let concat_path = write_concat_file(segment_workspace, segment_paths, segment_durations)?;
 
     let mut command = Command::new(ffmpeg_binary_path);
@@ -142,14 +110,48 @@ fn finalize_and_verify(
     segment_durations: &[Duration],
     output_path: &str,
 ) -> Result<(), String> {
-    finalize_with_exact_segments(
+    // The workspace is on the output filesystem, so publishing needs only one rename.
+    let staged_path = segment_workspace.join("finalized.mp4");
+    let result = stage_segmented_recording(
         ffmpeg_binary_path,
         segment_workspace,
         segment_paths,
         segment_durations,
-        output_path,
-    )?;
-    remux_to_library_mp4(ffmpeg_binary_path, Path::new(output_path))
+        &staged_path,
+    )
+    .and_then(|()| replace_video(&staged_path, Path::new(output_path)));
+    if result.is_err() {
+        remove_temporary_video(&staged_path);
+    }
+    result
+}
+
+fn stage_segmented_recording(
+    ffmpeg_binary_path: &Path,
+    segment_workspace: &Path,
+    segment_paths: &[PathBuf],
+    segment_durations: &[Duration],
+    staged_path: &Path,
+) -> Result<(), String> {
+    match segment_paths {
+        [] => Err("No recording segments were produced".to_string()),
+        [segment_path] if super::mp4::probe_mp4(segment_path).is_library_ready() => {
+            fs::copy(segment_path, staged_path)
+                .map_err(|error| format!("Failed to stage recording segment: {error}"))?;
+            Ok(())
+        }
+        [segment_path] => write_remuxed_video(ffmpeg_binary_path, segment_path, staged_path),
+        _ => {
+            concat_segments(
+                ffmpeg_binary_path,
+                segment_workspace,
+                segment_paths,
+                segment_durations,
+                staged_path,
+            )?;
+            remux_to_library_mp4(ffmpeg_binary_path, staged_path)
+        }
+    }
 }
 
 pub(crate) fn remux_to_library_mp4(
@@ -181,6 +183,19 @@ pub(crate) fn remux_to_library_mp4(
         })?;
     }
 
+    let result = write_remuxed_video(ffmpeg_binary_path, output_path, &temp_path)
+        .and_then(|()| replace_video(&temp_path, output_path));
+    if result.is_err() {
+        remove_temporary_video(&temp_path);
+    }
+    result
+}
+
+fn write_remuxed_video(
+    ffmpeg_binary_path: &Path,
+    input_path: &Path,
+    temp_path: &Path,
+) -> Result<(), String> {
     let mut command = Command::new(ffmpeg_binary_path);
     #[cfg(target_os = "windows")]
     command.creation_flags(CREATE_NO_WINDOW);
@@ -190,48 +205,33 @@ pub(crate) fn remux_to_library_mp4(
         .arg("error")
         .arg("-y")
         .arg("-i")
-        .arg(output_path)
+        .arg(input_path)
         .arg("-c")
         .arg("copy")
         .arg("-movflags")
         .arg(super::mp4::LIBRARY_MOVFLAGS)
-        .arg(&temp_path)
+        .arg(temp_path)
         .status()
         .map_err(|error| format!("Failed to start FFmpeg remux process: {error}"))?;
 
     if !status.success() {
-        remove_temp_remux_file(&temp_path);
         return Err(format!("FFmpeg remux process failed with status: {status}"));
     }
 
-    let remuxed = super::mp4::probe_mp4(&temp_path);
-    if !remuxed.is_library_ready() {
-        remove_temp_remux_file(&temp_path);
+    if !super::mp4::probe_mp4(temp_path).is_library_ready() {
         return Err("Remuxed recording is missing a duration-bearing MP4 movie header".to_string());
     }
+    Ok(())
+}
 
-    if output_path.exists() {
-        fs::remove_file(output_path).map_err(|error| {
-            remove_temp_remux_file(&temp_path);
-            format!("Failed to replace live recording with remuxed library file: {error}")
-        })?;
-    }
-
-    match fs::rename(&temp_path, output_path) {
-        Ok(()) => Ok(()),
-        Err(rename_error) => {
-            fs::copy(&temp_path, output_path).map_err(|copy_error| {
-                remove_temp_remux_file(&temp_path);
-                format!(
-                    "Failed to move remuxed library file into place. rename error: {rename_error}; copy error: {copy_error}"
-                )
-            })?;
-            fs::remove_file(&temp_path).map_err(|remove_error| {
-                format!("Failed to remove remux temp file after fallback copy: {remove_error}")
-            })?;
-            Ok(())
-        }
-    }
+fn replace_video(staged_path: &Path, output_path: &Path) -> Result<(), String> {
+    fs::rename(staged_path, output_path).map_err(|error| {
+        format!(
+            "Failed to replace recording '{}' with '{}': {error}",
+            output_path.display(),
+            staged_path.display()
+        )
+    })
 }
 
 fn collect_non_empty_segments(
@@ -445,12 +445,14 @@ pub(crate) fn finalize_segmented_recording(
     ))
 }
 
-fn remove_temp_remux_file(temp_path: &Path) {
+fn remove_temporary_video(temp_path: &Path) {
     if let Err(error) = fs::remove_file(temp_path) {
-        tracing::warn!(
-            temp_path = %temp_path.display(),
-            "Failed to remove remux temp file: {error}"
-        );
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(
+                temp_path = %temp_path.display(),
+                "Failed to remove temporary video: {error}"
+            );
+        }
     }
 }
 
@@ -460,5 +462,60 @@ pub(crate) fn cleanup_segment_workspace(segment_workspace: &Path) {
             segment_workspace = %segment_workspace.display(),
             "Failed to remove recording segment workspace: {error}"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TestRecordingDirectory(PathBuf);
+
+    impl TestRecordingDirectory {
+        fn new() -> Self {
+            let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            let directory = std::env::temp_dir().join(format!(
+                "floorpov_video_test_{}_{}",
+                std::process::id(),
+                timestamp.as_nanos()
+            ));
+            fs::create_dir(&directory).unwrap();
+            Self(directory)
+        }
+    }
+
+    impl Drop for TestRecordingDirectory {
+        fn drop(&mut self) {
+            if let Err(error) = fs::remove_dir_all(&self.0) {
+                eprintln!("Failed to remove test directory: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn finalize_and_verify_keeps_existing_video_when_segment_remux_fails() {
+        let directory = TestRecordingDirectory::new();
+        let output = directory.0.join("capture.mp4");
+        let output_path = output.to_str().unwrap();
+        let workspace = create_segment_workspace(output_path).unwrap();
+        let segment = build_segment_output_path(&workspace, 0);
+        let fragmented_mp4 = b"\x00\x00\x00\x08moof";
+        fs::write(&segment, fragmented_mp4).unwrap();
+        fs::write(&output, b"existing recording").unwrap();
+
+        let error = finalize_and_verify(
+            &directory.0.join("missing-ffmpeg.exe"),
+            &workspace,
+            std::slice::from_ref(&segment),
+            &[Duration::from_secs(1)],
+            output_path,
+        )
+        .unwrap_err();
+
+        assert!(error.contains("Failed to start FFmpeg remux process"));
+        assert_eq!(fs::read(&output).unwrap(), b"existing recording");
+        assert_eq!(fs::read(&segment).unwrap(), fragmented_mp4);
+        assert!(!workspace.join("finalized.mp4").exists());
     }
 }
