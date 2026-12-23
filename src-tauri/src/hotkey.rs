@@ -20,27 +20,20 @@ pub async fn register_marker_hotkey(app_handle: AppHandle, hotkey: String) -> Re
         }
     }
 
-    let app_handle_clone = app_handle.clone();
-    let hotkey_str = hotkey.as_str();
-
     app_handle
         .global_shortcut()
-        .register(hotkey_str)
-        .map_err(|e| format!("Failed to register hotkey '{}': {}. This key might already be in use by another application.", hotkey, e))?;
-
-    app_handle
-        .global_shortcut()
-        .on_shortcut(hotkey_str, move |_app, _shortcut, event| {
+        .on_shortcut(hotkey.as_str(), |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
-                let handle = app_handle_clone.clone();
+                let handle = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let _ = crate::combat_log::watch::emit_manual_marker(handle).await;
                 });
             }
         })
-        .map_err(|e| {
-            let _ = app_handle.global_shortcut().unregister(hotkey_str);
-            format!("Failed to set hotkey handler: {}", e)
+        .map_err(|error| {
+            format!(
+                "Failed to register hotkey '{hotkey}': {error}. This key might already be in use by another application."
+            )
         })?;
 
     *current = Some(hotkey);
