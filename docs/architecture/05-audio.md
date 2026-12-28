@@ -4,7 +4,7 @@ Audio is optional and independent of the video target. Selecting a game window d
 restrict desktop loopback to that game. The frontend defaults to audio off with `wow` as
 the selected mode. There is no separate microphone track in this pipeline.
 
-## One source per segment
+## Default recorder
 
 [Audio selection](../../src-tauri/src/recording/audio_pipeline.rs) chooses WASAPI process
 loopback for a WoW PID (`wow.exe` or `wowclassic.exe`) or the default render device for
@@ -18,13 +18,17 @@ audio threads and local socket for each segment:
 
 ```text
 WASAPI capture → bounded queue → TCP writer → FFmpeg on loopback
-                 256 chunks                   input 0: stereo PCM
-                                              input 1: video
+                 256 chunks                   input 1: stereo PCM
+                                              input 0: video
 ```
 
 [model.rs](../../src-tauri/src/recording/model.rs) defines 960 frames per chunk at
 48 kHz, signed 16-bit stereo. Each full chunk represents 20 ms. FFmpeg maps one video
 stream and one AAC track at 192 kb/s. Without audio it uses `-an`.
+
+The opt-in [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs)
+keeps a separate AAC stream across window and black segments. It aligns both tracks to
+the same stop time. Interrupted sessions can leave untrimmed tracks in the workspace.
 
 ## Where sync can change
 

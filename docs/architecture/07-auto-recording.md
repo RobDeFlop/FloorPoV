@@ -9,12 +9,13 @@ identifies the activity that owns an automatic recording. These are not capture 
 [resolveAutoRecordTriggerAction](../../src/utils/auto-record-policy.ts) returns an action.
 [RecordingContext](../../src/contexts/RecordingContext.tsx) owns timers, the pending mode
 and the actual start and stop calls. With auto-recording disabled both edges are ignored.
-With it enabled, the order matters:
+During startup the context cancels a pending automatic start on a matching end and
+ignores other triggers. Otherwise it applies the following rules:
 
 | Condition | Result |
 | --- | --- |
 | Raid start during a pending raid stop | Cancel the timer and keep the recording. |
-| Operation in flight | Queue a non-raid start; ignore other triggers. |
+| Stop in flight | Queue a non-raid start; ignore other triggers. |
 | Idle, start | Start an automatic recording for that mode. |
 | Stable manual recording | Leave it alone. |
 | Automatic recording, another start | Ignore a raid start; otherwise queue the new mode and request stop. |

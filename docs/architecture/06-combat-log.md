@@ -27,8 +27,9 @@ associate a death with the last damage to that target.
 | `combat-event` | Recording and marker contexts | Live display during recording, also used by manual markers |
 | `.meta.json` snapshot | [Library and analysis](08-playback.md) | Saved by Rust independently of UI event delivery |
 
-When a watch is available, `set_combat_watch_recording_output` binds it to the provisional
-MP4 path. It ignores a stale path or a session already stopping. The session inherits
+At media start, `attach_recording` binds an available watch to the provisional MP4 path,
+media origin and stop cutoff. A later `set_combat_watch_recording_output` call ignores
+a stale path or a session already stopping. The session inherits
 current context. Event times use log-clock differences where
 possible, with recording-relative elapsed time as fallback. The starting anchor prefers
 encounter, then challenge, then PvP. High-volume events have a live persistence cap;

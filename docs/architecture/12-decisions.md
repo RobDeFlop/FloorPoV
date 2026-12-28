@@ -12,10 +12,12 @@ an entry and link the replacement.
 | --- | --- | --- |
 | D-01 | Quit waits for recording completion instead of treating a stop request as a save. Quitting can take longer and a save error keeps the app open. | [Close flow](02-desktop.md), [#62](https://github.com/RobDeFlop/FloorPoV/pull/62) |
 | D-02 | Limit automatic cleanup to stamped recordings rather than every listed MP4. This protects unrelated and legacy videos but the quota cannot bound total disk usage. | [Retention](09-storage.md), [#64](https://github.com/RobDeFlop/FloorPoV/pull/64) |
-| D-03 | Keep source segments after partial recovery or a failed publish. This uses additional space so the remaining footage is available for recovery. | [finalize_segmented_recording](../../src-tauri/src/recording/segments.rs), [#64](https://github.com/RobDeFlop/FloorPoV/pull/64) |
+| D-03 | Keep source segments after partial recovery or a failed publish. This uses additional space so the remaining footage is available for recovery. | [publish_segments](../../src-tauri/src/recording/segments.rs), [#64](https://github.com/RobDeFlop/FloorPoV/pull/64) |
 | D-04 | Run the Warcraft Logs parser in a restricted Node process. The app must ship a compatible runtime rather than rely on the user's PATH. | [Parser boundary](10-warcraft-logs.md), [#63](https://github.com/RobDeFlop/FloorPoV/pull/63) |
 | D-05 | Explicit live stop attempts a final drain instead of cancelling the current upload. The reply confirms stop, not successful delivery. | [Live report](10-warcraft-logs.md), [#65](https://github.com/RobDeFlop/FloorPoV/pull/65) |
 | D-06 | Preserve manual recordings during normal automatic triggers. A raid repull during grace continues one video; a new key splits an automatic session. | [Policy tests](../../src/utils/auto-record-policy.test.ts) |
+| D-07 | Require reselection for stale windows. Never capture the desktop as a substitute. This resolves Q-02. | [Video capture](04-video.md), [#69](https://github.com/RobDeFlop/FloorPoV/pull/69) |
+| D-08 | Reserve successful finalization for complete saves. A playable partial MP4 must not trigger automatic deletion. | [Session](03-recording.md) |
 
 ## Questions for the owner
 
@@ -23,10 +25,6 @@ an entry and link the replacement.
   capture immediately, or should the user get an idle recorder until a later trigger?
   [The current slot](07-auto-recording.md) can restart capture. Ignoring the trigger
   instead could miss the next activity.
-- **Q-02. Window privacy:** Is the existing warning sufficient before continuing with
-  [region capture](04-video.md) when exclusive capture fails? Staying black avoids
-  recording other windows but loses game footage. No behavior change is proposed as
-  part of this source review.
 
 ## Needs evidence
 

@@ -33,8 +33,8 @@ A retry can therefore matter even with the same path. See
 
 [app_close.rs](../../src-tauri/src/app_close.rs) intercepts main-window close. Hiding
 leaves capture running. Tray Quit requests an exit even if a hide is in progress.
-The quit path blocks new starts, asks before stopping active capture and waits for an
-already pending save without asking again. Cancellation releases the start gate. A
+The quit path blocks new starts, cancels pending startup and asks before stopping
+active capture. It waits for a pending save without asking again. Cancellation releases the start gate. A
 [save error](03-recording.md) keeps the app open.
 
 Run the [Windows lifecycle checks](../windows-window-lifecycle.md) for changes to

@@ -38,8 +38,9 @@ remuxes monitor fragments and assembles window segments. Joining uses wall-clock
 durations to align segment boundaries. Ownership stamping is separate from media
 validity. A failed stamp can leave playable footage outside the automatic quota.
 
-A complete segmented save cleans up its workspace. Partial recovery can return success
-**and keep the inputs**. A failed publication also leaves the workspace. Check the logged
+A complete segmented save cleans up its workspace. Partial recovery can produce a
+playable MP4 but reports an incomplete save. Both partial recovery and failed publication
+retain the workspace, which can include private, untrimmed tracks. Check the logged
 path before removing anything. [Metadata naming](../../src-tauri/src/recording/metadata.rs)
 can use the zone and key level to rename a finalized MP4 and its `.meta.json` sidecar.
 Use the [finalization event](03-recording.md) for the resulting path.

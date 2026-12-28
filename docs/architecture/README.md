@@ -21,7 +21,7 @@ what can fail and where to verify it. Source paths are relative to the repositor
 
 ## What the pages establish
 
-The initial source review covers `2e9458d` (0.2.3). The pages describe the checked-in
+The recording pages cover `1407394` (0.2.4). The pages describe the checked-in
 implementation, not a future recording backend or a record of tests run on a particular GPU.
 Update the affected pages with the code. Cite a symbol or focused test for behavior and a
 [trial report](../spikes/README.md) for results that depend on a machine or service.
