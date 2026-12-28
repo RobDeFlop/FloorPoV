@@ -393,6 +393,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         const recordingSettings: RecordingCommandSettings = {
           video_quality: settings.videoQuality,
           frame_rate: settings.frameRate,
+          enable_direct_gpu_capture: settings.enableDirectGpuCapture,
           bitrate: bitrateSettings.bitrate,
           video_encoder_preference: settings.videoEncoderPreference,
           capture_source: settings.captureSource,
@@ -462,6 +463,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       settings.captureWindowTitle,
       settings.captureWindowIdentity,
       settings.videoEncoderPreference,
+      settings.enableDirectGpuCapture,
       settings.enableRecordingDiagnostics,
       settings.enableSystemAudio,
       settings.audioCaptureMode,

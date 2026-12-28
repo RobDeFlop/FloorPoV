@@ -12,6 +12,7 @@ export interface RecordingSettings {
   videoQuality: VideoQuality;
   videoEncoderPreference: VideoEncoderPreference;
   frameRate: FrameRate;
+  enableDirectGpuCapture: boolean;
   captureSource: CaptureSource;
   captureWindowHwnd: string;
   captureWindowTitle: string;
@@ -35,6 +36,7 @@ export const DEFAULT_SETTINGS: RecordingSettings = {
   videoQuality: 'high',
   videoEncoderPreference: 'auto',
   frameRate: 30,
+  enableDirectGpuCapture: false,
   captureSource: 'monitor',
   captureWindowHwnd: '',
   captureWindowTitle: '',

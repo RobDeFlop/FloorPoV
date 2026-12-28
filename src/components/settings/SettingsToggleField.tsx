@@ -4,6 +4,7 @@ interface SettingsToggleFieldProps {
   onChange: (checked: boolean) => void;
   label: string;
   description?: string;
+  experimental?: boolean;
 }
 
 export function SettingsToggleField({
@@ -12,11 +13,14 @@ export function SettingsToggleField({
   onChange,
   label,
   description,
+  experimental = false,
 }: SettingsToggleFieldProps) {
   return (
     <label
       htmlFor={id}
-      className="flex cursor-pointer items-start gap-3 rounded-sm border border-white/20 bg-black/20 px-3 py-2.5 text-neutral-200"
+      className={`flex cursor-pointer items-start gap-3 rounded-sm border bg-black/20 px-3 py-2.5 text-neutral-200 ${
+        experimental ? "border-amber-300/60" : "border-white/20"
+      }`}
     >
       <input
         id={id}

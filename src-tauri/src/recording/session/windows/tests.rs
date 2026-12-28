@@ -90,6 +90,7 @@ fn setup(
         video_encoder_preference: preference.into(),
         video_quality: request.quality.clone(),
         frame_rate: rate,
+        enable_direct_gpu_capture: false,
         bitrate: 12000000,
         enable_system_audio: false,
         audio_capture_mode: "wow".into(),
@@ -114,6 +115,26 @@ async fn stop(state: &SharedRecordingState) -> Result<(), RecordingSaveError> {
         panic!("Capture already exited");
     };
     recording::save_before_window_quit(state, completion).await
+}
+
+#[test]
+fn direct_gpu_capture_preference_applies_only_without_a_wgc_override() {
+    assert_eq!(Transport::requested(None, false), Transport::Baseline);
+    assert_eq!(Transport::requested(None, true), Transport::Direct);
+    for (value, expected) in [
+        ("baseline", Transport::Baseline),
+        ("direct", Transport::Direct),
+        ("direct2x", Transport::Direct2x),
+        ("invalid", Transport::Baseline),
+        ("", Transport::Baseline),
+    ] {
+        for enabled in [false, true] {
+            assert_eq!(
+                Transport::requested(Some(value.as_ref()), enabled),
+                expected
+            );
+        }
+    }
 }
 
 #[test]
@@ -174,9 +195,9 @@ fn windows_process_failures_are_bounded_and_never_substitute_a_screen() {
                 selected.identity = Some("stale".into());
             }
             let trial = if case == "device" {
-                Transport::requested(Some("direct2x"))
+                Transport::requested(Some("direct2x".as_ref()), false)
             } else {
-                Transport::requested(Some("invalid"))
+                Transport::requested(Some("invalid".as_ref()), false)
             };
             let (request, recorder) = setup(dir, &selected, &binary, preference, trial, 60);
             let pending = tauri::async_runtime::spawn(start(

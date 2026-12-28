@@ -84,7 +84,10 @@ pub(in crate::recording) async fn start_windows_recording(
         max_bytes,
         unattended: settings.unattended,
     };
-    let requested = Transport::requested(std::env::var("FLOORPOV_WGC").ok().as_deref());
+    let requested = Transport::requested(
+        std::env::var_os("FLOORPOV_WGC").as_deref(),
+        settings.enable_direct_gpu_capture,
+    );
     let recorder = WindowsRecorder {
         binary: binary.clone(),
         settings,

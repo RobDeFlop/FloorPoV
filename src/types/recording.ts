@@ -39,6 +39,7 @@ export interface RecordingInfo {
 export interface RecordingCommandSettings {
   video_quality: string;
   frame_rate: number;
+  enable_direct_gpu_capture: boolean;
   bitrate: number;
   video_encoder_preference: string;
   capture_source: string;

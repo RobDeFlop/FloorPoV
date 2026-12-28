@@ -94,6 +94,7 @@ const FIELD_IDS = {
   videoQuality: "settings-video-quality",
   videoEncoderPreference: "settings-video-encoder-preference",
   frameRate: "settings-frame-rate",
+  enableDirectGpuCapture: "settings-enable-direct-gpu-capture",
   captureSource: "settings-capture-source",
   captureWindow: "settings-capture-window",
   outputFolder: "settings-output-folder",
@@ -577,7 +578,7 @@ export function Settings({
 
       <fieldset
         disabled={isRecording || isSaving}
-        className="m-0 flex min-h-0 flex-1 flex-col border-0 p-0"
+        className="m-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0"
         aria-label="Recording settings"
       >
         <PageHeader
@@ -744,7 +745,18 @@ export function Settings({
                 <p className="mt-1 text-xs text-neutral-400">Sets your target capture FPS.</p>
               </div>
 
-
+              <div className="col-span-full">
+                <SettingsToggleField
+                  id={FIELD_IDS.enableDirectGpuCapture}
+                  checked={formData.enableDirectGpuCapture}
+                  onChange={(checked) => {
+                    setFormData({ ...formData, enableDirectGpuCapture: checked });
+                  }}
+                  label="Direct GPU capture (experimental)"
+                  description="Try direct capture for windows on supported NVIDIA systems with Auto or NVENC. Otherwise, use standard capture."
+                  experimental
+                />
+              </div>
             </div>
           </SettingsSection>
 

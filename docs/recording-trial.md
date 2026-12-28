@@ -4,7 +4,11 @@ Both trials are off by default. On the test PC the clocked recorder saved a comp
 
 ## Run or reset the trial
 
-Quit FloorPoV, including its tray process. From the repository root in Windows PowerShell, run:
+In **Settings > Recording > Video**, check **Direct GPU capture (experimental)** and click **Save changes**. The checkbox is off by default. No settings migration is needed.
+
+When `FLOORPOV_WGC` is unset, FloorPoV uses the saved setting at the next manual or automatic recording start. If checked, FloorPoV requests Direct at the selected 30 or 60 fps for eligible windows. Otherwise it uses baseline capture. The checkbox does not enable Direct 2× or the clocked recorder.
+
+To test the clocked recorder separately, quit FloorPoV, including its tray process. From the repository root in Windows PowerShell, run:
 
 ```powershell
 .\scripts\fetch-ffmpeg.ps1 -Clocked  # once per pinned version
@@ -13,19 +17,20 @@ $env:FLOORPOV_WGC = 'baseline'       # independently choose 'direct' or 'direct2
 bun run tauri dev
 ```
 
-`FLOORPOV_RECORDER=clocked` selects the new writer only for window capture. Other values, including an unset variable, use the default recorder. Display capture and normal file tools keep the bundled FFmpeg 8.1. The trial uses the separate `build/ffmpeg-clocked.json` pin. The download checks the archive and executable hashes. Each clocked start verifies the executable again and holds it open through publication. A missing or mismatched file blocks that start instead of silently switching recorders.
+`FLOORPOV_RECORDER=clocked` selects the new writer only for window capture. Other values, including an unset variable, use the default recorder. Display capture and normal file tools keep the bundled FFmpeg 8.1. The trial uses the separate `build/ffmpeg-clocked.json` pin. The download checks the archive and executable hashes. Each clocked start verifies the executable again and holds it open through publication. A missing or mismatched file blocks that start instead of silently switching recorders. The optional executable can stay in `%LOCALAPPDATA%\FloorPoV\recording-trial` or be removed while FloorPoV is closed.
 
-To reset, quit FloorPoV completely, then run this before relaunching:
+To reset both trials, clear **Direct GPU capture (experimental)** and click **Save changes**. If you set environment overrides, quit FloorPoV completely, then run this in the same PowerShell session before relaunching:
 
 ```powershell
 Remove-Item Env:FLOORPOV_RECORDER, Env:FLOORPOV_WGC -ErrorAction SilentlyContinue
 ```
 
-To test just GPU-direct capture with the default writer, set only `FLOORPOV_WGC`. No settings migration is needed. The optional executable can stay in `%LOCALAPPDATA%\FloorPoV\recording-trial` or be removed while FloorPoV is closed.
+To test a capture mode with the default writer, set only `FLOORPOV_WGC`. Any explicit value overrides the checkbox, even an empty or invalid value. Removing `FLOORPOV_WGC` restores the saved preference.
 
-| Value | Eligible window input | Saved rate |
+| `FLOORPOV_WGC` | Eligible window input | Saved rate |
 | --- | --- | --- |
-| `baseline`, unset or invalid | WGC, CPU download and conversion, cap 30/60 | 30/60 |
+| Unset | Direct if saved on, baseline if saved off, cap 30/60 | 30/60 |
+| `baseline`, empty or invalid | WGC, CPU download and conversion, cap 30/60 | 30/60 |
 | `direct` | WGC D3D11 to H.264 NVENC, cap 30/60 | 30/60 |
 | `direct2x` | Same direct path, cap 60/120 | 30/60 |
 

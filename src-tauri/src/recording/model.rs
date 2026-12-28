@@ -58,10 +58,14 @@ pub(super) enum Transport {
 }
 
 impl Transport {
-    pub(super) fn requested(value: Option<&str>) -> Self {
-        match value {
-            Some("direct") => Self::Direct,
-            Some("direct2x") => Self::Direct2x,
+    pub(super) fn requested(
+        wgc_override: Option<&std::ffi::OsStr>,
+        enable_direct_gpu_capture: bool,
+    ) -> Self {
+        match wgc_override {
+            None if enable_direct_gpu_capture => Self::Direct,
+            Some(value) if value == "direct" => Self::Direct,
+            Some(value) if value == "direct2x" => Self::Direct2x,
             _ => Self::Baseline,
         }
     }
