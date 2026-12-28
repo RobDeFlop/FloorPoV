@@ -1,0 +1,44 @@
+# 07. Auto-recording
+
+Rust identifies [activity boundaries](06-combat-log.md). React decides whether a trigger
+should change the recording. A recording's **origin** is manual or automatic; its **mode**
+identifies the activity that owns an automatic recording. These are not capture sources.
+
+## Trigger rules
+
+[resolveAutoRecordTriggerAction](../../src/utils/auto-record-policy.ts) returns an action.
+[RecordingContext](../../src/contexts/RecordingContext.tsx) owns timers, the pending mode
+and the actual start and stop calls. With auto-recording disabled both edges are ignored.
+With it enabled, the order matters:
+
+| Condition | Result |
+| --- | --- |
+| Raid start during a pending raid stop | Cancel the timer and keep the recording. |
+| Operation in flight | Queue a non-raid start; ignore other triggers. |
+| Idle, start | Start an automatic recording for that mode. |
+| Stable manual recording | Leave it alone. |
+| Automatic recording, another start | Ignore a raid start; otherwise queue the new mode and request stop. |
+| Automatic recording, matching end | Schedule one stop after five seconds. Ignore unrelated or repeated ends. |
+
+The grace timer rechecks that recording is active, automatic and not busy. A separate
+three-second poll checks whether WoW is running. Two consecutive missing checks can stop
+an automatic session when no operation is underway. A positive check resets the count.
+
+## Ordering cases to preserve or decide explicitly
+
+There is one pending start slot, not a queue of all triggers. A later eligible start
+replaces the pending mode. A rejected stop command throws before consuming the slot.
+An event timeout, by contrast, still clears UI recording state and reaches the queued
+start check. That check requires auto-recording enabled and an idle UI; Rust can still
+reject the start. Start completion does not drain the slot.
+
+A manual stop clears the slot before awaiting the backend, so a new non-raid start
+during that wait can repopulate it. See [open questions](12-decisions.md).
+
+For an automatic raid stop, the context compares elapsed wall time with the configured
+minimum. A manual stop bypasses discard. The delete attempt requires a finalized event
+but uses the path captured before stop. The [final path](03-recording.md) can differ;
+check which naming rules apply before changing this behavior.
+
+Run `bun test src/utils/auto-record-policy.test.ts` for the decision table. Test delayed
+stop events separately: a pure policy test does not exercise timers or Tauri delivery.

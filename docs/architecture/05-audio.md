@@ -1,0 +1,44 @@
+# 05. Audio pipeline
+
+Audio is optional and independent of the video target. Selecting a game window does not
+restrict desktop loopback to that game. The frontend defaults to audio off with `wow` as
+the selected mode. There is no separate microphone track in this pipeline.
+
+## One source per segment
+
+[Audio selection](../../src-tauri/src/recording/audio_pipeline.rs) chooses WASAPI process
+loopback for a WoW PID (`wow.exe` or `wowclassic.exe`) or the default render device for
+`desktop`. Unknown modes fail. When audio is enabled, start checks client initialization
+before reserving storage. Failure does not silently switch to desktop audio. The worker
+creates another client, configures its event handle and starts the stream later. Check
+the thread join logs for errors after a successful preflight.
+
+The [segment runner](../../src-tauri/src/recording/session/segment_runner.rs) sets up the
+audio threads and local socket for each segment:
+
+```text
+WASAPI capture → bounded queue → TCP writer → FFmpeg on loopback
+                 256 chunks                   input 0: stereo PCM
+                                              input 1: video
+```
+
+[model.rs](../../src-tauri/src/recording/model.rs) defines 960 frames per chunk at
+48 kHz, signed 16-bit stereo. Each full chunk represents 20 ms. FFmpeg maps one video
+stream and one AAC track at 192 kb/s. Without audio it uses `-an`.
+
+## Where sync can change
+
+The queue carries bytes, not a capture timestamp per packet. A full queue drops incoming
+chunks. A timed-out or blocked socket write increments a counter and moves on without
+retrying that buffer. Other write errors stop the writer. An expected disconnect at
+shutdown is different from sustained loss during capture.
+
+FFmpeg runs `aresample=async=1:min_hard_comp=0.100:first_pts=0`, then gain and limiting.
+That filter does not establish a measured drift bound. A successful video save also does
+not prove uninterrupted audio.
+
+The tests in `audio_pipeline.rs` cover source selection and process names. To investigate
+drift, compare an audible and visible cue near the start and end and on both sides of
+a window transition. Record the device, duration, queue drops, write timeouts and measured
+offsets in a [trial report](../spikes/README.md). Keep this separate from [combat log
+time alignment](06-combat-log.md).

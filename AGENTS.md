@@ -5,7 +5,8 @@
 FloorPoV is a Tauri 2 desktop application with a React 19 + TypeScript frontend and a Rust backend.
 
 This file defines active engineering rules for contributors and coding agents.
-For product planning and phased implementation details, see `docs/implementation-plan.md`.
+For the current implementation, start at [the architecture index](docs/architecture/README.md).
+`docs/implementation-plan.md` records the original plan.
 For expanded naming examples, see `docs/coding-guidelines.md`.
 
 ## Git Branch Naming
@@ -210,9 +211,19 @@ FloorPoV/
 `- AGENTS.md
 ```
 
-## Roadmap
+## Architecture changes
 
-See `docs/implementation-plan.md` for phased implementation planning.
+Before changing a subsystem, read its page in `docs/architecture/` and the relevant entries in
+`docs/architecture/12-decisions.md`. Flag conflicts between the request, code and accepted
+decisions before choosing a direction. Proposals and open questions are not approval.
+
+When a change affects a documented boundary, state transition, persisted format or failure
+path, update the page in the same change. Link the owning code or test. Record significant
+tradeoffs and unresolved choices in the decision log. For hardware or service claims, use
+`docs/spikes/README.md` and distinguish measurements from untested assumptions.
+
+During review, check the affected pages against the implementation and tests. Report any
+remaining contradictions and checks that did not run.
 
 ## Agent skills
 

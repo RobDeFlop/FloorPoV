@@ -105,14 +105,15 @@ cargo fmt --check
 cargo test
 ```
 
-### Runtime and release documentation
+### Architecture, runtime and release documentation
 
+- [Architecture and decisions](docs/architecture/README.md)
 - [Bundled Node.js runtime](docs/node-runtime-bundling.md)
 - [Bundled FFmpeg binary](docs/ffmpeg.md)
-- [Release checklist](docs/release-checklist.md)
+- [Quality and release](docs/architecture/11-quality-and-release.md)
 - [Coding guidelines](docs/coding-guidelines.md)
 
-The GitHub release workflow builds the Windows NSIS installer and updater artifacts. See the [release checklist](docs/release-checklist.md) before publishing a beta release.
+The GitHub release workflow creates a draft. Check the Windows NSIS installer, signature and `latest.json` before publishing.
 
 ## Contributing
 
