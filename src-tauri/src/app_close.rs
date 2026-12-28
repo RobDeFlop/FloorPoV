@@ -151,6 +151,10 @@ async fn quit_app(app: AppHandle) {
                     "Could not save the recording. FloorPoV will stay open.",
                     "Recording not saved",
                 ),
+                RecordingSaveError::Partial => (
+                    "Only part of the recording was saved. The original segments were kept.",
+                    "Incomplete recording",
+                ),
                 RecordingSaveError::Metadata(_) => (
                     "The video was saved, but recent combat markers could not be saved. FloorPoV will stay open.",
                     "Combat markers not saved",

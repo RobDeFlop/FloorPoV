@@ -1,0 +1,106 @@
+{"mazok":1}
+{"t":"file","name":"experimental-gpu-capture-collision","widths":[1200],"phase":"approved"}
+{"t":"brief","idea":"Quick supplement only. Show Specific window with a long selected title and overflowing Window portal over the approved checked GPU row.","references":["experimental-gpu-capture.mazok · glm6ac, fvlc32"],"preferences":"Windows, saved on, 1200×800. No changes to the primary design.","direction":"Match the approved dark desktop form, solid amber border, Inter as Segoe UI proxy at 14/20 and 12/16. Preserve existing controls and spacing. No redesign.","platform":"desktop","inputs":["pointer","keyboard"],"screens":["Edge cases / Window list over GPU capture"]}
+{"t":"token","id":"active","kind":"color","value":"#10b98126"}
+{"t":"token","id":"base","kind":"color","value":"#0a0a0b"}
+{"t":"token","id":"edge","kind":"color","value":"#ffffff33"}
+{"t":"token","id":"experimental","kind":"color","value":"#ffd23099"}
+{"t":"token","id":"field","kind":"color","value":"#00000033"}
+{"t":"token","id":"focus","kind":"color","value":"#6ee7b7"}
+{"t":"token","id":"group","kind":"color","value":"#ffffff26"}
+{"t":"token","id":"heading","kind":"color","value":"#f3f4f6"}
+{"t":"token","id":"help","kind":"color","value":"#9ca3af"}
+{"t":"token","id":"label","kind":"color","value":"#e5e7eb"}
+{"t":"token","id":"line","kind":"color","value":"#ffffff1a"}
+{"t":"token","id":"menu","kind":"color","value":"#141416eb"}
+{"t":"token","id":"over","kind":"color","value":"#ffffff0f"}
+{"t":"token","id":"panel","kind":"color","value":"#0e0e10"}
+{"t":"token","id":"ring","kind":"color","value":"#ffffff4d"}
+{"t":"token","id":"scroll","kind":"color","value":"#6b7280"}
+{"t":"token","id":"secondary","kind":"color","value":"#d1d5db"}
+{"t":"token","id":"selected","kind":"color","value":"#d1fae5"}
+{"t":"token","id":"shade","kind":"color","value":"#00000073"}
+{"t":"token","id":"tick","kind":"color","value":"#99ccff"}
+{"t":"token","id":"ui","kind":"font","value":"Inter"}
+{"t":"section","id":"edge-cases","name":"Edge cases","order":"a0"}
+{"t":"section","id":"shared-components","name":"Shared components","order":"a1","role":"shared"}
+{"t":"set","id":"Window title","description":"Existing list text in the collision study. Not a new control.","kind":"display"}
+{"t":"node","id":"0nu4a3","section":"edge-cases","parent":"9x924a","order":"a2","kind":"frame","name":"Behind / Settings","style":{"background":[{"color":"$panel"}],"border-color":"$line","border-radius":4,"border-style":"solid","border-width":1,"height":736,"left":248,"position":"absolute","top":52,"width":940}}
+{"t":"node","id":"26l5cq","section":"edge-cases","parent":"mb0a9h","order":"a1","kind":"text","name":"High (12 Mbps)","style":{"background":[{"color":"$field"}],"border-color":"$edge","border-radius":4,"border-style":"solid","border-width":1,"margin":[8,0,0,0],"padding":[8,12]},"text":"High (12 Mbps)"}
+{"t":"node","id":"2xlnpr","section":"edge-cases","parent":"8c94jt","order":"a7","kind":"frame","name":"GPU / Saved on","style":{"background":[{"color":"$field"}],"border-color":"$experimental","border-radius":4,"border-style":"solid","border-width":1,"display":"flex","gap":12,"margin":[16,0,0,0],"padding":[10,12]}}
+{"t":"node","id":"3slca9","section":"edge-cases","parent":"7f1m7h","order":"a5","kind":"text","name":"INTEGRATIONS","style":{"border-color":"$line","border-style":"solid","border-width":[1,0,0,0],"color":"$help","font-size":12,"letter-spacing":1.4,"margin":[12,0,0,0],"padding":[16,0,0,0]},"text":"INTEGRATIONS"}
+{"t":"node","id":"453rqk","section":"edge-cases","parent":"ujq6sl","order":"a1","kind":"text","name":"Choose your recording settings.","style":{"color":"$help","margin":[4,0,0,0]},"text":"Choose your recording settings."}
+{"t":"node","id":"49ksvp","section":"edge-cases","parent":"9x924a","order":"a0","kind":"frame","name":"Behind / Title bar","style":{"align-items":"center","background":[{"color":"$panel"}],"border-color":"$line","border-style":"solid","border-width":[0,0,1,0],"color":"$help","display":"flex","font-size":12,"gap":12,"height":40,"letter-spacing":1.6,"padding":[0,12]}}
+{"t":"node","id":"4ftxdd","section":"edge-cases","parent":"wf7lh3","order":"a0","kind":"text","name":"Direct GPU capture (experimental","style":{"color":"$label"},"text":"Direct GPU capture (experimental)"}
+{"t":"node","id":"4kfrxj","section":"edge-cases","parent":"wmlui3","order":"a0","kind":"text","name":"Specific window","text":"Specific window"}
+{"t":"node","id":"4m84wl","section":"edge-cases","parent":"8c94jt","order":"a0","kind":"frame","name":"Frame","style":{"align-items":"center","border-color":"$line","border-style":"solid","border-width":[0,0,1,0],"display":"flex","gap":12,"height":50,"padding":[0,0,16,0]}}
+{"t":"node","id":"5iz565","section":"edge-cases","parent":"xsvnoq","order":"a3","kind":"instance","name":"Behind / Title","component":"lpp74q","overrides":{"t0zfun":{"text":"Northwind | Strategy (Discord.exe)"}}}
+{"t":"node","id":"6qriw0","section":"edge-cases","parent":"o34rg6","order":"a0","kind":"text","name":"Northwind raid team | Citadel of","text":"Northwind raid team | Citadel of Embers | Mythic progression notes and assignments for Tues…"}
+{"t":"node","id":"6u6jm1","section":"edge-cases","parent":"8c94jt","order":"a1","kind":"text","name":"□  Capture","style":{"color":"$heading","font-weight":600,"margin":[16,0,0,0]},"text":"□  Capture"}
+{"t":"node","id":"6yw92e","section":"edge-cases","parent":"wf7lh3","order":"a1","kind":"text","name":"Try direct capture for windows o","style":{"color":"$help","font-family":"$ui","font-size":12,"line-height":"16px","margin":[4,0,0,0]},"text":"Try direct capture for windows on supported NVIDIA systems with Auto or NVENC. Otherwise, use standard capture."}
+{"t":"node","id":"7f1m7h","section":"edge-cases","parent":"9x924a","order":"a1","kind":"frame","name":"Behind / Navigation","style":{"background":[{"color":"$panel"}],"border-color":"$line","border-style":"solid","border-width":[0,1,0,0],"height":736,"left":12,"padding":12,"position":"absolute","top":52,"width":224}}
+{"t":"node","id":"7oq53i","section":"edge-cases","parent":"xsvnoq","order":"a4","kind":"instance","name":"Behind / Title","component":"lpp74q","overrides":{"t0zfun":{"text":"Videos (explorer.exe)"}}}
+{"t":"node","id":"8c94jt","section":"edge-cases","parent":"9x924a","order":"a3","kind":"frame","name":"Behind / Recording","style":{"border-color":"$line","border-style":"solid","border-width":[1,1,0,1],"height":578,"left":273,"padding":16,"position":"absolute","top":138,"width":882}}
+{"t":"node","id":"8isp3t","section":"edge-cases","parent":"xsvnoq","order":"a2","kind":"instance","name":"Behind / Title","component":"lpp74q","overrides":{"t0zfun":{"text":"World of Warcraft (Wow.exe)"}}}
+{"t":"node","id":"92xl9v","section":"edge-cases","parent":"49ksvp","order":"a1","kind":"text","name":"│  GAMEPLAY ANALYZER","text":"|  GAMEPLAY ANALYZER"}
+{"t":"node","id":"9oq3wx","section":"edge-cases","parent":"7f1m7h","order":"a0","kind":"text","name":"NAVIGATION","style":{"color":"$help","font-size":12,"letter-spacing":1.4},"text":"NAVIGATION"}
+{"t":"node","id":"9x924a","section":"edge-cases","order":"a0","kind":"frame","name":"Specific window · overflowing list","style":{"background":[{"color":"$base"}],"color":"$secondary","font-family":"$ui","font-size":14,"height":800,"line-height":"20px","position":"relative","width":1200}}
+{"t":"node","id":"b92lkz","section":"edge-cases","parent":"dni7yq","order":"a1","kind":"frame","name":"Frame","style":{"background":[{"color":"$field"}],"border-color":"$edge","border-radius":4,"border-style":"solid","border-width":1,"display":"flex","justify-content":"space-between","margin":[8,0,0,0],"padding":[8,12]}}
+{"t":"node","id":"c05hle","section":"edge-cases","parent":"8c94jt","order":"a2","kind":"text","name":"Capture source","style":{"margin":[12,0,0,0]},"text":"Capture source"}
+{"t":"node","id":"c17dhs","section":"edge-cases","parent":"hh8xu0","order":"a1","kind":"frame","name":"Frame","style":{"display":"flex","gap":16,"margin":[12,0,0,0]}}
+{"t":"node","id":"c9d82u","section":"edge-cases","parent":"2xlnpr","order":"a0","kind":"text","name":"✓","style":{"background":[{"color":"$tick"}],"border-radius":2,"color":"$base","font-family":"$ui","font-size":12,"font-weight":700,"height":16,"line-height":"16px","margin":[2,0,0,0],"text-align":"center","width":16},"text":"✓"}
+{"t":"node","id":"cc2w81","section":"edge-cases","parent":"8c94jt","order":"a5","kind":"frame","name":"Behind / Expanded source","style":{"background":[{"color":"$field"}],"border-color":"$group","border-radius":4,"border-style":"solid","border-width":1,"margin":[16,0,0,0],"padding":12}}
+{"t":"node","id":"cvr6r4","section":"edge-cases","parent":"mmuftp","order":"a0","kind":"text","name":"All changes saved","style":{"color":"$help","flex-grow":1,"font-size":12},"text":"All changes saved"}
+{"t":"node","id":"dni7yq","section":"edge-cases","parent":"c17dhs","order":"a1","kind":"frame","name":"Frame","style":{"width":416}}
+{"t":"node","id":"e5201j","section":"edge-cases","parent":"o34rg6","order":"a1","kind":"text","name":"✓","style":{"color":"$focus","width":16},"text":"✓"}
+{"t":"node","id":"f4q2pr","section":"edge-cases","parent":"xsvnoq","order":"a7","kind":"instance","name":"Behind / Title","component":"lpp74q","overrides":{"t0zfun":{"text":"Team calendar (Calendar.exe)"}},"waive":{"t0zfun:text-clipped":"The eighth option is below the 240px viewport by design. Scroll the list or press End to reveal it."}}
+{"t":"node","id":"f6pbo9","section":"edge-cases","parent":"8c94jt","order":"a4","kind":"text","name":"Record your primary monitor or a","style":{"color":"$help","font-family":"$ui","font-size":12,"line-height":"16px","margin":[4,0,0,0]},"text":"Record your primary monitor or a specific window."}
+{"t":"node","id":"fnlfd3","section":"edge-cases","parent":"wmlui3","order":"a1","kind":"text","name":"⌄","text":"⌄"}
+{"t":"node","id":"fqe1no","section":"edge-cases","parent":"dni7yq","order":"a2","kind":"text","name":"Sets your target capture FPS.","style":{"color":"$help","font-family":"$ui","font-size":12,"line-height":"16px","margin":[4,0,0,0]},"text":"Sets your target capture FPS."}
+{"t":"node","id":"hade4i","section":"edge-cases","parent":"4m84wl","order":"a1","kind":"frame","name":"Frame","style":{"flex-grow":1}}
+{"t":"node","id":"hh8xu0","section":"edge-cases","parent":"8c94jt","order":"a6","kind":"frame","name":"Behind / Video","style":{"border-color":"$line","border-style":"solid","border-width":[1,0,0,0],"margin":[24,0,0,0],"padding":[20,0,0,0]}}
+{"t":"node","id":"iji8xo","section":"edge-cases","parent":"hh8xu0","order":"a0","kind":"text","name":"▣  Video","style":{"color":"$heading","font-weight":600},"text":"□  Video"}
+{"t":"node","id":"ip2f6p","section":"edge-cases","parent":"xsvnoq","order":"a8","kind":"frame","name":"Behind / List thumb","style":{"background":[{"color":"$scroll"}],"border-radius":4,"height":191,"position":"absolute","right":1,"top":1,"width":6}}
+{"t":"node","id":"j6858u","section":"edge-cases","parent":"4m84wl","order":"a2","kind":"text","name":"⌃","text":"⌃"}
+{"t":"node","id":"kadkrd","section":"edge-cases","parent":"49ksvp","order":"a2","kind":"text","name":"−　　　　 □　　　　 ×","style":{"flex-grow":1,"text-align":"right"},"text":"−　　　　 □　　　　 ×"}
+{"t":"node","id":"kdsknb","section":"edge-cases","parent":"rn7cz0","order":"a0","kind":"frame","name":"Behind / Window trigger","style":{"background":[{"color":"$field"}],"border-color":"$ring","border-radius":4,"border-style":"solid","border-width":1,"color":"$heading","display":"flex","justify-content":"space-between","padding":[8,12],"width":706}}
+{"t":"node","id":"lvmkn8","section":"edge-cases","parent":"7f1m7h","order":"a1","kind":"text","name":"○  Home","style":{"padding":[8,12]},"text":"○  Home"}
+{"t":"node","id":"lyf9at","section":"edge-cases","parent":"49ksvp","order":"a0","kind":"text","name":"◎  FLOORPOV","style":{"background":[{"color":"$line"}],"border-radius":4,"color":"$heading","font-weight":600,"padding":[3,10]},"text":"○  FLOORPOV"}
+{"t":"node","id":"mb0a9h","section":"edge-cases","parent":"c17dhs","order":"a0","kind":"frame","name":"Frame","style":{"width":416}}
+{"t":"node","id":"mmuftp","section":"edge-cases","parent":"0nu4a3","order":"a3","kind":"frame","name":"Behind / Footer","style":{"align-items":"center","border-color":"$line","border-style":"solid","border-width":[1,0,0,0],"bottom":0,"display":"flex","gap":12,"height":71,"padding":[0,32,0,24],"position":"absolute","width":938}}
+{"t":"node","id":"mpbkzy","section":"edge-cases","parent":"xsvnoq","order":"a5","kind":"instance","name":"Behind / Title","component":"lpp74q","overrides":{"t0zfun":{"text":"Raid log review (firefox.exe)"}}}
+{"t":"node","id":"mwr0mr","section":"edge-cases","parent":"b92lkz","order":"a0","kind":"text","name":"60 FPS","text":"60 FPS"}
+{"t":"node","id":"n5sjc9","section":"edge-cases","parent":"mmuftp","order":"a1","kind":"text","name":"Cancel","style":{"border-color":"$group","border-radius":4,"border-style":"solid","border-width":1,"padding":[8,16]},"text":"Cancel"}
+{"t":"node","id":"o34rg6","section":"edge-cases","parent":"xsvnoq","order":"a0","kind":"frame","name":"Behind / Selected title","style":{"background":[{"color":"$active"}],"border-radius":4,"color":"$selected","display":"flex","height":36,"justify-content":"space-between","padding":[8,12],"width":688}}
+{"t":"node","id":"o76znw","section":"edge-cases","parent":"mb0a9h","order":"a2","kind":"text","name":"Higher presets improve clarity b","style":{"color":"$help","font-family":"$ui","font-size":12,"line-height":"16px","margin":[4,0,0,0]},"text":"Higher presets improve clarity but increase file size."}
+{"t":"node","id":"ofhbch","section":"edge-cases","parent":"4m84wl","order":"a0","kind":"text","name":"□","style":{"background":[{"color":"$line"}],"padding":[6,10]},"text":"□"}
+{"t":"node","id":"ov1h7m","section":"edge-cases","parent":"ujq6sl","order":"a0","kind":"text","name":"Settings","style":{"color":"$heading","font-family":"$ui","font-size":18,"font-weight":600,"line-height":"28px"},"text":"Settings"}
+{"t":"node","id":"p83zg0","section":"edge-cases","parent":"rn7cz0","order":"a1","kind":"text","name":"↻   Refresh","style":{"background":[{"color":"$over"}],"border-color":"$edge","border-radius":4,"border-style":"solid","border-width":1,"color":"$heading","padding":[7,0],"text-align":"center","width":108},"text":"↻   Refresh"}
+{"t":"node","id":"p9dizr","section":"edge-cases","parent":"hade4i","order":"a1","kind":"text","name":"What FloorPoV captures and how i","style":{"color":"$help","font-family":"$ui","font-size":12,"line-height":"16px"},"text":"What FloorPoV captures and how it sounds"}
+{"t":"node","id":"pib5p4","section":"edge-cases","parent":"mmuftp","order":"a2","kind":"text","name":"Save changes","style":{"background":[{"color":"$active"}],"border-color":"$group","border-radius":4,"border-style":"solid","border-width":1,"padding":[8,16]},"text":"Save changes"}
+{"t":"node","id":"pov99v","section":"edge-cases","parent":"7f1m7h","order":"a8","kind":"text","name":"↗  GitHub","style":{"border-color":"$line","border-style":"solid","border-width":[1,0,0,0],"bottom":12,"color":"$help","font-size":12,"left":12,"padding":[12,8,0,8],"position":"absolute","width":199},"text":"↗  GitHub\n　　　　 v0.1.9-beta"}
+{"t":"node","id":"qpuy5t","section":"edge-cases","parent":"cc2w81","order":"a2","kind":"text","name":"Choose a visible application win","style":{"color":"$help","font-family":"$ui","font-size":12,"line-height":"16px","margin":[8,0,0,0]},"text":"Choose a visible application window. Minimized windows may produce black frames."}
+{"t":"node","id":"qzi0l8","section":"edge-cases","parent":"7f1m7h","order":"a3","kind":"text","name":"GAME MODES","style":{"border-color":"$line","border-style":"solid","border-width":[1,0,0,0],"color":"$help","font-size":12,"letter-spacing":1.4,"margin":[16,0,0,0],"padding":[12,0,0,0]},"text":"GAME MODES"}
+{"t":"node","id":"rn7cz0","section":"edge-cases","parent":"cc2w81","order":"a1","kind":"frame","name":"Frame","style":{"align-items":"end","display":"flex","gap":8,"margin":[8,0,0,0]}}
+{"t":"node","id":"rostwa","section":"edge-cases","parent":"xsvnoq","order":"a6","kind":"instance","name":"Behind / Title","component":"lpp74q","overrides":{"t0zfun":{"text":"Healing cooldowns (Notepad.exe)"}},"waive":{"t0zfun:text-clipped":"The seventh of eight options crosses the scrollport edge at scrollTop 0. Wheel or End reveals the full option."}}
+{"t":"node","id":"sjkwbu","section":"edge-cases","parent":"0nu4a3","order":"a2","kind":"frame","name":"Frame","style":{"background":[{"color":"$scroll"}],"border-radius":4,"height":82,"position":"absolute","right":1,"top":175,"width":6}}
+{"t":"node","id":"skaglb","section":"edge-cases","parent":"0nu4a3","order":"a1","kind":"text","name":"☷","style":{"left":24,"position":"absolute","top":32},"text":"◇"}
+{"t":"node","id":"swpi15","section":"edge-cases","parent":"b92lkz","order":"a1","kind":"text","name":"⌄","style":{"color":"$help"},"text":"⌄"}
+{"t":"node","id":"tei1nr","section":"edge-cases","parent":"7f1m7h","order":"a7","kind":"text","name":"●  Ready to record.","style":{"background":[{"color":"$active"}],"border-radius":4,"bottom":84,"color":"$focus","left":12,"padding":[10,16],"position":"absolute","width":199},"text":"●  Ready to record."}
+{"t":"node","id":"u5gtko","section":"edge-cases","parent":"7f1m7h","order":"a2","kind":"text","name":"☷  Settings","style":{"background":[{"color":"$line"}],"border-radius":4,"padding":[8,12]},"text":"◇  Settings"}
+{"t":"node","id":"ujq6sl","section":"edge-cases","parent":"0nu4a3","order":"a0","kind":"frame","name":"Frame","style":{"border-color":"$line","border-style":"solid","border-width":[0,0,1,0],"height":85,"padding":[16,52]}}
+{"t":"node","id":"uqyqj1","section":"edge-cases","parent":"7f1m7h","order":"a4","kind":"text","name":"×  Mythic+","style":{"line-height":"40px","padding":[0,12]},"text":"×  Mythic+\n◇  Raid\n☆  PvP"}
+{"t":"node","id":"v97cid","section":"edge-cases","parent":"dni7yq","order":"a0","kind":"text","name":"Frame rate","text":"Frame rate"}
+{"t":"node","id":"vk4u3y","section":"edge-cases","parent":"mb0a9h","order":"a0","kind":"text","name":"Quality preset","text":"Quality preset"}
+{"t":"node","id":"vljs1z","section":"edge-cases","parent":"cc2w81","order":"a0","kind":"text","name":"Window","text":"Window"}
+{"t":"node","id":"wf7lh3","section":"edge-cases","parent":"2xlnpr","order":"a1","kind":"frame","name":"Frame"}
+{"t":"node","id":"wmlui3","section":"edge-cases","parent":"8c94jt","order":"a3","kind":"frame","name":"Frame","style":{"background":[{"color":"$field"}],"border-color":"$edge","border-radius":4,"border-style":"solid","border-width":1,"color":"$heading","display":"flex","justify-content":"space-between","margin":[8,0,0,0],"padding":[8,12]}}
+{"t":"node","id":"wykkk6","section":"edge-cases","parent":"xsvnoq","order":"a1","kind":"instance","name":"Behind / Title","component":"lpp74q"}
+{"t":"node","id":"xfn7if","section":"edge-cases","parent":"kdsknb","order":"a1","kind":"text","name":"⌃","style":{"color":"$help","width":16},"text":"⌃"}
+{"t":"node","id":"xnw685","section":"edge-cases","parent":"hade4i","order":"a0","kind":"text","name":"Recording","style":{"color":"$heading","font-weight":600},"text":"Recording"}
+{"t":"node","id":"xsvnoq","section":"edge-cases","parent":"9x924a","order":"a4","kind":"frame","name":"Behind / Window portal","style":{"background":[{"color":"$menu"}],"border-color":"$group","border-radius":4,"border-style":"solid","border-width":1,"box-shadow":[{"x":0,"y":10,"blur":24,"spread":0,"color":"$shade","inset":false}],"height":240,"left":303,"overflow":"hidden","padding":4,"position":"absolute","top":438,"width":706}}
+{"t":"node","id":"xx3zo0","section":"edge-cases","parent":"7f1m7h","order":"a6","kind":"text","name":"↑  Upload","style":{"padding":[8,12]},"text":"↑  Upload"}
+{"t":"node","id":"zf45f5","section":"edge-cases","parent":"kdsknb","order":"a0","kind":"text","name":"Northwind raid team | Citadel of","text":"Northwind raid team | Citadel of Embers | Mythic progression notes and assignments for Tuesday…"}
+{"t":"node","id":"lpp74q","section":"shared-components","order":"a0","kind":"component","name":"Behind / Title","style":{"background":[{"color":"$menu"}],"color":"$label","font-family":"$ui","font-size":14,"height":36,"line-height":"20px","padding":[8,12],"width":688},"set":"Window title"}
+{"t":"node","id":"t0zfun","section":"shared-components","parent":"lpp74q","order":"a0","kind":"text","name":"Title","text":"Raid planner (Planner.exe)"}
+{"t":"review","id":"qccs9l","action":"approved","by":"RobDeFlop","time":"2026-12-28T23:07:13Z"}

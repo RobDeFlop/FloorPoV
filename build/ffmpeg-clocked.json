@@ -1,0 +1,11 @@
+{
+  "version": "2026-12-28-git-d65878e7c9",
+  "platforms": {
+    "win-x64": {
+      "archive": "https://github.com/GyanD/codexffmpeg/releases/download/2026-12-28-git-d65878e7c9/ffmpeg-2026-12-28-git-d65878e7c9-essentials_build.zip",
+      "archiveSha256": "68129c6df40276167d0437a892fefe52c13692e3686a3af3f8b1d0d64f7a9b55",
+      "binaryPathSuffix": "bin/ffmpeg.exe",
+      "binarySha256": "158efdaaee921099b369728b5e9c403f3cf491ed191c463c5f12ffbff9a303c7"
+    }
+  }
+}

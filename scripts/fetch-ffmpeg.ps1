@@ -1,10 +1,16 @@
 param(
   [string]$ConfigPath = "build/ffmpeg.json",
   [string]$TargetPlatform = "win-x64",
-  [string]$OutputPath = "src-tauri/bin/ffmpeg.exe"
+  [string]$OutputPath = "src-tauri/bin/ffmpeg.exe",
+  [switch]$Clocked
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($Clocked) {
+  $ConfigPath = 'build/ffmpeg-clocked.json'
+  $OutputPath = Join-Path $env:LOCALAPPDATA 'FloorPoV/recording-trial/ffmpeg.exe'
+}
 
 if ($PSVersionTable -and $PSVersionTable.PSVersion) {
   Write-Host "PowerShell version: $($PSVersionTable.PSVersion)"
@@ -89,7 +95,7 @@ try {
     throw "Could not find '$binaryPathSuffix' inside $archiveName"
   }
 
-  $extractedBinaryPath = Join-Path $tempRoot "ffmpeg-$TargetPlatform.exe"
+  $extractedBinaryPath = Join-Path $tempRoot "ffmpeg-$version-$TargetPlatform.exe"
   [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $extractedBinaryPath, $true)
 
   if (![string]::IsNullOrWhiteSpace($expectedBinarySha)) {
@@ -105,4 +111,4 @@ finally {
   $zipArchive.Dispose()
 }
 
-Write-Host "Bundled FFmpeg ready: $OutputPath"
+Write-Host "FFmpeg ready: $OutputPath"

@@ -23,6 +23,8 @@ fn default_video_encoder_preference() -> String {
 pub struct RecordingSettings {
     pub video_quality: String,
     pub frame_rate: u32,
+    #[serde(default)]
+    pub enable_direct_gpu_capture: bool,
     pub bitrate: u32,
     #[serde(default = "default_video_encoder_preference")]
     pub video_encoder_preference: String,
@@ -32,6 +34,10 @@ pub struct RecordingSettings {
     pub capture_window_hwnd: Option<String>,
     #[serde(default)]
     pub capture_window_title: Option<String>,
+    #[serde(default)]
+    pub capture_window_identity: Option<String>,
+    #[serde(default)]
+    pub unattended: bool,
     pub enable_system_audio: bool,
     #[serde(default = "default_audio_capture_mode")]
     pub audio_capture_mode: String,
@@ -615,6 +621,23 @@ mod tests {
         );
         assert_eq!(fs::read(path).unwrap(), contents);
         assert_eq!(measure_folder_size(&folder), 0);
+    }
+
+    #[test]
+    fn direct_gpu_capture_is_off_for_legacy_recording_commands() {
+        let mut command = serde_json::json!({
+            "video_quality": "high",
+            "frame_rate": 30,
+            "bitrate": 12_000_000,
+            "enable_system_audio": false,
+            "enable_recording_diagnostics": false,
+        });
+        let legacy: RecordingSettings = serde_json::from_value(command.clone()).unwrap();
+        assert!(!legacy.enable_direct_gpu_capture);
+
+        command["enable_direct_gpu_capture"] = true.into();
+        let enabled: RecordingSettings = serde_json::from_value(command).unwrap();
+        assert!(enabled.enable_direct_gpu_capture);
     }
 
     #[test]

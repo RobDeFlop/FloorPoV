@@ -3,6 +3,7 @@ mod ffmpeg;
 pub(crate) mod metadata;
 mod model;
 mod mp4;
+mod packets;
 mod segments;
 mod session;
 pub(crate) mod storage;
@@ -11,16 +12,19 @@ mod window_capture;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::path::Path;
+#[cfg(test)]
 use std::time::Instant;
 
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
+#[cfg(test)]
+use tokio::sync::watch;
 
 pub(crate) use ffmpeg::resolve_ffmpeg_binary_path;
+use model::RecordingCompletion;
 pub use model::RecordingState;
 pub(crate) use model::CREATE_NO_WINDOW;
-use model::{CaptureInput, RecordingCompletion, RecordingSessionConfig};
-pub(crate) use model::{RecordingSaveError, SharedRecordingState};
+pub(crate) use model::{RecordingCutoff, RecordingSaveError, SharedRecordingState};
 
 use crate::combat_log::CombatEvent;
 
@@ -54,7 +58,7 @@ pub fn is_wow_process_running() -> bool {
 }
 
 #[tauri::command]
-pub fn get_available_video_encoders(
+pub async fn get_available_video_encoders(
     app_handle: AppHandle,
 ) -> Result<Vec<model::AvailableVideoEncoder>, String> {
     let ffmpeg_binary_path = ffmpeg::resolve_ffmpeg_binary_path(&app_handle)?;
@@ -63,7 +67,11 @@ pub fn get_available_video_encoders(
         label: "Auto (Recommended)".to_string(),
     }];
 
-    let available_encoders = ffmpeg::list_available_video_encoders(&ffmpeg_binary_path);
+    let available_encoders = tauri::async_runtime::spawn_blocking(move || {
+        ffmpeg::list_available_video_encoders(&ffmpeg_binary_path)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     options.extend(
         available_encoders
             .into_iter()
@@ -84,129 +92,14 @@ pub async fn start_recording(
     output_folder: String,
     max_storage_bytes: u64,
 ) -> Result<model::RecordingStartedPayload, String> {
-    {
-        let recording_state = state.read().await;
-        ensure_recording_can_start(&recording_state)?;
-    }
-
-    std::fs::create_dir_all(&output_folder)
-        .map_err(|error| format!("Failed to create output directory: {error}"))?;
-
-    if let Err(error) =
-        crate::settings::register_recordings_folder_scope(&app_handle, &output_folder)
-    {
-        tracing::warn!(
-            output_folder,
-            "Recording started without playback access to the output folder: {error}"
-        );
-    }
-
-    let mut recording_settings = settings;
-    let capture_input = window_capture::resolve_capture_input(&recording_settings)?;
-    let (width, height) = window_capture::resolve_capture_dimensions(&capture_input);
-    let effective_bitrate = recording_settings.effective_bitrate(width, height);
-    let estimated_size = recording_settings.estimate_size_bytes_for_capture(width, height);
-
-    let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
-    let prefix = match &capture_input {
-        CaptureInput::Monitor => "screen".to_string(),
-        CaptureInput::Window { window_title, .. } => {
-            if let Some(title) = window_title {
-                let clean_title = sanitize_for_filename(title);
-                if clean_title.is_empty() {
-                    "window".to_string()
-                } else {
-                    format!("window_{clean_title}")
-                }
-            } else {
-                "window".to_string()
-            }
-        }
-    };
-    recording_settings.bitrate = effective_bitrate;
-    let output_frame_rate = recording_settings.frame_rate.max(1);
-    let ffmpeg_binary_path = ffmpeg::resolve_ffmpeg_binary_path(&app_handle)?;
-    let resolved_capture_target = capture_input.target_label();
-
-    if recording_settings.enable_system_audio {
-        audio_pipeline::validate_system_audio_capture_available(
-            &recording_settings.audio_capture_mode,
-        )?;
-    }
-
-    tracing::info!(
-        backend = "ffmpeg",
-        video_quality = %recording_settings.video_quality,
-        video_encoder_preference = %recording_settings.video_encoder_preference,
-        requested_frame_rate = recording_settings.frame_rate,
-        output_frame_rate,
-        capture_source = %recording_settings.capture_source,
-        resolved_capture_target = %resolved_capture_target,
-        include_system_audio = recording_settings.enable_system_audio,
-        audio_capture_mode = %recording_settings.audio_capture_mode,
-        enable_diagnostics = recording_settings.enable_recording_diagnostics,
-        effective_bitrate_bps = recording_settings.bitrate,
-        "Using recording settings"
-    );
-
-    let (stop_tx, stop_rx) = mpsc::channel(1);
-    let (completion_tx, completion_rx) = watch::channel(None);
-
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        // Serialize quota changes and publishing recording state with other starts and quit.
-        let mut recording_state = state.blocking_write();
-        ensure_recording_can_start(&recording_state)?;
-        let (output_path, output_identity, cleanup_result) = prepare_recording_storage(
-            Path::new(&output_folder),
-            &prefix,
-            &timestamp,
-            max_storage_bytes,
-            estimated_size,
-        )?;
-        recording_state.is_recording = true;
-        recording_state.is_stopping = false;
-        recording_state.current_output_path = Some(output_path.clone());
-        recording_state.started_at = Some(Instant::now());
-        recording_state.stop_tx = Some(stop_tx);
-        recording_state.completion = Some(completion_rx);
-        drop(recording_state);
-
-        if cleanup_result.deleted_count > 0 {
-            if let Err(error) = app_handle.emit("storage-cleanup", cleanup_result) {
-                tracing::warn!("Failed to emit storage-cleanup event: {error}");
-            }
-        }
-
-        session::spawn_ffmpeg_recording_task(
-            app_handle,
-            state,
-            RecordingSessionConfig {
-                output_path: output_path.clone(),
-                output_identity,
-                ffmpeg_binary_path,
-                video_quality: recording_settings.video_quality,
-                video_encoder_preference: recording_settings.video_encoder_preference,
-                requested_frame_rate: recording_settings.frame_rate,
-                output_frame_rate,
-                bitrate: recording_settings.bitrate,
-                capture_input,
-                include_system_audio: recording_settings.enable_system_audio,
-                audio_capture_mode: recording_settings.audio_capture_mode,
-                enable_diagnostics: recording_settings.enable_recording_diagnostics,
-            },
-            stop_rx,
-            completion_tx,
-        );
-
-        Ok(model::RecordingStartedPayload {
-            output_path,
-            width,
-            height,
-        })
-    })
+    session::start_windows_recording(
+        app_handle,
+        state.inner().clone(),
+        settings,
+        output_folder,
+        max_storage_bytes,
+    )
     .await
-    .map_err(|error| format!("Failed to prepare recording storage: {error}"))?
 }
 
 fn prepare_recording_storage(
@@ -282,17 +175,18 @@ pub(crate) fn finish_library_recording(output_path: &str) -> String {
 pub async fn stop_recording(
     state: tauri::State<'_, model::SharedRecordingState>,
 ) -> Result<String, String> {
+    Ok(request_stop(state.inner()).await)
+}
+
+async fn request_stop(state: &SharedRecordingState) -> String {
     let (output_path, stop_tx) = {
         let mut recording_state = state.write().await;
 
-        if !recording_state.is_recording {
-            return Err("No active recording to stop".to_string());
-        }
-
+        // A pending start is cancellable before it has an output reservation.
         let output_path = recording_state
             .current_output_path
             .clone()
-            .ok_or_else(|| "No output path found".to_string())?;
+            .unwrap_or_default();
 
         (output_path, recording_state.take_stop_signal())
     };
@@ -301,7 +195,7 @@ pub async fn stop_recording(
         signal_stop(stop_tx).await;
     }
 
-    Ok(output_path)
+    output_path
 }
 
 #[tauri::command]
@@ -355,7 +249,7 @@ fn ensure_recording_can_start(state: &RecordingState) -> Result<(), String> {
     if state.starts_blocked_for_quit {
         return Err("Cannot start recording while closing FloorPoV".to_string());
     }
-    if state.is_recording || state.is_stopping {
+    if state.completion.is_some() || state.is_recording || state.is_stopping {
         return Err("Recording already in progress".to_string());
     }
     Ok(())
@@ -374,7 +268,13 @@ pub(crate) async fn prepare_for_window_quit(state: &SharedRecordingState) -> Rec
     state.starts_blocked_for_quit = true;
     match state.completion.clone() {
         None => RecordingOnQuit::Idle,
-        Some(completion) if state.is_stopping => RecordingOnQuit::Saving(completion),
+        Some(completion) if state.is_stopping || !state.is_recording => {
+            if let Some(stop) = state.take_stop_signal() {
+                // Dropping the last sender also cancels a probe or pending retry.
+                drop(stop);
+            }
+            RecordingOnQuit::Saving(completion)
+        }
         Some(completion) => RecordingOnQuit::Capturing(completion),
     }
 }
@@ -622,6 +522,26 @@ pub(crate) mod tests {
                 completion_tx.send_replace(Some(outcome.clone()));
                 assert_eq!(pending_save.await, outcome);
             }
+        });
+    }
+
+    #[test]
+    fn repeated_stop_keeps_the_first_cutoff_and_signals_once() {
+        tauri::async_runtime::block_on(async {
+            let state = SharedRecordingState::default();
+            let (stop_tx, mut stop_rx) = mpsc::channel(1);
+            state.write().await.stop_tx = Some(stop_tx);
+            let before = Instant::now();
+            assert!(request_stop(&state).await.is_empty());
+            let cutoff = state.read().await.stop_requested_at().unwrap();
+            assert!((before..=Instant::now()).contains(&cutoff));
+            assert_eq!(stop_rx.try_recv(), Ok(()));
+            assert!(request_stop(&state).await.is_empty());
+            assert_eq!(state.read().await.stop_requested_at(), Some(cutoff));
+            assert_eq!(
+                stop_rx.try_recv(),
+                Err(mpsc::error::TryRecvError::Disconnected)
+            );
         });
     }
 
