@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::recording::metadata::{update_manual_marker_name_in_sidecar, RecordingMetadataSnapshot};
-use crate::recording::SharedRecordingState;
+use crate::recording::{RecordingCutoff, SharedRecordingState};
 
 use super::metadata::{
     persist_recording_metadata_snapshot, write_recording_metadata_snapshot,
@@ -298,14 +298,27 @@ pub async fn set_combat_watch_recording_output(
         return Ok(());
     }
 
+    if let Some(origin) = recording.started_at {
+        attach_recording(
+            Path::new(&recording_output_path),
+            origin,
+            recording.cutoff.clone(),
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn attach_recording(
+    output: &Path,
+    origin: Instant,
+    cutoff: RecordingCutoff,
+) -> Result<(), String> {
     let mut state = WATCH_STATE.lock().map_err(|error| error.to_string())?;
     let Some(watch_state) = state.running.as_mut() else {
-        return Err("Combat watch not running".to_string());
+        return Ok(());
     };
-
-    let output_path = PathBuf::from(recording_output_path);
-    if watch_state.recording_output_path.as_ref() != Some(&output_path) {
-        begin_watch_recording_session(watch_state, output_path);
+    if watch_state.recording_output_path.as_deref() != Some(output) {
+        begin_watch_recording_session(watch_state, output.to_path_buf(), origin, cutoff);
     }
     Ok(())
 }
@@ -353,13 +366,19 @@ fn retry_final_metadata_write(mut write: impl FnMut() -> Result<(), String>) -> 
     write()
 }
 
-fn begin_watch_recording_session(watch_state: &mut WatchState, output_path: PathBuf) {
+fn begin_watch_recording_session(
+    watch_state: &mut WatchState,
+    output_path: PathBuf,
+    origin: Instant,
+    cutoff: RecordingCutoff,
+) {
     watch_state.recording_output_path = Some(output_path);
-    let elapsed_seconds = watch_state.start_time.elapsed().as_secs_f64();
+    let elapsed_seconds =
+        watch_state.start_time.elapsed().as_secs_f64() - origin.elapsed().as_secs_f64();
 
     match watch_state.metadata_accumulator.lock() {
         Ok(mut metadata_accumulator) => {
-            metadata_accumulator.begin_recording_session(elapsed_seconds)
+            metadata_accumulator.begin_media_session(elapsed_seconds, cutoff)
         }
         Err(error) => {
             tracing::warn!(
@@ -907,7 +926,12 @@ mod tests {
         let output_path = root.join("screen_recording_20260908_151832.mp4");
         fs::write(&output_path, b"video").unwrap();
         let mut watch_state = running_watch();
-        super::begin_watch_recording_session(&mut watch_state, output_path.clone());
+        super::begin_watch_recording_session(
+            &mut watch_state,
+            output_path.clone(),
+            std::time::Instant::now(),
+            Default::default(),
+        );
         {
             let mut accumulator = watch_state.metadata_accumulator.lock().unwrap();
             accumulator.consume_combat_log_line(

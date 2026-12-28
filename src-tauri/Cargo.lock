@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "FloorPoV"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "chrono",
  "keyring",
@@ -13,6 +13,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -27,6 +28,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wasapi",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "zip 8.6.0",
 ]

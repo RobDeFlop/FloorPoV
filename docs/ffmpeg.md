@@ -59,3 +59,5 @@ The Tauri bundle already includes `src-tauri/bin` resources (`tauri.conf.json`),
 ## Current pinned version
 
 - `8.1` essentials build (`win-x64`)
+
+The optional [clocked window recorder](recording-trial.md) uses a separate Windows build pinned in `build/ffmpeg-clocked.json`. Run `.\scripts\fetch-ffmpeg.ps1 -Clocked` from the repository root to install it in `%LOCALAPPDATA%\FloorPoV\recording-trial`. This does not change `src-tauri/bin`, the bundle or the default recorder. The app verifies the trial executable before every clocked session.

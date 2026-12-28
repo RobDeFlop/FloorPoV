@@ -6,6 +6,7 @@ use crate::recording::metadata::{
     RecordingEncounterSnapshot, RecordingImportantEventMetadata, RecordingMetadata,
     RecordingMetadataSnapshot, RecordingPlayerMetadata,
 };
+use crate::recording::RecordingCutoff;
 
 use super::parse::{
     extract_raw_event_type_from_line, is_context_only_event, log_clock_diff_seconds,
@@ -37,6 +38,7 @@ pub(crate) struct RecordingMetadataAccumulator {
     recording_active: bool,
     recording_elapsed_origin_seconds: f64,
     session_log_origin_seconds: Option<f64>,
+    media_cutoff: Option<RecordingCutoff>,
     last_damage_by_dest: HashMap<String, u64>,
     persist_all_high_volume_events: bool,
 }
@@ -47,6 +49,15 @@ impl RecordingMetadataAccumulator {
         line: &str,
         elapsed_seconds: f64,
     ) -> Option<ImportantCombatEvent> {
+        // Keep parsing the next encounter while the previous MP4 is being assembled,
+        // but do not add its events or roster changes to the stopped recording.
+        if self
+            .media_cutoff
+            .as_ref()
+            .is_some_and(|cutoff| cutoff.get().is_some())
+        {
+            self.finish_recording_session();
+        }
         if let Some(raw_event_type) = extract_raw_event_type_from_line(line) {
             if should_reset_player_roster_for_event(raw_event_type) {
                 self.reset_player_roster();
@@ -68,7 +79,7 @@ impl RecordingMetadataAccumulator {
             }
         }
 
-        if parsed_event.raw_event_type == "CHALLENGE_MODE_START" {
+        if self.recording_active && parsed_event.raw_event_type == "CHALLENGE_MODE_START" {
             update_option_if_some(&mut self.zone_name, parsed_event.zone_name.as_ref());
             if let Some(key_level) = parsed_event.key_level {
                 self.key_level = Some(key_level);
@@ -91,6 +102,13 @@ impl RecordingMetadataAccumulator {
         self.latest_encounter_name = self.context.current_encounter.clone();
         self.latest_encounter_category = self.context.current_encounter_category.clone();
         self.key_level = self.context.current_key_level;
+    }
+
+    pub(crate) fn begin_media_session(&mut self, elapsed_seconds: f64, cutoff: RecordingCutoff) {
+        self.begin_recording_session(elapsed_seconds);
+        // A trigger can precede the first frame by the entire encoder startup time.
+        self.session_log_origin_seconds = None;
+        self.media_cutoff = Some(cutoff);
     }
 
     pub(crate) fn begin_recording_session(&mut self, elapsed_seconds: f64) {
@@ -159,6 +177,7 @@ impl RecordingMetadataAccumulator {
     }
 
     pub(crate) fn finish_recording_session(&mut self) {
+        self.media_cutoff = None;
         self.recording_active = false;
         self.persist_all_high_volume_events = false;
     }
@@ -256,6 +275,7 @@ impl RecordingMetadataAccumulator {
         self.important_events_dropped_count = 0;
         self.high_volume_events_in_buffer = 0;
         self.session_log_origin_seconds = None;
+        self.media_cutoff = None;
         self.last_damage_by_dest.clear();
     }
 
@@ -267,7 +287,13 @@ impl RecordingMetadataAccumulator {
 
         // Anchor the log origin to the first recorded event with a log timestamp
         if log_timestamp_seconds.is_some() && self.session_log_origin_seconds.is_none() {
-            self.session_log_origin_seconds = log_timestamp_seconds;
+            let offset = if self.media_cutoff.is_some() {
+                (elapsed_seconds - self.recording_elapsed_origin_seconds).max(0.0)
+            } else {
+                0.0
+            };
+            self.session_log_origin_seconds =
+                log_timestamp_seconds.map(|time| (time - offset).rem_euclid(86400.0));
         }
 
         let Some(recording_elapsed_seconds) =

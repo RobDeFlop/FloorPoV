@@ -25,6 +25,7 @@ import {
 
 interface RecordingContextType {
   isRecording: boolean;
+  isStarting: boolean;
   lastError: string | null;
   recordingWarning: string | null;
   captureWidth: number;
@@ -44,6 +45,8 @@ const RecordingContext = createContext<RecordingContextType | undefined>(undefin
 
 export function RecordingProvider({ children }: { children: ReactNode }) {
   const [isRecording, setIsRecording] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const pendingStart = useRef<{ cancelled: boolean; mode: AutoTriggerMode | null } | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
   const [recordingWarning, setRecordingWarning] = useState<string | null>(null);
   const [captureWidth, setCaptureWidth] = useState(0);
@@ -64,7 +67,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   const [isSelectedWindowAlive, setIsSelectedWindowAlive] = useState(true);
   const [playbackMetadataEpoch, setPlaybackMetadataEpoch] = useState(0);
   const appStatusDetail = windowGoneDetail ?? combatWatchDetail ?? autoRecordingConfigDetail;
-  const { settings, updateSettings } = useSettings();
+  const { settings } = useSettings();
   const { addEvent, setEvents, setEncounters, setPlayers, clearEvents } = useMarker();
   const { isPlaybackFileSelected } = useVideo();
   const playbackMetadataRequestRef = useRef<{ filePath: string } | null>(null);
@@ -183,7 +186,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
 
   // Poll the running window list every 3 seconds while idle to detect if the selected window
   // has been closed. Paused during recording because the Rust backend handles that at 150 ms.
-  // Falls back to title matching when the saved HWND is stale (e.g. after the program restarts).
+  // A title match alone cannot authorize a different window.
   useEffect(() => {
     const hwnd = settings.captureWindowHwnd;
     const title = settings.captureWindowTitle;
@@ -197,32 +200,21 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
 
     const checkWindowAlive = async () => {
       try {
-        const windows = await invoke<{ hwnd: string; title: string }[]>("list_capture_windows");
+        const windows = await invoke<{ hwnd: string; title: string; identity: string }[]>("list_capture_windows");
         if (cancelled) {
           return;
         }
 
-        const exactMatch = windows.some((w) => w.hwnd === hwnd);
+        const exactMatch = windows.some((w) => w.hwnd === hwnd && w.title === title &&
+          (!settings.captureWindowIdentity || w.identity === settings.captureWindowIdentity));
         if (exactMatch) {
           setIsSelectedWindowAlive(true);
           setWindowGoneDetail(null);
           return;
         }
 
-        // HWND may be stale (program restarted and got a new HWND). Fall back to
-        // title matching, the same strategy the Rust backend uses at recording time.
-        const titleMatch = title ? windows.find((w) => w.title === title) : null;
-        if (titleMatch) {
-          // Silently recover the HWND in persisted settings so the rest of the app
-          // (and the next recording) uses the current handle without user action.
-          await updateSettings({ ...settings, captureWindowHwnd: titleMatch.hwnd });
-          setIsSelectedWindowAlive(true);
-          setWindowGoneDetail(null);
-          return;
-        }
-
         setIsSelectedWindowAlive(false);
-        setWindowGoneDetail("Selected window is not running.");
+        setWindowGoneDetail("Choose the recording window again in Settings.");
       } catch (error) {
         console.warn("Failed to check if selected window is still running:", error);
       }
@@ -235,17 +227,17 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       clearInterval(intervalId);
     };
-  }, [isRecording, settings, updateSettings]);
+  }, [isRecording, settings]);
 
   useEffect(() => {
     const unlistenRecordingStopped = listen("recording-stopped", () => {
       clearPendingAutoStop();
       setIsRecording(false);
+      isRecordingRef.current = false;
       setRecordingStartTime(null);
-      setRecordingWarning(null);
       setRecordingOrigin(null);
       setActiveAutoTriggerMode(null);
-      operationInFlightRef.current = false;
+      if (pendingStart.current) pendingStart.current.cancelled = true;
     });
 
     const unlistenRecordingWarning = listen<string>("recording-warning", (event) => {
@@ -272,6 +264,12 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
 
     const unlistenCombatTrigger = listen<CombatTriggerEvent>("combat-trigger", (event) => {
       const trigger = event.payload;
+      if (pendingStart.current) {
+        if (trigger.triggerType === "end" && pendingStart.current.mode === trigger.mode) {
+          void stopRecordingInternalRef.current(false);
+        }
+        return;
+      }
       const action = resolveAutoRecordTriggerAction(
         {
           enableAutoRecording: settings.enableAutoRecording,
@@ -383,22 +381,26 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       }
 
       operationInFlightRef.current = true;
+      const attempt = { cancelled: false, mode: autoTriggerMode };
+      pendingStart.current = attempt;
+      setIsStarting(true);
       setLastError(null);
       setRecordingWarning(null);
       let recordingStarted = false;
 
       try {
-        clearEvents();
-
         const bitrateSettings = QUALITY_SETTINGS[settings.videoQuality];
         const recordingSettings: RecordingCommandSettings = {
           video_quality: settings.videoQuality,
           frame_rate: settings.frameRate,
+          enable_direct_gpu_capture: settings.enableDirectGpuCapture,
           bitrate: bitrateSettings.bitrate,
           video_encoder_preference: settings.videoEncoderPreference,
           capture_source: settings.captureSource,
           capture_window_hwnd: settings.captureWindowHwnd,
           capture_window_title: settings.captureWindowTitle,
+          capture_window_identity: settings.captureWindowIdentity,
+          unattended: origin === "auto",
           enable_system_audio: settings.enableSystemAudio,
           audio_capture_mode: settings.audioCaptureMode,
           enable_recording_diagnostics: settings.enableRecordingDiagnostics,
@@ -410,23 +412,32 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
           maxStorageBytes: settings.maxStorageGB * 1024 * 1024 * 1024,
         });
 
+        if (attempt.cancelled) {
+          // A stop can reach Rust before the start command has claimed its gate.
+          await invoke("stop_recording");
+          return;
+        }
+        clearEvents();
         recordingStarted = true;
-
+        isRecordingRef.current = true;
+        setIsStarting(false);
         setIsRecording(true);
         setRecordingOrigin(origin);
         setActiveAutoTriggerMode(origin === "auto" ? autoTriggerMode : null);
         setRecordingPath(result.output_path);
         setCaptureWidth(result.width);
         setCaptureHeight(result.height);
-        setRecordingStartTime(Date.now());
+        setRecordingStartTime(Date.now() - result.elapsed_ms);
+        setRecordingDuration(Math.floor(result.elapsed_ms / 1000));
 
         const watchStarted = await ensureCombatWatchRunning();
-        if (watchStarted) {
+        if (watchStarted && !attempt.cancelled) {
           await invoke("set_combat_watch_recording_output", {
             recordingOutputPath: result.output_path,
           });
         }
       } catch (error) {
+        if (attempt.cancelled) return;
         if (recordingStarted) {
           await invoke("stop_recording").catch(() => undefined);
           setIsRecording(false);
@@ -437,8 +448,10 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         setRecordingWarning(null);
         console.error("Failed to start recording:", error);
         setLastError(getErrorMessage(error));
-        throw error;
+        if (origin === "manual") throw error;
       } finally {
+        pendingStart.current = null;
+        setIsStarting(false);
         operationInFlightRef.current = false;
       }
     },
@@ -448,7 +461,9 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       settings.captureSource,
       settings.captureWindowHwnd,
       settings.captureWindowTitle,
+      settings.captureWindowIdentity,
       settings.videoEncoderPreference,
+      settings.enableDirectGpuCapture,
       settings.enableRecordingDiagnostics,
       settings.enableSystemAudio,
       settings.audioCaptureMode,
@@ -461,6 +476,19 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
 
   const stopRecordingInternal = useCallback(
     async (isManualStop: boolean) => {
+      const attempt = pendingStart.current;
+      if (attempt && !attempt.cancelled) {
+        attempt.cancelled = true;
+        pendingAutoStartModeRef.current = null;
+        clearPendingAutoStop();
+        try {
+          await invoke("stop_recording");
+        } catch (error) {
+          attempt.cancelled = false;
+          setLastError(getErrorMessage(error));
+        }
+        return;
+      }
       if (operationInFlightRef.current) {
         return;
       }
@@ -526,7 +554,6 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         setIsRecording(false);
         isRecordingRef.current = false;
         setRecordingStartTime(null);
-        setRecordingWarning(null);
         setRecordingOrigin(null);
         recordingOriginRef.current = null;
         setActiveAutoTriggerMode(null);
@@ -692,6 +719,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     <RecordingContext.Provider
       value={{
         isRecording,
+        isStarting,
         lastError,
         recordingWarning,
         captureWidth,

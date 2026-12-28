@@ -103,7 +103,7 @@ fn validate_timestamp(timestamp_seconds: f64) -> Result<(), String> {
     Ok(())
 }
 
-fn extract_frame_with_ffmpeg(
+pub(crate) fn extract_frame_with_ffmpeg(
     ffmpeg_binary_path: &Path,
     recording_path: &Path,
     timestamp_seconds: f64,

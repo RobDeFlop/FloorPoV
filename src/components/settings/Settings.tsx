@@ -94,6 +94,7 @@ const FIELD_IDS = {
   videoQuality: "settings-video-quality",
   videoEncoderPreference: "settings-video-encoder-preference",
   frameRate: "settings-frame-rate",
+  enableDirectGpuCapture: "settings-enable-direct-gpu-capture",
   captureSource: "settings-capture-source",
   captureWindow: "settings-capture-window",
   outputFolder: "settings-output-folder",
@@ -327,27 +328,6 @@ export function Settings({
     try {
       const windows = await invoke<CaptureWindowInfo[]>("list_capture_windows");
       setCaptureWindows(windows);
-
-      // If the saved HWND is stale but a window with the same title is now running
-      // (e.g. the game was restarted and got a new HWND), silently recover to the new
-      // HWND. This mirrors what the Rust backend does at recording time.
-      setFormData((prev) => {
-        if (
-          prev.captureSource !== "window" ||
-          !prev.captureWindowHwnd ||
-          windows.some((w) => w.hwnd === prev.captureWindowHwnd)
-        ) {
-          return prev;
-        }
-
-        const titleMatch = prev.captureWindowTitle
-          ? windows.find((w) => w.title === prev.captureWindowTitle)
-          : null;
-
-        return titleMatch
-          ? { ...prev, captureWindowHwnd: titleMatch.hwnd }
-          : prev;
-      });
     } catch (error) {
       console.error("Failed to list capturable windows:", error);
       setCaptureWindowsError("Could not list open windows. Try Refresh or restart the app.");
@@ -380,11 +360,6 @@ export function Settings({
           label: encoder.label,
         })),
       );
-
-      setFormData((prev) => {
-        const currentIsAvailable = encoders.some((encoder) => encoder.value === prev.videoEncoderPreference);
-        return currentIsAvailable ? prev : { ...prev, videoEncoderPreference: "auto" };
-      });
     } catch (error) {
       console.error("Failed to list available video encoders:", error);
       setVideoEncodersError("Could not detect video encoders. Auto selection is still available.");
@@ -544,16 +519,18 @@ export function Settings({
     return (
       formData.captureSource === "window" &&
       formData.captureWindowHwnd.length > 0 &&
-      !availableCaptureWindowOptions.some(({ value }) => value === formData.captureWindowHwnd)
+      !captureWindows.some((window) => window.hwnd === formData.captureWindowHwnd &&
+        window.title === formData.captureWindowTitle &&
+        (!formData.captureWindowIdentity || window.identity === formData.captureWindowIdentity))
     );
-  }, [availableCaptureWindowOptions, formData.captureSource, formData.captureWindowHwnd]);
+  }, [captureWindows, formData]);
 
   const captureWindowOptions: SettingsSelectOption[] = useMemo(() => {
     const nextCaptureWindowOptions = [...availableCaptureWindowOptions];
 
     if (isSavedCaptureWindowUnavailable) {
       nextCaptureWindowOptions.unshift({
-        value: formData.captureWindowHwnd,
+        value: "unavailable",
         label: formData.captureWindowTitle
           ? `${formData.captureWindowTitle} (Unavailable)`
           : "Previously selected window (Unavailable)",
@@ -572,7 +549,6 @@ export function Settings({
     return nextCaptureWindowOptions;
   }, [
     availableCaptureWindowOptions,
-    formData.captureWindowHwnd,
     formData.captureWindowTitle,
     isLoadingCaptureWindows,
     isSavedCaptureWindowUnavailable,
@@ -602,7 +578,7 @@ export function Settings({
 
       <fieldset
         disabled={isRecording || isSaving}
-        className="m-0 flex min-h-0 flex-1 flex-col border-0 p-0"
+        className="m-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0"
         aria-label="Recording settings"
       >
         <PageHeader
@@ -670,7 +646,7 @@ export function Settings({
                       </label>
                       <SettingsSelect
                         id={FIELD_IDS.captureWindow}
-                        value={formData.captureWindowHwnd}
+                        value={isSavedCaptureWindowUnavailable ? "unavailable" : formData.captureWindowHwnd}
                         options={captureWindowOptions}
                         placeholder="Select a window"
                         disabled={isRecording || isCaptureWindowSelectDisabled}
@@ -680,6 +656,7 @@ export function Settings({
                             ...formData,
                             captureWindowHwnd: nextValue,
                             captureWindowTitle: selectedWindow?.title ?? "",
+                            captureWindowIdentity: selectedWindow?.identity ?? undefined,
                           });
                         }}
                         ariaDescribedBy="settings-capture-window-help"
@@ -704,7 +681,7 @@ export function Settings({
                   {isSavedCaptureWindowUnavailable && (
                     <p className="inline-flex items-center gap-1.5 text-xs text-amber-200">
                       <XCircle className="h-3.5 w-3.5" />
-                      Your previously selected window is unavailable.
+                      Choose the recording window again.
                     </p>
                   )}
 
@@ -768,7 +745,18 @@ export function Settings({
                 <p className="mt-1 text-xs text-neutral-400">Sets your target capture FPS.</p>
               </div>
 
-
+              <div className="col-span-full">
+                <SettingsToggleField
+                  id={FIELD_IDS.enableDirectGpuCapture}
+                  checked={formData.enableDirectGpuCapture}
+                  onChange={(checked) => {
+                    setFormData({ ...formData, enableDirectGpuCapture: checked });
+                  }}
+                  label="Direct GPU capture (experimental)"
+                  description="Try direct capture for windows on supported NVIDIA systems with Auto or NVENC. Otherwise, use standard capture."
+                  experimental
+                />
+              </div>
             </div>
           </SettingsSection>
 
@@ -1121,7 +1109,13 @@ export function Settings({
                 <SettingsSelect
                   id={FIELD_IDS.videoEncoderPreference}
                   value={formData.videoEncoderPreference}
-                  options={videoEncoderOptions}
+                  options={videoEncoderOptions.some(({ value }) => value === formData.videoEncoderPreference)
+                    ? videoEncoderOptions
+                    : [...videoEncoderOptions, {
+                        value: formData.videoEncoderPreference,
+                        label: `${formData.videoEncoderPreference} (unavailable)`,
+                        disabled: true,
+                      }]}
                   disabled={isRecording || isLoadingVideoEncoders}
                   onChange={(nextValue) => {
                     if (isVideoEncoderPreference(nextValue)) {
@@ -1131,7 +1125,7 @@ export function Settings({
                   ariaDescribedBy="settings-video-encoder-help"
                 />
                 <p id="settings-video-encoder-help" className="mt-1 text-xs text-neutral-400">
-                  Auto selects an available encoder. Hardware encoders usually reduce in-game stutter.
+                  Auto tests encoders when recording starts. If you choose an encoder, FloorPoV uses only that encoder.
                 </p>
                 {videoEncodersError && (
                   <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-amber-200">
@@ -1150,7 +1144,7 @@ export function Settings({
                   });
                 }}
                 label="Enable recording diagnostics"
-                description="Write per-second audio and FFmpeg pacing logs for stutter or crackle debugging."
+                description="Log frame delivery, drops and repeats to help diagnose recording stutter."
               />
             </div>
           </section>
