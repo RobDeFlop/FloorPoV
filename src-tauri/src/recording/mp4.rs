@@ -228,6 +228,52 @@ fn read_box_header<R: Read + Seek>(
     })
 }
 
+/// The MP4 sample entry can disagree with the H.264 VUI. Compare both before concatenation.
+pub(super) fn color_tag(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let mut file = File::open(path).map_err(|error| error.to_string())?;
+    let mut end = file.metadata().map_err(|error| error.to_string())?.len();
+    let mut offset = 0;
+    // Our writers map video first. stsd has a full-box header and entry count;
+    // VisualSampleEntry has 78 bytes before its child boxes.
+    for (name, skip) in [
+        (b"moov", 0),
+        (b"trak", 0),
+        (b"mdia", 0),
+        (b"minf", 0),
+        (b"stbl", 0),
+        (b"stsd", 8),
+        (b"avc1", 78),
+        (b"colr", 0),
+    ] {
+        loop {
+            if offset == end && (name == b"colr" || name == b"avc1") {
+                return Ok(None);
+            }
+            let header =
+                read_box_header(&mut file, offset, end).ok_or("Missing video sample entry")?;
+            if header.size > end - offset {
+                return Err("Incomplete video sample entry".into());
+            }
+            if &header.box_type == name {
+                end = offset + header.size;
+                offset += header.header_len + skip;
+                if offset > end {
+                    return Err("Invalid video sample entry".into());
+                }
+                break;
+            }
+            offset += header.size;
+        }
+    }
+    if !(4..=64).contains(&(end - offset)) {
+        return Err("Unsupported MP4 color profile".into());
+    }
+    let mut tag = vec![0; (end - offset) as usize];
+    file.read_exact(&mut tag)
+        .map_err(|error| error.to_string())?;
+    Ok(Some(tag))
+}
+
 fn probe_mp4_reader<R: Read + Seek>(mut reader: R) -> Mp4Probe {
     let Ok(file_len) = reader.seek(SeekFrom::End(0)) else {
         return Mp4Probe::default();

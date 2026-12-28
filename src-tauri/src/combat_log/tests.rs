@@ -967,6 +967,42 @@ fn parses_real_world_log_timestamp_format() {
 }
 
 #[test]
+fn media_session_excludes_probe_time_and_keeps_log_spacing_across_midnight() {
+    let mut accumulator = RecordingMetadataAccumulator::default();
+    accumulator.begin_media_session(10.0, Default::default());
+    for (timestamp, elapsed) in [
+        ("9/10/2026 23:59:59.000", 12.0),
+        ("9/11/2026 00:00:01.500", 12.1),
+    ] {
+        accumulator.consume_combat_log_line(
+            &build_player_death_line(timestamp, "Player-1-00000001"),
+            elapsed,
+        );
+    }
+    let events = accumulator.snapshot().important_events;
+    assert_eq!(events[0].timestamp_seconds, 2.0);
+    assert_eq!(events[1].timestamp_seconds, 4.5);
+}
+
+#[test]
+fn stop_freezes_recorded_events_while_the_watcher_follows_the_next_pull() {
+    let cutoff = crate::recording::RecordingCutoff::default();
+    let mut accumulator = RecordingMetadataAccumulator::default();
+    accumulator.begin_media_session(1.0, cutoff.clone());
+    let death = build_player_death_line("9/10/2026 18:22:35.112", "Player-1-00000001");
+    accumulator.consume_combat_log_line(&death, 2.0);
+    cutoff.set(std::time::Instant::now()).unwrap();
+    let next = "2/22 20:15:11.000  CHALLENGE_MODE_START,\"Voidscar Arena\",2805,557,14";
+    assert!(accumulator.consume_combat_log_line(next, 3.0).is_some());
+    accumulator.consume_combat_log_line(&death, 4.0);
+    let saved = accumulator.snapshot();
+    assert_eq!(saved.important_events.len(), 1);
+    assert_eq!(saved.key_level, None);
+    accumulator.begin_media_session(5.0, Default::default());
+    assert_eq!(accumulator.snapshot().key_level, Some(14));
+}
+
+#[test]
 fn log_clock_spaces_deaths_when_timestamps_include_timezone() {
     let mut accumulator = RecordingMetadataAccumulator::default();
     accumulator.begin_recording_session(0.0);

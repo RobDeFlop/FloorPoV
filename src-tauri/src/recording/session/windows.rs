@@ -1,0 +1,462 @@
+//! Windows selection, encoder negotiation and transitions. Never substitute a desktop for a window.
+mod clocked;
+#[cfg(test)]
+mod tests;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+
+use super::super::{
+    audio_pipeline, ffmpeg,
+    model::*,
+    sanitize_for_filename, segments,
+    window_capture::{self, availability, single_adapter, Adapter},
+};
+use super::probe::{self, Failure};
+use super::segment_runner::{run_segment, Transition, WindowDrain};
+use super::{
+    cancelled, events, start, Audio, Event, Ready, Recorder, Request, Session, Source, StartError,
+    StartResult, Stop,
+};
+use crate::settings::RecordingSettings;
+
+struct Selection {
+    hwnd: String,
+    title: String,
+    identity: Option<String>,
+}
+struct WindowsRecorder {
+    binary: PathBuf,
+    settings: RecordingSettings,
+    requested: Transport,
+    clocked: bool,
+    #[cfg(test)]
+    fault: clocked::Injection,
+}
+
+fn clocked_enabled(value: Option<&str>, source: &Source<Selection>) -> bool {
+    value == Some("clocked") && matches!(source, Source::Window(_))
+}
+
+pub(in crate::recording) async fn start_windows_recording(
+    app: AppHandle,
+    state: SharedRecordingState,
+    settings: RecordingSettings,
+    folder: String,
+    max_bytes: u64,
+) -> StartResult {
+    let source = match settings.capture_source.as_str() {
+        "monitor" => Source::Display,
+        "window" => Source::Window(
+            settings
+                .capture_window_hwnd
+                .clone()
+                .zip(settings.capture_window_title.clone())
+                .map(|(hwnd, title)| Selection {
+                    hwnd,
+                    title,
+                    identity: settings.capture_window_identity.clone(),
+                }),
+        ),
+        _ => return Err("Choose a capture source in Settings.".into()),
+    };
+    let audio = match (
+        settings.enable_system_audio,
+        settings.audio_capture_mode.as_str(),
+    ) {
+        (false, _) => Audio::Off,
+        (true, "desktop") => Audio::Desktop,
+        (true, "wow") => Audio::Game,
+        _ => return Err("Choose an audio source in Settings.".into()),
+    };
+    let clocked = clocked_enabled(std::env::var("FLOORPOV_RECORDER").ok().as_deref(), &source);
+    let binary = if clocked {
+        ffmpeg::clocked_binary_path(&app)?
+    } else {
+        ffmpeg::resolve_ffmpeg_binary_path(&app)?
+    };
+    let request = Request {
+        source,
+        audio,
+        rate: settings.frame_rate,
+        quality: settings.video_quality.clone(),
+        folder: folder.clone().into(),
+        max_bytes,
+        unattended: settings.unattended,
+    };
+    let requested = Transport::requested(std::env::var("FLOORPOV_WGC").ok().as_deref());
+    let recorder = WindowsRecorder {
+        binary: binary.clone(),
+        settings,
+        requested,
+        clocked,
+        #[cfg(test)]
+        fault: Default::default(),
+    };
+    let emitter = app.clone();
+    let result = start(state, request, recorder, binary, move |event| match event {
+        Event::Warning(message) => events::emit_recording_warning(&emitter, message),
+        Event::ClearWarning => events::emit_recording_warning_cleared(&emitter),
+        Event::Finalized(path) => events::emit_recording_finalized(&emitter, path),
+        Event::Stopped => events::emit_recording_stopped(&emitter),
+        Event::Cleanup(cleanup) => {
+            if let Err(error) = emitter.emit("storage-cleanup", cleanup) {
+                tracing::warn!(%error, "Could not report storage cleanup");
+            }
+        }
+    })
+    .await?;
+    if let Err(error) = crate::settings::register_recordings_folder_scope(&app, &folder) {
+        tracing::warn!(%error, "Could not enable playback access");
+    }
+    Ok(result)
+}
+
+struct Plan {
+    _binary_lock: Option<std::fs::File>,
+    input: CaptureInput,
+    mode: RuntimeCaptureMode,
+    adapter: Option<Adapter>,
+    transport: Transport,
+    encoders: Vec<&'static str>,
+    width: u32,
+    height: u32,
+    rate: u32,
+    bitrate: u32,
+    quality: String,
+    audio: Option<&'static str>,
+    deadline: Instant,
+}
+
+impl Plan {
+    fn config<'a>(&'a self, recorder: &'a WindowsRecorder, path: &'a Path) -> SegmentConfig<'a> {
+        SegmentConfig {
+            ffmpeg_binary_path: &recorder.binary,
+            runtime_capture_mode: self.mode,
+            clocked: recorder.clocked,
+            output_path: path,
+            video_quality: &self.quality,
+            transport: self.transport,
+            output_frame_rate: self.rate,
+            bitrate: self.bitrate,
+            audio_capture_mode: self.audio,
+            enable_diagnostics: recorder.settings.enable_recording_diagnostics,
+            video_encoder: self.encoders[0],
+            capture_width: self.width,
+            capture_height: self.height,
+        }
+    }
+
+    fn retry(&mut self, failure: Failure) -> Result<(), String> {
+        probe::invalidate();
+        if failure == Failure::Device && self.transport != Transport::Baseline {
+            self.transport = Transport::Baseline;
+        } else if matches!(failure, Failure::Encoder | Failure::Size | Failure::Device)
+            && self.encoders.len() > 1
+        {
+            self.encoders.remove(0);
+            self.transport = Transport::Baseline;
+        } else {
+            return Err(failure.message(self.width, self.height));
+        }
+        tracing::warn!(?failure, encoder = self.encoders[0], effective = ?self.transport, "Retrying before media start");
+        Ok(())
+    }
+
+    fn verify(&mut self, recorder: &WindowsRecorder, stop: &Stop) -> Result<(), String> {
+        let auto = recorder.settings.video_encoder_preference == "auto";
+        // A recent Auto winner avoids repeatedly probing absent hardware on consecutive pulls.
+        for (index, encoder) in self.encoders.iter().enumerate() {
+            if index > 0 && self.transport != Transport::Baseline {
+                break;
+            }
+            let mut candidate = self.config(recorder, Path::new(""));
+            candidate.video_encoder = encoder;
+            if probe::recent(&candidate, self.adapter.as_ref(), auto) {
+                self.encoders.drain(..index);
+                return Ok(());
+            }
+        }
+        let scratch =
+            segments::create_segment_workspace(std::env::temp_dir().join("floorpov_probe.mp4"))?;
+        let result = (|| {
+            for attempt in 0..=ffmpeg::ENCODERS.len() {
+                if cancelled(stop) {
+                    return Err(super::CANCELLED.into());
+                }
+                if Instant::now() >= self.deadline {
+                    return Err(Failure::Timeout.message(self.width, self.height));
+                }
+                if availability(&self.input) == WindowCaptureAvailability::Closed {
+                    return Err(Failure::Access.message(self.width, self.height));
+                }
+                let path = segments::build_segment_output_path(&scratch, attempt);
+                let config = self.config(recorder, &path);
+                match probe::verify(&config, self.adapter.as_ref(), auto, stop, self.deadline) {
+                    Ok(()) => return Ok(()),
+                    Err(failure) => self.retry(failure)?,
+                }
+            }
+            Err(Failure::Encoder.message(self.width, self.height))
+        })();
+        if let Err(error) = std::fs::remove_dir_all(scratch) {
+            tracing::warn!(%error, "Could not remove generated probe files");
+        }
+        result
+    }
+}
+
+impl Recorder for WindowsRecorder {
+    type Selection = Selection;
+    type Plan = Plan;
+
+    fn prepare(
+        &self,
+        request: &Request<Selection>,
+        stop: &Stop,
+    ) -> Result<Ready<Plan>, StartError> {
+        if cancelled(stop) {
+            return Err(StartError::Cancelled);
+        }
+        let binary_lock = self
+            .clocked
+            .then(|| ffmpeg::verify_clocked_binary(&self.binary))
+            .transpose()?;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        if cancelled(stop) {
+            return Err(StartError::Cancelled);
+        }
+        let input = match &request.source {
+            Source::Display => CaptureInput::Monitor,
+            Source::Window(None) => return Err(StartError::ActionRequired),
+            Source::Window(Some(selection)) => window_capture::selected_window(
+                &selection.hwnd,
+                &selection.title,
+                selection.identity.as_deref(),
+            )
+            .ok_or(StartError::ActionRequired)?,
+        };
+        let (mode, prefix) = match &input {
+            CaptureInput::Monitor => (RuntimeCaptureMode::Monitor, "screen".into()),
+            CaptureInput::Window { title, .. } => {
+                let mode = match availability(&input) {
+                    WindowCaptureAvailability::Available => RuntimeCaptureMode::Window,
+                    WindowCaptureAvailability::Minimized => RuntimeCaptureMode::Black,
+                    WindowCaptureAvailability::Closed => return Err(StartError::ActionRequired),
+                };
+                let title = sanitize_for_filename(title);
+                (
+                    mode,
+                    if title.is_empty() {
+                        "window".into()
+                    } else {
+                        format!("window_{title}")
+                    },
+                )
+            }
+        };
+        let (width, height) = window_capture::dimensions(&input)?;
+        let rate = request.rate;
+        if rate == 0 {
+            return Err(StartError::Unavailable(
+                "Choose a valid recording frame rate.".into(),
+            ));
+        }
+        let audio = match request.audio {
+            Audio::Game => Some("wow"),
+            Audio::Desktop => Some("desktop"),
+            Audio::Off => None,
+            #[cfg(test)]
+            Audio::Pulses => Some("test-pulses"),
+        };
+        if let Some(scope) = audio {
+            audio_pipeline::validate_system_audio_capture_available(scope)?;
+        }
+        let preference = self.settings.video_encoder_preference.as_str();
+        let encoders: Vec<_> = ffmpeg::ENCODERS
+            .into_iter()
+            .filter(|name| preference == "auto" || *name == preference)
+            .collect();
+        let Some(&encoder) = encoders.first() else {
+            return Err(StartError::Unavailable(
+                "Choose a supported video encoder in Settings.".into(),
+            ));
+        };
+        let adapter = single_adapter();
+        let (transport, reason) = if self.requested == Transport::Baseline {
+            (Transport::Baseline, "disabled")
+        } else if mode != RuntimeCaptureMode::Window {
+            (Transport::Baseline, "display-or-black-first")
+        } else if encoder != "h264_nvenc" {
+            (Transport::Baseline, "encoder")
+        } else if !adapter
+            .as_ref()
+            .is_some_and(|device| device.direct_eligible(&input))
+        {
+            (Transport::Baseline, "unverified-device-or-color")
+        } else {
+            (self.requested, "eligible")
+        };
+        tracing::info!(requested = ?self.requested, ?transport, reason, adapter = adapter.as_ref().map_or("unknown-or-hybrid", Adapter::class), width, height, rate, "Window capture eligibility");
+        let mut plan = Plan {
+            _binary_lock: binary_lock,
+            input,
+            mode,
+            adapter,
+            transport,
+            encoders,
+            width,
+            height,
+            rate,
+            bitrate: self.settings.effective_bitrate(width, height),
+            quality: request.quality.clone(),
+            audio,
+            deadline,
+        };
+        plan.verify(self, stop)?;
+        if availability(&plan.input) == WindowCaptureAvailability::Closed {
+            return Err(StartError::ActionRequired);
+        }
+        Ok(Ready {
+            platform: plan,
+            window_only: mode != RuntimeCaptureMode::Monitor,
+            audio: request.audio,
+            width,
+            height,
+            estimated_bytes: self.settings.estimate_size_bytes_for_capture(width, height),
+            prefix,
+        })
+    }
+
+    fn record(&self, plan: &mut Plan, session: &mut Session) -> Result<(), String> {
+        if self.clocked {
+            tracing::info!("Using the clocked window recorder");
+            return self.record_clocked(plan, session);
+        }
+        let mut drain = None;
+        let result = self.record_segments(plan, session, &mut drain);
+        if drain.is_some_and(|window| (window.finish)().is_none()) {
+            return Err("The window writer did not finish cleanly.".into());
+        }
+        result
+    }
+}
+
+impl WindowsRecorder {
+    /// A device change is retryable only before committing to a stream format.
+    fn recheck_device(&self, plan: &mut Plan, session: &Session) -> Result<bool, String> {
+        let changed = plan.encoders[0] != "libx264" && plan.adapter != single_adapter();
+        let ineligible = plan.transport != Transport::Baseline
+            && plan.mode == RuntimeCaptureMode::Window
+            && !plan
+                .adapter
+                .as_ref()
+                .is_some_and(|adapter| adapter.direct_eligible(&plan.input));
+        if !changed && !ineligible {
+            return Ok(false);
+        }
+        probe::invalidate();
+        if session.started.is_none() {
+            return Err(Failure::Device.message(plan.width, plan.height));
+        }
+        if plan.transport != Transport::Baseline {
+            plan.retry(Failure::Device)?;
+        }
+        plan.adapter = single_adapter();
+        plan.verify(self, &session.stop)?;
+        Ok(true)
+    }
+
+    fn record_segments(
+        &self,
+        plan: &mut Plan,
+        session: &mut Session,
+        drain: &mut Option<WindowDrain>,
+    ) -> Result<(), String> {
+        let mut index = 0;
+        let mut interrupted = false;
+        while !session.stopping() {
+            let starting = session.started.is_some();
+            if starting && Instant::now() >= plan.deadline {
+                return Err(Failure::Timeout.message(plan.width, plan.height));
+            }
+            match availability(&plan.input) {
+                WindowCaptureAvailability::Closed => {
+                    return Err(Failure::Access.message(plan.width, plan.height))
+                }
+                WindowCaptureAvailability::Minimized => {
+                    plan.mode = RuntimeCaptureMode::Black;
+                    if starting && plan.transport != Transport::Baseline {
+                        plan.transport = Transport::Baseline;
+                        plan.verify(self, &session.stop)?;
+                    }
+                }
+                WindowCaptureAvailability::Available if plan.mode == RuntimeCaptureMode::Black => {
+                    plan.mode = RuntimeCaptureMode::Window
+                }
+                _ => {}
+            }
+            if plan.mode == RuntimeCaptureMode::Window {
+                interrupted |= drain
+                    .take()
+                    .is_some_and(|window| (window.finish)().is_none());
+            }
+            if self.recheck_device(plan, session)? {
+                continue;
+            }
+            if session.stopping() {
+                break;
+            }
+            let path = segments::build_segment_output_path(&session.workspace, index);
+            index += 1;
+            let config = plan.config(self, &path);
+            let deadline = if starting {
+                plan.deadline
+            } else if let Some(window) = drain.as_ref() {
+                window.black_deadline
+            } else {
+                Instant::now() + Duration::from_secs(10)
+            };
+            let outcome = run_segment(&config, &plan.input, session, deadline, drain);
+            let nonempty = path.metadata().is_ok_and(|file| file.len() > 0);
+            let media =
+                outcome.frames > 0 || super::super::mp4::probe_mp4(&path).is_usable_segment();
+            if media {
+                session.finished_segment(path, outcome.duration);
+                // A short-lived child can flush frames on exit before its first progress
+                // report. Preserve them, but never mix another encoder or announce a start.
+                if session.started.is_some() {
+                    probe::invalidate();
+                    return Err("The recorder exited before video and audio were ready.".into());
+                }
+            } else if nonempty {
+                session.retain_parts = true;
+            }
+            match outcome.transition {
+                Transition::Stop if !outcome.damaged => break,
+                Transition::Switch(mode) => {
+                    // A timed-out WGC shutdown must not discard the rest of the pull.
+                    interrupted |= outcome.damaged;
+                    plan.mode = mode;
+                }
+                Transition::Failure(failure) if starting && !media && !session.stopping() => {
+                    plan.retry(failure)?;
+                    plan.verify(self, &session.stop)?;
+                }
+                other => {
+                    probe::invalidate();
+                    let failure = if let Transition::Failure(failure) = other {
+                        failure
+                    } else {
+                        Failure::Unknown
+                    };
+                    return Err(failure.message(plan.width, plan.height));
+                }
+            }
+        }
+        if interrupted {
+            return Err("A capture transition lost media.".into());
+        }
+        Ok(())
+    }
+}

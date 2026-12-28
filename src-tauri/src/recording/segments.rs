@@ -43,9 +43,7 @@ fn format_concat_entry(path: &Path, duration: Option<Duration>) -> String {
     let escaped = normalized.replace('\'', "'\\''");
     let mut entry = format!("file '{escaped}'\n");
     if let Some(dur) = duration {
-        // The `duration` directive tells the concat demuxer the wall-clock length of each
-        // segment, overriding any internal timestamps. This prevents synthetic sources
-        // (like `color`) from inflating the final video duration beyond real time.
+        // Each interval must accommodate every track, including trailing AAC packets.
         entry.push_str(&format!("duration {:.6}\n", dur.as_secs_f64()));
     }
     entry
@@ -76,7 +74,9 @@ fn concat_segments(
     segment_durations: &[Duration],
     output_path: &Path,
 ) -> Result<(), String> {
-    let concat_path = write_concat_file(segment_workspace, segment_paths, segment_durations)?;
+    let (intervals, expected) =
+        super::packets::boundaries(ffmpeg_binary_path, segment_paths, segment_durations)?;
+    let concat_path = write_concat_file(segment_workspace, segment_paths, &intervals)?;
 
     let mut command = Command::new(ffmpeg_binary_path);
     #[cfg(target_os = "windows")]
@@ -108,7 +108,7 @@ fn concat_segments(
         ));
     }
 
-    Ok(())
+    super::packets::verify_join(ffmpeg_binary_path, output_path, expected)
 }
 
 fn stage_and_verify(
@@ -170,7 +170,7 @@ pub(super) fn remux_to_library_mp4(
     reserved_identity: Option<super::storage::RecordingFileIdentity>,
 ) -> Result<(), String> {
     let capture_handle = if let Some(reserved_identity) = reserved_identity {
-        // Monitor capture is visible at its reserved path while FFmpeg is recording.
+        // Never remux a replacement at a caller's reserved path.
         let (file, identity) = super::storage::open_recording_source(output_path)
             .map_err(|error| format!("Failed to open recorded monitor capture: {error}"))?;
         if identity != reserved_identity {
@@ -212,9 +212,15 @@ fn write_remuxed_video(
         .arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")
-        .arg("-y")
-        .arg("-i")
+        .args([
+            "-xerror",
+            "-abort_on",
+            "empty_output+empty_output_stream",
+            "-n",
+            "-i",
+        ])
         .arg(input_path)
+        .args(["-map", "0:v:0", "-map", "0:a:0?"])
         .arg("-c")
         .arg("copy")
         .arg("-movflags")
@@ -370,20 +376,55 @@ fn collect_decodable_segments(
     (paths, durations)
 }
 
-pub(crate) fn finalize_segmented_recording(
+#[cfg(test)]
+fn finalize_segmented_recording(
     ffmpeg_binary_path: &Path,
     segment_workspace: &Path,
     segment_paths: &[PathBuf],
     segment_durations: &[Duration],
     output_path: &str,
 ) -> Result<(), String> {
-    let output_path = Path::new(output_path);
+    publish_segments(
+        ffmpeg_binary_path,
+        segment_workspace,
+        segment_paths,
+        segment_durations,
+        Path::new(output_path),
+        None,
+        false,
+    )
+    .map(|_| ())
+}
+
+pub(super) fn publish_segments(
+    ffmpeg_binary_path: &Path,
+    segment_workspace: &Path,
+    segment_paths: &[PathBuf],
+    segment_durations: &[Duration],
+    output_path: &Path,
+    reservation: Option<super::storage::RecordingFileIdentity>,
+    retain_parts: bool,
+) -> Result<bool, String> {
+    let publish = |source: &Path| {
+        if let Some(identity) = reservation {
+            // Remove only our empty reservation, then publish with create-new semantics.
+            if let Err(error) = super::storage::stamp_recording_ownership(source) {
+                tracing::warn!(%error, "Saved recording without storage ownership");
+            }
+            super::storage::discard_empty_recording(output_path, identity)
+                .map_err(|error| error.to_string())?;
+            return super::storage::publish_new(source, output_path)
+                .map_err(|error| format!("Could not publish recording: {error}"));
+        }
+        replace_video(source, output_path)
+    };
     let result = match segment_paths {
         [segment_path]
-            if super::mp4::probe_mp4(segment_path).is_library_ready()
+            if !retain_parts
+                && super::mp4::probe_mp4(segment_path).is_library_ready()
                 && super::mp4::has_complete_segment_media(segment_path) =>
         {
-            replace_video(segment_path, output_path).map(|()| (1, true))
+            publish(segment_path).map(|()| (1, true))
         }
         _ => {
             // Publish only after recovery succeeds. A failed rename says nothing about the footage.
@@ -401,7 +442,7 @@ pub(crate) fn finalize_segmented_recording(
                 remove_temporary_video(prefix_path);
             }
             staged.and_then(|joined_segments| {
-                replace_video(&staged_path, output_path)?;
+                publish(&staged_path)?;
                 let complete =
                     joined_segments == segment_paths.len() && usable.recovered_prefixes.is_empty();
                 Ok((joined_segments, complete))
@@ -410,8 +451,10 @@ pub(crate) fn finalize_segmented_recording(
     };
     match result {
         Ok((_, true)) => {
-            cleanup_segment_workspace(segment_workspace);
-            Ok(())
+            if !retain_parts {
+                cleanup_segment_workspace(segment_workspace);
+            }
+            Ok(true)
         }
         Ok((joined_segments, false)) => {
             tracing::warn!(
@@ -420,7 +463,7 @@ pub(crate) fn finalize_segmented_recording(
                 total_segments = segment_paths.len(),
                 "Saved a partial recording; kept all recording segments"
             );
-            Ok(())
+            Ok(false)
         }
         Err(error) => {
             tracing::warn!(
@@ -704,7 +747,7 @@ mod tests {
         .is_err());
 
         assert!(!output.exists());
-        assert!(concat_file_path(&workspace).is_file());
+        assert!(!workspace.join(STAGED_RECORDING_FILE_NAME).exists());
         for path in &segments {
             assert_eq!(fs::read(path).unwrap(), TEST_FRAGMENTED_MP4);
         }
@@ -769,12 +812,16 @@ mod tests {
         assert!(!workspace.exists());
     }
 
+    fn pinned() -> &'static Path {
+        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/bin/ffmpeg.exe"))
+    }
+
     fn write_ffmpeg_segment(path: &Path) {
         write_ffmpeg_segment_for_seconds(path, "1");
     }
 
     fn write_ffmpeg_segment_for_seconds(path: &Path, seconds: &str) {
-        let status = Command::new("ffmpeg")
+        let status = Command::new(pinned())
             .args([
                 "-hide_banner",
                 "-loglevel",
@@ -800,8 +847,8 @@ mod tests {
     }
 
     fn count_video_frames(output: &Path) -> usize {
-        let frame_checksums = Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "error", "-i"])
+        let frame_checksums = Command::new(pinned())
+            .args(["-hide_banner", "-loglevel", "error", "-xerror", "-i"])
             .arg(output)
             .args(["-fps_mode", "passthrough", "-f", "framecrc", "-"])
             .output()
@@ -814,7 +861,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires FFmpeg on PATH"]
+    #[ignore = "requires pinned FFmpeg"]
     fn finalize_segmented_recording_joins_paths_with_apostrophes_in_ffmpeg() {
         let directory = TestRecordingDirectory::new();
         let (output, workspace) = directory.new_workspace();
@@ -824,7 +871,7 @@ mod tests {
         }
 
         finalize_segmented_recording(
-            Path::new("ffmpeg"),
+            pinned(),
             &workspace,
             &segments,
             &[Duration::from_secs(1); 2],
@@ -843,7 +890,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires FFmpeg on PATH"]
+    #[ignore = "requires pinned FFmpeg"]
     fn remux_stamps_the_candidate_without_marking_an_existing_public_video() {
         let directory = TestRecordingDirectory::new();
         let output = directory.0.join("capture.mp4");
@@ -852,7 +899,7 @@ mod tests {
         drop(reserved);
         write_ffmpeg_segment(&output);
         let captured = fs::File::open(&output).unwrap();
-        super::remux_to_library_mp4(Path::new("ffmpeg"), &output, Some(expected)).unwrap();
+        super::remux_to_library_mp4(pinned(), &output, Some(expected)).unwrap();
         assert_eq!(
             super::super::storage::owned_recording_metadata(&output)
                 .unwrap()
@@ -865,8 +912,7 @@ mod tests {
         fs::rename(replacement, &output).unwrap();
         let contents = fs::read(&output).unwrap();
         assert!(super::super::mp4::probe_mp4(&output).has_media_fragment());
-        let error =
-            super::remux_to_library_mp4(Path::new("ffmpeg"), &output, Some(expected)).unwrap_err();
+        let error = super::remux_to_library_mp4(pinned(), &output, Some(expected)).unwrap_err();
         assert!(error.contains("replaced before finalization"));
         assert_eq!(fs::read(&output).unwrap(), contents);
         assert!(super::super::storage::owned_recording_metadata(&output)
@@ -876,7 +922,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires FFmpeg on PATH"]
+    #[ignore = "requires pinned FFmpeg"]
     fn finalize_segmented_recording_keeps_a_fragment_truncated_before_mdat() {
         let directory = TestRecordingDirectory::new();
         let (output, workspace) = directory.new_workspace();
@@ -892,14 +938,16 @@ mod tests {
         fs::write(&segments[1], truncated).unwrap();
         assert!(super::super::mp4::probe_mp4(&segments[1]).is_usable_segment());
 
-        finalize_segmented_recording(
-            Path::new("ffmpeg"),
+        assert!(!publish_segments(
+            pinned(),
             &workspace,
             &segments,
             &[Duration::from_secs(1); 2],
-            output.to_str().unwrap(),
+            &output,
+            None,
+            false
         )
-        .unwrap();
+        .unwrap());
 
         assert_eq!(count_video_frames(&output), 10);
         assert_eq!(fs::read(&segments[0]).unwrap(), healthy);
@@ -907,7 +955,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires FFmpeg on PATH"]
+    #[ignore = "requires pinned FFmpeg"]
     fn finalize_segmented_recording_recovers_a_complete_fragment_before_a_torn_tail() {
         for include_complete_segment in [false, true] {
             let directory = TestRecordingDirectory::new();
@@ -941,14 +989,16 @@ mod tests {
                 .map(|path| fs::read(path).unwrap())
                 .collect();
 
-            finalize_segmented_recording(
-                Path::new("ffmpeg"),
+            assert!(!publish_segments(
+                pinned(),
                 &workspace,
                 &segments,
                 &durations,
-                output.to_str().unwrap(),
+                &output,
+                None,
+                false
             )
-            .unwrap();
+            .unwrap());
 
             assert_eq!(count_video_frames(&output), expected_frames);
             assert!(workspace.is_dir());
@@ -959,7 +1009,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires FFmpeg on PATH"]
+    #[ignore = "requires pinned FFmpeg"]
     fn finalize_segmented_recording_recovers_a_prefix_without_removing_inputs() {
         let directory = TestRecordingDirectory::new();
         let (output, workspace) = directory.new_workspace();
@@ -969,17 +1019,125 @@ mod tests {
         fs::write(&segments[1], TEST_FRAGMENTED_MP4).unwrap();
         let first_segment = fs::read(&segments[0]).unwrap();
 
-        finalize_segmented_recording(
-            Path::new("ffmpeg"),
+        assert!(!publish_segments(
+            pinned(),
             &workspace,
             &segments,
             &[Duration::from_secs(1); 2],
-            output.to_str().unwrap(),
+            &output,
+            None,
+            false
         )
-        .unwrap();
+        .unwrap());
 
         assert!(super::super::mp4::probe_mp4(&output).is_library_ready());
         assert_eq!(fs::read(&segments[0]).unwrap(), first_segment);
         assert_eq!(fs::read(&segments[1]).unwrap(), TEST_FRAGMENTED_MP4);
+    }
+
+    fn check_audio_cuts(direct: bool) {
+        let directory = TestRecordingDirectory::new();
+        let (output, workspace) = directory.new_workspace();
+        let paths = [0, 1, 2].map(|index| build_segment_output_path(&workspace, index));
+        for (index, path) in paths.iter().enumerate() {
+            let mut command = Command::new(pinned());
+            command.args(["-v", "error"]);
+            if direct {
+                command.args([
+                    "-init_hw_device",
+                    "d3d11va=gpu:0",
+                    "-filter_hw_device",
+                    "gpu",
+                ]);
+            }
+            let color = if index == 1 { "black" } else { "red" };
+            command.args([
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color={color}:s=1920x1080:r=60,format=bgra"),
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-t",
+                "2",
+                "-vf",
+                if direct { "hwupload" } else { "format=yuv420p" },
+                "-c:v",
+                if direct { "h264_nvenc" } else { "libx264" },
+                "-preset",
+                if direct { "p3" } else { "superfast" },
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                super::super::mp4::RECORDING_MOVFLAGS,
+            ]);
+            assert!(command.arg(path).status().unwrap().success());
+        }
+        let exact = [Duration::from_secs(2); 3];
+        let list = write_concat_file(&workspace, &paths, &exact).unwrap();
+        let control = Command::new(pinned())
+            .args([
+                "-v", "warning", "-xerror", "-f", "concat", "-safe", "0", "-i",
+            ])
+            .arg(list)
+            .args(["-c", "copy"])
+            .arg(workspace.join("control.mp4"))
+            .output()
+            .unwrap();
+        assert!(!control.status.success());
+        assert!(String::from_utf8_lossy(&control.stderr)
+            .to_lowercase()
+            .contains("non-monotonic"));
+        let (intervals, counts) =
+            super::super::packets::boundaries(pinned(), &paths, &exact).unwrap();
+        println!("direct={direct}, intervals={intervals:?}, packets={counts:?}");
+        assert!(intervals
+            .iter()
+            .all(|interval| *interval > exact[0] && *interval < Duration::from_millis(2050)));
+        assert!(
+            publish_segments(pinned(), &workspace, &paths, &exact, &output, None, false).unwrap()
+        );
+        assert_eq!(count_video_frames(&output), 360);
+        let decoded = Command::new(pinned())
+            .args(["-v", "error", "-xerror", "-i"])
+            .arg(output)
+            .args([
+                "-vf",
+                "scale=1:1",
+                "-fps_mode",
+                "passthrough",
+                "-pix_fmt",
+                "rgb24",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        assert!(decoded.status.success());
+        for (index, pixel) in decoded.stdout.as_chunks::<3>().0.iter().enumerate() {
+            assert!(pixel[1] < 12 && pixel[2] < 12);
+            assert!(if (120..240).contains(&index) {
+                pixel[0] < 12
+            } else {
+                pixel[0] > 235
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "requires pinned FFmpeg"]
+    fn measured_aac_boundaries_preserve_1080p60_cuts() {
+        check_audio_cuts(false);
+    }
+
+    #[test]
+    #[ignore = "requires pinned FFmpeg and NVIDIA D3D11/NVENC"]
+    fn measured_aac_boundaries_preserve_direct_1080p60_cuts() {
+        check_audio_cuts(true);
     }
 }

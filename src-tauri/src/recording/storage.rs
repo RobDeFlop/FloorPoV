@@ -73,6 +73,27 @@ pub(super) fn create_output_reservation(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+pub(super) fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+        let wide = |path: &Path| {
+            path.as_os_str()
+                .encode_wide()
+                .chain([0])
+                .collect::<Vec<_>>()
+        };
+        // Unlike fs::rename, MoveFileW never replaces a competing destination.
+        if unsafe { MoveFileW(wide(source).as_ptr(), wide(destination).as_ptr()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    std::fs::hard_link(source, destination)
+}
+
 pub(super) fn discard_output_reservation(file: File) -> io::Result<()> {
     #[cfg(windows)]
     {

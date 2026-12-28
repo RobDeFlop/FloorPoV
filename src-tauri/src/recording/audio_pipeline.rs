@@ -4,7 +4,6 @@ use std::mem::size_of;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc as std_mpsc;
 use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
 
 use wasapi::{
@@ -145,7 +144,7 @@ fn build_loopback_capture_context(
     let audio_client = match target {
         LoopbackTarget::WowProcess => {
             let process_id = find_wow_process_id()?;
-            tracing::info!(process_id, "Capturing audio from the WoW process");
+            tracing::info!("Capturing audio from the WoW process");
             AudioClient::new_application_loopback_client(process_id, true)
                 .map_err(|error| format!("Failed to create WoW process audio loopback: {error}"))?
         }
@@ -170,6 +169,10 @@ fn build_loopback_capture_context(
 pub(crate) fn validate_system_audio_capture_available(
     audio_capture_mode: &str,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    if audio_capture_mode == "test-pulses" {
+        return Ok(());
+    }
     let _ = build_loopback_capture_context(audio_capture_mode)?;
     Ok(())
 }
@@ -179,7 +182,12 @@ pub(crate) fn run_system_audio_capture_to_queue(
     stop_rx: std_mpsc::Receiver<()>,
     stats: Arc<AudioPipelineStats>,
     audio_capture_mode: String,
+    clock: Option<std_mpsc::Sender<std::time::Instant>>,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    if audio_capture_mode == "test-pulses" {
+        return tests::send_pulses(audio_tx, stop_rx, stats, clock);
+    }
     let (audio_client, capture_client, wave_format) =
         build_loopback_capture_context(&audio_capture_mode)?;
     let event_handle = audio_client
@@ -190,6 +198,12 @@ pub(crate) fn run_system_audio_capture_to_queue(
         .start_stream()
         .map_err(|error| format!("Failed to start system audio stream: {error}"))?;
 
+    // Opening the WASAPI client can take much longer than a capture block.
+    if let Some(clock) = clock {
+        clock
+            .send(std::time::Instant::now())
+            .map_err(|_| "Audio start cancelled")?;
+    }
     let mut sample_queue: VecDeque<u8> = VecDeque::new();
     let chunk_size_bytes = wave_format.get_blockalign() as usize * SYSTEM_AUDIO_CHUNK_FRAMES;
     let mut should_stop = false;
@@ -203,19 +217,13 @@ pub(crate) fn run_system_audio_capture_to_queue(
 
         let next_packet_frames = match capture_client.get_next_packet_size() {
             Ok(packet_size) => packet_size.unwrap_or(0),
-            Err(error) => {
-                tracing::warn!("Failed to poll system audio packets: {error}");
-                thread::sleep(Duration::from_millis(10));
-                continue;
-            }
+            Err(error) => return Err(format!("Failed to poll system audio packets: {error}")),
         };
 
         if next_packet_frames > 0 {
-            if let Err(error) = capture_client.read_from_device_to_deque(&mut sample_queue) {
-                tracing::warn!("Failed to read system audio packet: {error}");
-                thread::sleep(Duration::from_millis(10));
-                continue;
-            }
+            capture_client
+                .read_from_device_to_deque(&mut sample_queue)
+                .map_err(|error| format!("Failed to read system audio packet: {error}"))?;
         }
 
         while sample_queue.len() >= chunk_size_bytes {
@@ -279,7 +287,6 @@ pub(crate) fn run_audio_queue_to_writer<W: Write>(
 
         match audio_rx.recv_timeout(Duration::from_millis(10)) {
             Ok(chunk) => {
-                stats.dequeued_chunks.fetch_add(1, Ordering::Relaxed);
                 if let Err(error) = writer.write_all(&chunk) {
                     if matches!(
                         error.kind(),
@@ -292,25 +299,72 @@ pub(crate) fn run_audio_queue_to_writer<W: Write>(
                         "Failed to write system audio buffer to FFmpeg: {error}"
                     ));
                 }
+                stats.written_chunks.fetch_add(1, Ordering::Relaxed);
             }
             Err(std_mpsc::RecvTimeoutError::Timeout) => continue,
             Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
 
-    let _ = writer.flush();
-    Ok(())
+    writer
+        .flush()
+        .map_err(|error| format!("Failed to flush recording audio: {error}"))
 }
 
 pub(crate) fn is_expected_audio_disconnect_error(error: &str) -> bool {
     error.contains("os error 10053")
+        || error.contains("os error 10054")
         || error.contains("Broken pipe")
         || error.contains("connection reset")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_wow_process_name, select_loopback_target, LoopbackTarget};
+    use super::*;
+
+    // Match the white patch in tests/fixtures/window.ps1 on each even UTC second.
+    // Neither loopback nor a playback device is opened for this fixture.
+    pub(super) fn send_pulses(
+        audio_tx: std_mpsc::SyncSender<Vec<u8>>,
+        stop_rx: std_mpsc::Receiver<()>,
+        stats: Arc<AudioPipelineStats>,
+        clock: Option<std_mpsc::Sender<std::time::Instant>>,
+    ) -> Result<(), String> {
+        use std::time::{Instant, SystemTime, UNIX_EPOCH};
+        let origin = Instant::now();
+        if let Some(clock) = clock {
+            clock.send(origin).map_err(|_| "Audio start cancelled")?;
+        }
+        let phase = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as usize
+            % 2000;
+        let mut frame = phase * 48;
+        for chunk in 1.. {
+            let deadline = origin + Duration::from_millis(chunk * 20);
+            if !matches!(
+                stop_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+                Err(std_mpsc::RecvTimeoutError::Timeout)
+            ) {
+                return Ok(());
+            }
+            let mut pcm = vec![0; SYSTEM_AUDIO_CHUNK_FRAMES * 4];
+            for stereo in pcm.as_chunks_mut::<4>().0 {
+                if frame % 96000 < 3840 {
+                    let sample: i16 = if frame % 48 < 24 { 6000 } else { -6000 };
+                    stereo[..2].copy_from_slice(&sample.to_le_bytes());
+                    stereo[2..].copy_from_slice(&sample.to_le_bytes());
+                }
+                frame += 1;
+            }
+            if audio_tx.send(pcm).is_err() {
+                break;
+            }
+            stats.queued_chunks.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
+    }
 
     #[test]
     fn select_loopback_target_for_wow() {

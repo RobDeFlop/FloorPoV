@@ -38,12 +38,13 @@ interface SidebarProps {
 }
 
 export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) {
-  const [isRecordingBusy, setIsRecordingBusy] = useState(false);
-  const [recordingAction, setRecordingAction] = useState<'starting' | 'stopping' | null>(null);
+  const [isStopping, setIsStopping] = useState(false);
   const [appVersion, setAppVersion] = useState<string>("...");
   const reduceMotion = useReducedMotion();
   const {
     isRecording,
+    isStarting,
+    recordingWarning,
     recordingDuration,
     appStatusDetail,
     lastError,
@@ -58,17 +59,12 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
   const isDebug = currentView === "debug";
   // When idle and the selected window is gone, shift the status box to amber.
   const idleTheme = isSelectedWindowAlive ? "emerald" : "amber";
-  // The idle amber label already reports a missing window, which outranks every other detail.
-  const statusDetail = !isRecording && !isSelectedWindowAlive ? null : appStatusDetail;
+  const recordingAction = isStopping || isStarting;
 
   const handleRecordingToggle = async () => {
-    if (isRecordingBusy) {
-      return;
-    }
-
-    setIsRecordingBusy(true);
-    const shouldStopRecording = isRecording;
-    setRecordingAction(shouldStopRecording ? 'stopping' : 'starting');
+    if (isStopping) return;
+    const shouldStopRecording = isRecording || isStarting;
+    if (shouldStopRecording) setIsStopping(true);
     
     try {
       if (shouldStopRecording) {
@@ -79,8 +75,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
     } catch (error) {
       console.error("Recording toggle failed:", error);
     } finally {
-      setIsRecordingBusy(false);
-      setRecordingAction(null);
+      if (shouldStopRecording) setIsStopping(false);
     }
   };
 
@@ -110,7 +105,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
 
   const getRecordingTooltip = () => {
     if (recordingAction) {
-      return recordingAction === 'stopping' ? 'Stopping...' : 'Starting...';
+      return isStopping ? "Stopping recording" : "Cancel recording start";
     }
 
     if (!isRecording && !isSelectedWindowAlive) {
@@ -229,7 +224,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
         <motion.button
           type="button"
           onClick={handleRecordingToggle}
-          disabled={isRecordingBusy || (!isRecording && !isSelectedWindowAlive)}
+          disabled={isStopping || (!isStarting && !isRecording && !isSelectedWindowAlive)}
           className={`relative rounded-sm px-4 py-2.5 transition-colors cursor-pointer w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 ${
             isRecording
               ? "border border-rose-300/40 bg-rose-500/15 shadow-[0_0_0_1px_rgba(251,113,133,0.22)] hover:bg-rose-500/20"
@@ -288,21 +283,21 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
                       exit={{ opacity: 0 }}
                       transition={contentTransition}
                     >
-                      {idleTheme === "amber" ? "Window not running." : "Ready to record."}
+                      {isStarting ? "Starting… Cancel" : idleTheme === "amber" ? "Window unavailable" : "Ready to record."}
                     </motion.div>
                   )}
                 </AnimatePresence>
               </div>
-              {statusDetail && (
-                <p className="mt-1 line-clamp-2 text-xs text-neutral-400" title={statusDetail}>
-                  {statusDetail}
+              {appStatusDetail && (
+                <p className="mt-1 line-clamp-2 text-xs text-neutral-400" title={appStatusDetail}>
+                  {appStatusDetail}
                 </p>
               )}
             </div>
           </div>
         </motion.button>
 
-        {lastError && (
+        {(lastError || (!isRecording && recordingWarning)) && (
           <p
             className="mt-2 rounded-sm border border-rose-300/30 bg-rose-500/10 px-2.5 py-2 text-xs leading-5 text-rose-200"
             role="alert"
@@ -310,9 +305,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
             <span className="inline-flex items-start gap-1.5">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" aria-hidden="true" />
               <span>
-                {isRecording
-                  ? `Could not stop recording: ${lastError}`
-                  : `Recording failed. Try again: ${lastError}`}
+                {lastError ?? recordingWarning}
               </span>
             </span>
           </p>

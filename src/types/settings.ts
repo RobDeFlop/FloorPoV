@@ -15,6 +15,7 @@ export interface RecordingSettings {
   captureSource: CaptureSource;
   captureWindowHwnd: string;
   captureWindowTitle: string;
+  captureWindowIdentity?: string;
   outputFolder: string;
   wowFolder: string;
   maxStorageGB: number;

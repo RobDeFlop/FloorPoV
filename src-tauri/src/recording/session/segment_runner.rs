@@ -1,822 +1,490 @@
+//! Own one FFmpeg process, including every reader and audio worker, until it is reaped.
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::Ordering;
-use std::sync::mpsc as std_mpsc;
-use std::sync::{Arc, Mutex};
+use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-
-use tauri::AppHandle;
-use tokio::sync::mpsc;
-use tokio::sync::mpsc::error::TryRecvError;
 
 use super::super::audio_pipeline::{
     is_expected_audio_disconnect_error, run_audio_queue_to_writer,
     run_system_audio_capture_to_queue,
 };
-use super::super::ffmpeg::{
-    append_runtime_capture_input_args, append_video_encoder_output_args, parse_ffmpeg_speed,
-    resolve_video_filter,
-};
-#[cfg(target_os = "windows")]
-use super::super::model::CREATE_NO_WINDOW;
-use super::super::model::{
-    AudioPipelineStats, CaptureInput, RuntimeCaptureMode, SegmentConfig, SegmentRunResult,
-    SegmentTransition, WindowCaptureAvailability, AUDIO_TCP_ACCEPT_WAIT,
-    SYSTEM_AUDIO_CHANNEL_COUNT, SYSTEM_AUDIO_QUEUE_CAPACITY, SYSTEM_AUDIO_SAMPLE_RATE_HZ,
-    WINDOW_CAPTURE_STATUS_POLL_INTERVAL, WINDOW_CAPTURE_UNAVAILABLE_WARNING,
-};
-use super::super::window_capture::{
-    evaluate_window_capture_availability, resolve_window_capture_handle,
-    warning_message_for_window_capture,
-};
-use super::common::{
-    request_ffmpeg_graceful_stop, resolve_stop_timeout, runtime_capture_label,
-    signal_audio_threads_stop, RequestedTransitionKind,
-};
-use super::events::{emit_recording_warning, emit_recording_warning_cleared};
+use super::super::model::*;
+use super::super::window_capture::availability;
+use super::common::{request_ffmpeg_graceful_stop, signal_audio_threads_stop};
+use super::probe::Failure;
+use super::{Event, Session};
 
-fn early_exit_result(
-    transition: SegmentTransition,
-    segment_started_at: Instant,
-) -> SegmentRunResult {
-    SegmentRunResult {
-        transition,
-        ffmpeg_succeeded: false,
-        output_written: false,
-        force_killed: false,
-        wall_clock_duration: segment_started_at.elapsed(),
-    }
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Transition {
+    Stop,
+    Switch(RuntimeCaptureMode),
+    Failure(Failure),
 }
 
-fn segment_result_for_capture_input_error(
-    app_handle: &AppHandle,
-    runtime_capture_mode: RuntimeCaptureMode,
-    capture_input: &CaptureInput,
-    error: &str,
-    segment_started_at: Instant,
-) -> SegmentRunResult {
-    tracing::warn!(
-        runtime_capture_mode = runtime_capture_label(runtime_capture_mode),
-        "Failed to prepare capture input: {error}"
-    );
-
-    if matches!(runtime_capture_mode, RuntimeCaptureMode::Window) {
-        let availability = evaluate_window_capture_availability(capture_input);
-        if let Some(warning_message) = warning_message_for_window_capture(availability) {
-            emit_recording_warning(app_handle, warning_message);
-        } else {
-            emit_recording_warning(app_handle, WINDOW_CAPTURE_UNAVAILABLE_WARNING);
-        }
-
-        return early_exit_result(
-            SegmentTransition::Switch(RuntimeCaptureMode::Black),
-            segment_started_at,
-        );
-    }
-
-    early_exit_result(SegmentTransition::Stop, segment_started_at)
+pub(super) struct Outcome {
+    pub transition: Transition,
+    pub frames: u64,
+    pub duration: Duration,
+    pub damaged: bool,
 }
 
-fn should_fallback_window_capture_to_region(
-    capture_input: &CaptureInput,
-    ffmpeg_exit_status: &ExitStatus,
-    stderr_hints: &[String],
-) -> bool {
-    if !matches!(capture_input, CaptureInput::Window { .. })
-        || !capture_input.uses_wgc_window_capture()
-    {
-        return false;
-    }
-
-    if let Some(exit_code) = ffmpeg_exit_status.code() {
-        if exit_code == -40 || exit_code == 0xD8 {
-            return true;
+impl Outcome {
+    fn failed(reason: Failure) -> Self {
+        Self {
+            transition: Transition::Failure(reason),
+            frames: 0,
+            duration: Duration::ZERO,
+            damaged: false,
         }
     }
-
-    stderr_hints.iter().any(|line| {
-        line.contains("Failed to setup graphics capture")
-            || line.contains("Failed to start WGC thread")
-            || line.contains("graphics capture")
-            || line.contains("gfxcapture")
-            || line.contains("Function not implemented")
-    })
 }
 
-struct AudioListenerSetup {
-    listener: TcpListener,
-    port: u16,
+struct AudioWorkers {
+    capture_stop: mpsc::Sender<()>,
+    writer_stop: mpsc::Sender<()>,
+    capture: thread::JoinHandle<Result<(), String>>,
+    writer: thread::JoinHandle<Result<(), String>>,
+    stats: Arc<AudioPipelineStats>,
 }
 
-fn bind_audio_listener(
-    segment_started_at: Instant,
-) -> Result<AudioListenerSetup, SegmentRunResult> {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|error| {
-        tracing::error!("Failed to allocate local audio TCP listener: {error}");
-        early_exit_result(SegmentTransition::Stop, segment_started_at)
-    })?;
-
-    listener.set_nonblocking(true).map_err(|error| {
-        tracing::error!("Failed to configure audio TCP listener: {error}");
-        early_exit_result(SegmentTransition::Stop, segment_started_at)
-    })?;
-
-    let port = listener
-        .local_addr()
-        .map(|addr| addr.port())
-        .map_err(|error| {
-            tracing::error!("Failed to resolve audio TCP listener port: {error}");
-            early_exit_result(SegmentTransition::Stop, segment_started_at)
-        })?;
-
-    Ok(AudioListenerSetup { listener, port })
-}
-
-fn spawn_stderr_reader(
-    child: &mut Child,
-    enable_diagnostics: bool,
-) -> (Arc<Mutex<Vec<String>>>, Option<thread::JoinHandle<()>>) {
-    let stderr_hints: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let stderr_hints_for_thread = Arc::clone(&stderr_hints);
-
-    let stderr_thread = child.stderr.take().map(|stderr| {
-        thread::spawn(move || {
-            let mut low_speed_streak = 0u32;
-            let mut low_speed_warned = false;
-
-            for line in BufReader::new(stderr).lines() {
-                match line {
-                    Ok(content) if !content.trim().is_empty() => {
-                        let is_progress_line = content.contains("frame=")
-                            || content.contains("fps=")
-                            || content.contains("dup=")
-                            || content.contains("drop=")
-                            || content.contains("speed=");
-
-                        if let Some(speed) = parse_ffmpeg_speed(&content) {
-                            if speed < 0.90 {
-                                low_speed_streak = low_speed_streak.saturating_add(1);
-                                if low_speed_streak >= 3 && !low_speed_warned {
-                                    tracing::warn!(
-                                        speed,
-                                        "FFmpeg encode speed is below realtime; consider lower quality preset"
-                                    );
-                                    low_speed_warned = true;
-                                }
-                            } else {
-                                low_speed_streak = 0;
-                            }
-                        }
-
-                        if is_progress_line {
-                            if enable_diagnostics {
-                                tracing::info!("ffmpeg: {content}");
-                            }
-                        } else {
-                            let trimmed = content.trim();
-                            if !trimmed.is_empty() {
-                                if let Ok(mut hints) = stderr_hints_for_thread.lock() {
-                                    if hints.len() < 32 {
-                                        hints.push(trimmed.to_string());
-                                    }
-                                }
-
-                                if enable_diagnostics {
-                                    tracing::debug!("ffmpeg: {trimmed}");
-                                }
-                            }
-                        }
+fn start_audio(listener: TcpListener, mode: String) -> AudioWorkers {
+    let (audio_tx, audio_rx) = mpsc::sync_channel(SYSTEM_AUDIO_QUEUE_CAPACITY);
+    let (capture_stop, capture_rx) = mpsc::channel();
+    let (writer_stop, writer_rx) = mpsc::channel();
+    let stats = Arc::new(AudioPipelineStats::default());
+    let writer_stats = stats.clone();
+    let writer = thread::spawn(move || {
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if !matches!(
+                        writer_rx.recv_timeout(AUDIO_TCP_ACCEPT_WAIT),
+                        Err(mpsc::RecvTimeoutError::Timeout)
+                    ) {
+                        return Ok(());
                     }
-                    Ok(_) => {}
-                    Err(error) => {
-                        tracing::warn!("Failed to read FFmpeg stderr: {error}");
-                        break;
+                }
+                Err(error) => {
+                    return Err(format!("Could not accept the audio connection: {error}"))
+                }
+            }
+        };
+        // FFmpeg opens video before connecting for PCM. Audio produced while WGC
+        // initialized predates the first frame and must not start at timestamp zero.
+        let mut preroll_chunks = 0;
+        while audio_rx.try_recv().is_ok() {
+            preroll_chunks += 1;
+        }
+        tracing::debug!(preroll_chunks, "Discarded audio from before video opened");
+        stream
+            .set_write_timeout(Some(Duration::from_millis(12)))
+            .map_err(|error| error.to_string())?;
+        if let Err(error) = stream.set_nodelay(true) {
+            tracing::debug!(%error, "Audio socket uses default buffering");
+        }
+        run_audio_queue_to_writer(stream, audio_rx, writer_rx, writer_stats)
+    });
+    let capture_stats = stats.clone();
+    let capture = thread::spawn(move || {
+        run_system_audio_capture_to_queue(audio_tx, capture_rx, capture_stats, mode, None)
+    });
+    AudioWorkers {
+        capture_stop,
+        writer_stop,
+        capture,
+        writer,
+        stats,
+    }
+}
+
+impl AudioWorkers {
+    fn join(self) -> bool {
+        signal_audio_threads_stop(&Some(&self.capture_stop), &Some(&self.writer_stop));
+        let capture = self.capture.join();
+        let writer = self.writer.join();
+        tracing::info!(
+            queued = self.stats.queued_chunks.load(Ordering::Relaxed),
+            written = self.stats.written_chunks.load(Ordering::Relaxed),
+            dropped = self.stats.dropped_chunks.load(Ordering::Relaxed),
+            timeouts = self.stats.write_timeouts.load(Ordering::Relaxed),
+            "Audio handoff"
+        );
+        matches!(capture, Ok(Ok(())))
+            && (matches!(writer, Ok(Ok(())))
+                || matches!(writer, Ok(Err(ref error)) if is_expected_audio_disconnect_error(error)))
+    }
+}
+
+fn diagnostics(stderr: impl std::io::Read) -> Failure {
+    let mut hints = String::new();
+    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+        // FFmpeg verbose logs contain paths and target handles. Only emit numeric counters.
+        if line.contains("frames in,") && line.contains("frames duplicated") {
+            let counts: Vec<u64> = line
+                .split_whitespace()
+                .filter_map(|field| field.parse().ok())
+                .collect();
+            if let [delivered, selected, discarded, repeated] = counts.as_slice() {
+                if *delivered > 0 {
+                    tracing::info!(
+                        delivered,
+                        selected,
+                        discarded,
+                        repeated,
+                        "Timestamp selection"
+                    );
+                }
+            }
+        }
+        if hints.len() < 32768 || Failure::classify(&line) != Failure::Unknown {
+            if hints.len() > 65536 {
+                hints.clear();
+            }
+            hints.push_str(&line);
+            hints.push('\n');
+        }
+    }
+    Failure::classify(&hints)
+}
+
+/// WGC may need one more frame after q before it can flush the encoder. Let black
+/// start immediately, but always reap this writer before restoring or publishing.
+pub(super) struct WindowDrain {
+    pub black_deadline: Instant,
+    pub finish: Box<dyn FnOnce() -> Option<u64>>,
+}
+
+pub(super) fn run_segment(
+    config: &SegmentConfig,
+    input: &CaptureInput,
+    session: &mut Session,
+    deadline: Instant,
+    drain: &mut Option<WindowDrain>,
+) -> Outcome {
+    let mut command = config.command(false);
+    let verbose = config.enable_diagnostics || config.transport != Transport::Baseline;
+    command.args([
+        "-loglevel",
+        if verbose { "verbose" } else { "warning" },
+        "-nostats",
+        "-stats_period",
+        "0.1",
+        "-progress",
+        "pipe:1",
+    ]);
+    let Ok(filter) = config.append_input(&mut command, input) else {
+        return Outcome::failed(Failure::Access);
+    };
+    let listener = if let Some(scope) = config.audio_capture_mode {
+        let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) else {
+            return Outcome::failed(Failure::Audio);
+        };
+        let Ok(addr) = listener.local_addr() else {
+            return Outcome::failed(Failure::Audio);
+        };
+        if listener.set_nonblocking(true).is_err() {
+            return Outcome::failed(Failure::Audio);
+        }
+        command.args([
+            "-f",
+            "s16le",
+            "-ar",
+            &SYSTEM_AUDIO_SAMPLE_RATE_HZ.to_string(),
+            "-ac",
+            &SYSTEM_AUDIO_CHANNEL_COUNT.to_string(),
+            "-i",
+            &format!("tcp://{addr}"),
+        ]);
+        Some((listener, scope.to_owned()))
+    } else {
+        None
+    };
+    command.args(["-vf", &filter]);
+    if listener.is_some() {
+        command.args([
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-af",
+            "aresample=async=1:min_hard_comp=0.100:first_pts=0,volume=2.2,alimiter=limit=0.98",
+            "-thread_queue_size",
+            "512",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+        ]);
+    } else {
+        command.arg("-an");
+    }
+    if config.runtime_capture_mode == RuntimeCaptureMode::Window {
+        // A minimized WGC source can block even after q. Flush short fragments so the
+        // stop deadline doesn't cost a whole GOP. Leave keyframe cadence unchanged.
+        command.args(["-frag_duration", "500000", "-flush_packets", "1"]);
+    }
+    // Encoder lookahead delays frame= progress, especially on libx264. Sample the
+    // pre-encode CFR clock separately, but never declare success from input alone.
+    command.args([
+        "-stats_enc_pre:v",
+        "pipe:1",
+        "-stats_enc_pre_fmt:v",
+        "source={n}",
+    ]);
+    config.append_output(&mut command);
+    if session.stopping() {
+        return Outcome::failed(Failure::Cancelled);
+    }
+    let mode = config.runtime_capture_mode;
+    tracing::info!(?mode, effective = ?config.transport, encoder = config.video_encoder, input_rate = config.input_rate(), output_rate = config.output_frame_rate, "Starting recording segment");
+    let mut child = match command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            tracing::error!(%error, "Could not launch recorder");
+            return Outcome::failed(Failure::Unknown);
+        }
+    };
+    let frames = Arc::new(AtomicU64::new(0));
+    let counter = frames.clone();
+    let media_clock = Arc::new(Mutex::new(None));
+    let sample = media_clock.clone();
+    let rate = config.output_frame_rate as f64;
+    let progress = child.stdout.take().map(|stream| {
+        thread::spawn(move || {
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                let Some((field, value)) = line.split_once('=') else {
+                    continue;
+                };
+                if field == "frame" {
+                    if let Ok(count) = value.trim().parse::<u64>() {
+                        counter.store(count, Ordering::Relaxed);
+                    }
+                } else if field == "source" && counter.load(Ordering::Relaxed) == 0 {
+                    if let (Ok(index), Ok(mut clock)) = (value.parse::<u32>(), sample.lock()) {
+                        let elapsed = Duration::from_secs_f64((index as f64 + 1.0) / rate);
+                        *clock = Instant::now().checked_sub(elapsed);
                     }
                 }
             }
         })
     });
-
-    (stderr_hints, stderr_thread)
-}
-
-struct AudioPipelineHandles {
-    capture_stop_tx: std_mpsc::Sender<()>,
-    writer_stop_tx: std_mpsc::Sender<()>,
-    capture_thread: thread::JoinHandle<Result<(), String>>,
-    writer_thread: thread::JoinHandle<Result<(), String>>,
-    stats: Arc<AudioPipelineStats>,
-}
-
-fn setup_audio_pipeline(listener: TcpListener, audio_capture_mode: String) -> AudioPipelineHandles {
-    let (audio_tx, audio_rx) = std_mpsc::sync_channel::<Vec<u8>>(SYSTEM_AUDIO_QUEUE_CAPACITY);
-    let (capture_stop_tx, capture_stop_rx) = std_mpsc::channel::<()>();
-    let (writer_stop_tx, writer_stop_rx) = std_mpsc::channel::<()>();
-    let stats = Arc::new(AudioPipelineStats::default());
-
-    let writer_stats = Arc::clone(&stats);
-    let writer_thread = thread::spawn(move || {
-        tracing::info!("Waiting for FFmpeg audio socket connection");
-        let audio_stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    tracing::info!("FFmpeg audio socket connected");
-                    break Ok(stream);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    match writer_stop_rx.try_recv() {
-                        Ok(()) | Err(std_mpsc::TryRecvError::Disconnected) => {
-                            return Ok(());
-                        }
-                        Err(std_mpsc::TryRecvError::Empty) => {
-                            thread::sleep(AUDIO_TCP_ACCEPT_WAIT);
-                        }
+    let stderr = child
+        .stderr
+        .take()
+        .map(|stream| thread::spawn(move || diagnostics(stream)));
+    let audio = listener.map(|(listener, mode)| start_audio(listener, mode));
+    let mut transition = None;
+    let mut stop_at = None;
+    let mut origin = None;
+    let mut next_check = Instant::now();
+    let mut drop_warned = false;
+    let status = loop {
+        if transition.is_none() {
+            if session.stopping() {
+                transition = Some(Transition::Stop);
+            } else if Instant::now() >= next_check {
+                next_check = Instant::now() + WINDOW_CAPTURE_STATUS_POLL_INTERVAL;
+                transition = match (mode, availability(input)) {
+                    (_, WindowCaptureAvailability::Closed) => {
+                        Some(Transition::Failure(Failure::Access))
                     }
-                }
-                Err(error) => break Err(format!("Failed to accept audio TCP stream: {error}")),
-            }
-        }?;
-
-        // Non-fatal socket tuning; recording proceeds with defaults if these fail.
-        let _ = audio_stream.set_nodelay(true);
-        let _ = audio_stream.set_write_timeout(Some(Duration::from_millis(12)));
-        let writer_result =
-            run_audio_queue_to_writer(audio_stream, audio_rx, writer_stop_rx, writer_stats);
-        tracing::info!("System audio writer thread exited");
-        writer_result
-    });
-
-    let capture_stats = Arc::clone(&stats);
-    let capture_thread = thread::spawn(move || {
-        let capture_result = run_system_audio_capture_to_queue(
-            audio_tx,
-            capture_stop_rx,
-            capture_stats,
-            audio_capture_mode,
-        );
-        tracing::info!("System audio capture thread exited");
-        capture_result
-    });
-
-    AudioPipelineHandles {
-        capture_stop_tx,
-        writer_stop_tx,
-        capture_thread,
-        writer_thread,
-        stats,
-    }
-}
-
-struct PollLoopState {
-    stop_requested_at: Option<Instant>,
-    kill_sent: bool,
-    force_killed: bool,
-    stop_requested_by_user: bool,
-    requested_transition: Option<RuntimeCaptureMode>,
-    requested_transition_kind: Option<RequestedTransitionKind>,
-}
-
-struct PollLoopOutcome {
-    exit_status: Result<ExitStatus, std::io::Error>,
-    state: PollLoopState,
-}
-
-fn run_segment_poll_loop(
-    app_handle: &AppHandle,
-    child: &mut Child,
-    capture_input: &CaptureInput,
-    runtime_capture_mode: RuntimeCaptureMode,
-    enable_diagnostics: bool,
-    audio: &Option<AudioPipelineHandles>,
-    stop_rx: &mut mpsc::Receiver<()>,
-) -> PollLoopOutcome {
-    let mut state = PollLoopState {
-        stop_requested_at: None,
-        kill_sent: false,
-        force_killed: false,
-        stop_requested_by_user: false,
-        requested_transition: None,
-        requested_transition_kind: None,
-    };
-
-    let mut stats_logged_at = Instant::now();
-    let mut previous_queued = 0u64;
-    let mut previous_dequeued = 0u64;
-    let mut previous_dropped = 0u64;
-    let mut previous_timeouts = 0u64;
-    let mut drop_warning_emitted = false;
-    let mut window_status_checked_at = Instant::now();
-    let mut active_window_warning: Option<&'static str> = None;
-
-    // For request_ffmpeg_graceful_stop.
-    let audio_capture_stop_tx = audio.as_ref().map(|a| &a.capture_stop_tx);
-    let audio_writer_stop_tx = audio.as_ref().map(|a| &a.writer_stop_tx);
-
-    let exit_status = loop {
-        if state.stop_requested_at.is_none() {
-            match stop_rx.try_recv() {
-                Ok(()) | Err(TryRecvError::Disconnected) => {
-                    state.stop_requested_by_user = true;
-                    request_ffmpeg_graceful_stop(
-                        &mut state.stop_requested_at,
-                        child,
-                        &audio_capture_stop_tx,
-                        &audio_writer_stop_tx,
-                    );
-                }
-                Err(TryRecvError::Empty) => {}
+                    (RuntimeCaptureMode::Window, WindowCaptureAvailability::Minimized) => {
+                        Some(Transition::Switch(RuntimeCaptureMode::Black))
+                    }
+                    (RuntimeCaptureMode::Black, WindowCaptureAvailability::Available) => {
+                        Some(Transition::Switch(RuntimeCaptureMode::Window))
+                    }
+                    _ => None,
+                };
             }
         }
-
-        if let Some(requested_at) = state.stop_requested_at {
-            let stop_timeout = resolve_stop_timeout(
-                state.stop_requested_by_user,
-                state.requested_transition_kind,
-            );
-
-            if !state.kill_sent && requested_at.elapsed() >= stop_timeout {
-                match child.kill() {
-                    Ok(()) => {
-                        state.force_killed = true;
-                    }
-                    Err(error) => {
-                        tracing::warn!("Failed to force-stop FFmpeg process: {error}");
-                    }
-                }
-                state.kill_sent = true;
-            }
-        }
-
-        if let Some(audio_handles) = audio {
-            if stats_logged_at.elapsed() >= Duration::from_secs(1) {
-                let queued_total = audio_handles.stats.queued_chunks.load(Ordering::Relaxed);
-                let dequeued_total = audio_handles.stats.dequeued_chunks.load(Ordering::Relaxed);
-                let dropped_total = audio_handles.stats.dropped_chunks.load(Ordering::Relaxed);
-                let timeouts_total = audio_handles.stats.write_timeouts.load(Ordering::Relaxed);
-                let queue_depth = queued_total.saturating_sub(dequeued_total);
-                let dropped_delta = dropped_total.saturating_sub(previous_dropped);
-                let timeout_delta = timeouts_total.saturating_sub(previous_timeouts);
-
-                if dropped_delta > 0 && !drop_warning_emitted {
-                    tracing::warn!(
-                        dropped_delta,
-                        "Audio chunks were dropped to keep video smooth"
-                    );
-                    drop_warning_emitted = true;
-                }
-
-                if timeout_delta > 0 {
-                    tracing::warn!(
-                        timeout_delta,
-                        "Audio writer hit socket timeouts during this interval"
-                    );
-                }
-
-                if enable_diagnostics {
-                    tracing::info!(
-                        audio_queue_depth = queue_depth,
-                        audio_chunks_queued = queued_total.saturating_sub(previous_queued),
-                        audio_chunks_written = dequeued_total.saturating_sub(previous_dequeued),
-                        audio_chunks_dropped = dropped_delta,
-                        audio_write_timeouts = timeout_delta,
-                        "Audio pipeline stats"
-                    );
-                }
-
-                previous_queued = queued_total;
-                previous_dequeued = dequeued_total;
-                previous_dropped = dropped_total;
-                previous_timeouts = timeouts_total;
-                stats_logged_at = Instant::now();
-            }
-        }
-
-        if matches!(capture_input, CaptureInput::Window { .. })
-            && window_status_checked_at.elapsed() >= WINDOW_CAPTURE_STATUS_POLL_INTERVAL
-        {
-            window_status_checked_at = Instant::now();
-            let capture_availability = evaluate_window_capture_availability(capture_input);
-            let next_window_warning = if matches!(runtime_capture_mode, RuntimeCaptureMode::Black)
-                && capture_availability == WindowCaptureAvailability::Available
-            {
-                Some(WINDOW_CAPTURE_UNAVAILABLE_WARNING)
-            } else {
-                warning_message_for_window_capture(capture_availability)
-            };
-
-            if next_window_warning != active_window_warning {
-                if let Some(warning_message) = next_window_warning {
-                    emit_recording_warning(app_handle, warning_message);
-                } else {
-                    emit_recording_warning_cleared(app_handle);
-                }
-
-                active_window_warning = next_window_warning;
-            }
-
-            if state.requested_transition.is_none() {
-                match runtime_capture_mode {
-                    RuntimeCaptureMode::Window
-                        if capture_availability != WindowCaptureAvailability::Available =>
-                    {
-                        state.requested_transition = Some(RuntimeCaptureMode::Black);
-                        state.requested_transition_kind =
-                            Some(RequestedTransitionKind::ModeSwitchToBlack);
-                        request_ffmpeg_graceful_stop(
-                            &mut state.stop_requested_at,
-                            child,
-                            &audio_capture_stop_tx,
-                            &audio_writer_stop_tx,
-                        );
-                    }
-                    RuntimeCaptureMode::Black
-                        if capture_availability == WindowCaptureAvailability::Available =>
-                    {
-                        match resolve_window_capture_handle(capture_input) {
-                            Ok(window_hwnd) => {
-                                tracing::info!(
-                                    window_hwnd,
-                                    "Window capture target is ready; restoring capture from black mode"
-                                );
-                                state.requested_transition = Some(RuntimeCaptureMode::Window);
-                                state.requested_transition_kind =
-                                    Some(RequestedTransitionKind::ModeSwitchToWindow);
-                                request_ffmpeg_graceful_stop(
-                                    &mut state.stop_requested_at,
-                                    child,
-                                    &audio_capture_stop_tx,
-                                    &audio_writer_stop_tx,
-                                );
-                            }
-                            Err(error) => {
-                                tracing::debug!(
-                                    "Window is available but capture target is not ready yet: {error}"
-                                );
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-
         match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) => thread::sleep(Duration::from_millis(25)),
-            Err(error) => break Err(error),
+            Ok(Some(status)) => break Some(Ok(status)),
+            Err(error) => break Some(Err(error)),
+            Ok(None) => {}
         }
-    };
-
-    PollLoopOutcome { exit_status, state }
-}
-
-fn join_worker_threads(
-    audio: Option<AudioPipelineHandles>,
-    stderr_thread: Option<thread::JoinHandle<()>>,
-    stderr_hints: &Arc<Mutex<Vec<String>>>,
-    stop_requested_by_user: bool,
-    requested_transition: Option<RuntimeCaptureMode>,
-    kill_sent: bool,
-) -> Vec<String> {
-    if let Some(handle) = stderr_thread {
-        if let Err(error) = handle.join() {
-            tracing::warn!("Failed to join FFmpeg stderr thread: {error:?}");
-        }
-    }
-
-    let stderr_hint_lines = stderr_hints
-        .lock()
-        .map(|lines| lines.clone())
-        .unwrap_or_default();
-
-    if let Some(audio_handles) = audio {
-        match audio_handles.capture_thread.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                tracing::error!("System audio capture thread failed: {error}");
-            }
-            Err(error) => {
-                tracing::error!("System audio capture thread panicked: {error:?}");
-            }
-        }
-
-        match audio_handles.writer_thread.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                let expected_disconnect =
-                    stop_requested_by_user || requested_transition.is_some() || kill_sent;
-                if expected_disconnect && is_expected_audio_disconnect_error(&error) {
-                    tracing::debug!("System audio writer closed after FFmpeg shutdown: {error}");
-                } else {
-                    tracing::error!("System audio writer thread failed: {error}");
+        if transition.is_none() {
+            let count = frames.load(Ordering::Relaxed);
+            if let Some(audio) = &audio {
+                if audio.capture.is_finished() || audio.writer.is_finished() {
+                    transition = Some(Transition::Failure(Failure::Audio));
+                }
+                if !drop_warned && audio.stats.dropped_chunks.load(Ordering::Relaxed) > 0 {
+                    drop_warned = true;
+                    tracing::warn!("Audio chunks dropped under backpressure");
                 }
             }
-            Err(error) => {
-                tracing::error!("System audio writer thread panicked: {error:?}");
+            if origin.is_none() && transition.is_none() {
+                let ready = audio
+                    .as_ref()
+                    .is_none_or(|audio| audio.stats.written_chunks.load(Ordering::Relaxed) > 0);
+                let clock = media_clock.lock().ok().and_then(|sample| *sample);
+                if let Some(start) = clock.filter(|_| count > 0 && ready) {
+                    if let Err(reason) = session.media_started(start) {
+                        transition = Some(if session.stopping() {
+                            Transition::Stop
+                        } else {
+                            tracing::warn!(%reason, "Recording media was not ready");
+                            Transition::Failure(Failure::Audio)
+                        });
+                    } else {
+                        origin = Some(start);
+                        (session.emit)(if mode == RuntimeCaptureMode::Black {
+                            Event::Warning(if config.clocked {
+                                CLOCKED_MINIMIZED_WARNING
+                            } else {
+                                WINDOW_CAPTURE_MINIMIZED_WARNING
+                            })
+                        } else {
+                            Event::ClearWarning
+                        });
+                    }
+                } else if Instant::now() >= deadline {
+                    transition = Some(Transition::Failure(if ready {
+                        Failure::Timeout
+                    } else {
+                        Failure::Audio
+                    }));
+                }
             }
         }
-    }
-
-    stderr_hint_lines
-}
-
-fn determine_segment_transition(
-    runtime_capture_mode: RuntimeCaptureMode,
-    capture_input: &CaptureInput,
-    stop_requested_by_user: bool,
-    requested_transition: Option<RuntimeCaptureMode>,
-    ffmpeg_succeeded: bool,
-) -> SegmentTransition {
-    if stop_requested_by_user {
-        return SegmentTransition::Stop;
-    }
-
-    if let Some(next_mode) = requested_transition {
-        return SegmentTransition::Switch(next_mode);
-    }
-
-    if ffmpeg_succeeded {
-        return SegmentTransition::RestartSameMode;
-    }
-
-    match runtime_capture_mode {
-        RuntimeCaptureMode::Window => {
-            let availability = evaluate_window_capture_availability(capture_input);
-            if availability != WindowCaptureAvailability::Available {
-                SegmentTransition::Switch(RuntimeCaptureMode::Black)
-            } else {
-                SegmentTransition::RestartSameMode
-            }
-        }
-        RuntimeCaptureMode::Black => {
-            let availability = evaluate_window_capture_availability(capture_input);
-            if availability == WindowCaptureAvailability::Available {
-                SegmentTransition::Switch(RuntimeCaptureMode::Window)
-            } else {
-                SegmentTransition::RestartSameMode
-            }
-        }
-        RuntimeCaptureMode::Monitor => SegmentTransition::Stop,
-    }
-}
-
-pub(super) fn run_ffmpeg_recording_segment(
-    app_handle: &AppHandle,
-    config: &SegmentConfig,
-    capture_input: &mut CaptureInput,
-    stop_rx: &mut mpsc::Receiver<()>,
-) -> SegmentRunResult {
-    tracing::info!(
-        ffmpeg_path = %config.ffmpeg_binary_path.display(),
-        runtime_capture_mode = runtime_capture_label(config.runtime_capture_mode),
-        output_path = %config.output_path.display(),
-        video_quality = %config.video_quality,
-        requested_frame_rate = config.requested_frame_rate,
-        output_frame_rate = config.output_frame_rate,
-        bitrate = config.bitrate,
-        include_system_audio = config.include_system_audio,
-        audio_capture_mode = config.audio_capture_mode,
-        enable_diagnostics = config.enable_diagnostics,
-        video_encoder = config.video_encoder,
-        "Starting FFmpeg recording segment"
-    );
-
-    let segment_started_at = Instant::now();
-
-    // Bind audio listener before building the command so we know the port.
-    let audio_setup = if config.include_system_audio {
-        match bind_audio_listener(segment_started_at) {
-            Ok(setup) => Some(setup),
-            Err(result) => return result,
-        }
-    } else {
-        None
-    };
-
-    let audio_port = audio_setup.as_ref().map(|s| s.port);
-
-    let output_path_string = config.output_path.to_string_lossy().to_string();
-
-    let mut command = Command::new(config.ffmpeg_binary_path);
-    #[cfg(target_os = "windows")]
-    command.creation_flags(CREATE_NO_WINDOW);
-    command
-        .arg("-hide_banner")
-        .arg("-loglevel")
-        .arg("warning")
-        .arg("-stats")
-        .arg("-stats_period")
-        .arg("1")
-        .arg("-y");
-
-    if let Some(port) = audio_port {
-        command
-            .arg("-thread_queue_size")
-            .arg("1024")
-            .arg("-f")
-            .arg("s16le")
-            .arg("-ar")
-            .arg(SYSTEM_AUDIO_SAMPLE_RATE_HZ.to_string())
-            .arg("-ac")
-            .arg(SYSTEM_AUDIO_CHANNEL_COUNT.to_string())
-            .arg("-i")
-            .arg(format!("tcp://127.0.0.1:{port}"));
-    }
-
-    let capture_input_info = match append_runtime_capture_input_args(
-        &mut command,
-        config.runtime_capture_mode,
-        capture_input,
-        config.requested_frame_rate,
-        config.capture_width,
-        config.capture_height,
-    ) {
-        Ok(info) => info,
-        Err(error) => {
-            return segment_result_for_capture_input_error(
-                app_handle,
-                config.runtime_capture_mode,
-                capture_input,
-                &error,
-                segment_started_at,
+        if transition.is_some() {
+            request_ffmpeg_graceful_stop(
+                &mut stop_at,
+                &mut child,
+                &audio.as_ref().map(|a| &a.capture_stop),
+                &audio.as_ref().map(|a| &a.writer_stop),
             );
+            break None;
         }
+        thread::sleep(Duration::from_millis(25));
     };
-
-    let video_filter = resolve_video_filter(
-        config.runtime_capture_mode,
-        config.output_frame_rate,
-        capture_input_info.width,
-        capture_input_info.height,
-    );
-
-    if audio_port.is_some() {
-        command
-            .arg("-map")
-            .arg("1:v:0")
-            .arg("-map")
-            .arg("0:a:0")
-            .arg("-af")
-            .arg("aresample=async=1:min_hard_comp=0.100:first_pts=0,volume=2.2,alimiter=limit=0.98")
-            .arg("-vf")
-            .arg(&video_filter)
-            .arg("-thread_queue_size")
-            .arg("512")
-            .arg("-c:a")
-            .arg("aac")
-            .arg("-b:a")
-            .arg("192k")
-            .arg("-ar")
-            .arg("48000")
-            .arg("-ac")
-            .arg("2");
-    } else {
-        command.arg("-vf").arg(&video_filter).arg("-an");
-    }
-
-    append_video_encoder_output_args(
-        &mut command,
-        config.video_encoder,
-        config.encoder_preset,
-        config.video_quality,
-        config.output_frame_rate,
-        config.bitrate,
-    );
-
-    command
-        .arg("-fps_mode")
-        .arg("cfr")
-        .arg("-max_muxing_queue_size")
-        .arg("2048")
-        .arg("-movflags")
-        .arg(super::super::mp4::RECORDING_MOVFLAGS)
-        .arg(&output_path_string)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-
-    let mut child = match command.spawn() {
-        Ok(process) => process,
-        Err(error) => {
-            tracing::error!("Failed to spawn FFmpeg recording process: {error}");
-            return early_exit_result(SegmentTransition::Stop, segment_started_at);
-        }
-    };
-
-    if matches!(config.runtime_capture_mode, RuntimeCaptureMode::Window) {
-        emit_recording_warning_cleared(app_handle);
-    }
-
-    let (stderr_hints, stderr_thread) = spawn_stderr_reader(&mut child, config.enable_diagnostics);
-
-    let audio_handles = if let Some(setup) = audio_setup {
-        Some(setup_audio_pipeline(
-            setup.listener,
-            config.audio_capture_mode.to_string(),
-        ))
-    } else {
-        None
-    };
-
-    // Ensure audio threads are signaled to stop even if the poll loop exited unexpectedly.
-    let outcome = run_segment_poll_loop(
-        app_handle,
-        &mut child,
-        capture_input,
-        config.runtime_capture_mode,
-        config.enable_diagnostics,
-        &audio_handles,
-        stop_rx,
-    );
-
-    // Ensure audio threads are signaled to stop even if the poll loop exited unexpectedly.
-    if let Some(ref audio) = audio_handles {
-        signal_audio_threads_stop(&Some(&audio.capture_stop_tx), &Some(&audio.writer_stop_tx));
-    }
-
-    let stderr_hint_lines = join_worker_threads(
-        audio_handles,
-        stderr_thread,
-        &stderr_hints,
-        outcome.state.stop_requested_by_user,
-        outcome.state.requested_transition,
-        outcome.state.kill_sent,
-    );
-
-    let mut force_killed = outcome.state.force_killed;
-
-    let ffmpeg_succeeded = match outcome.exit_status {
-        Ok(status) if status.success() => {
-            tracing::info!("FFmpeg recording process finished successfully");
-            true
-        }
-        Ok(status) => {
-            if should_fallback_window_capture_to_region(capture_input, &status, &stderr_hint_lines)
-            {
-                tracing::warn!(
-                    exit_status = %status,
-                    "WGC window capture failed. Falling back to region-based window capture"
-                );
-                capture_input.disable_wgc_window_capture();
-                emit_recording_warning(
-                    app_handle,
-                    "Exclusive window capture is unavailable on this system. Falling back to region-based capture, so overlapping windows may appear.",
-                );
-            }
-
-            if !stderr_hint_lines.is_empty() {
-                let joined_hints = stderr_hint_lines.join(" | ");
-                tracing::warn!(ffmpeg_stderr = %joined_hints, "FFmpeg stderr details");
-            }
-
-            if outcome.state.requested_transition.is_some() || outcome.state.stop_requested_by_user
-            {
-                tracing::warn!("FFmpeg recording process exited while transitioning: {status}");
-            } else {
-                tracing::error!("FFmpeg recording process exited with status: {status}");
-            }
-            false
-        }
-        Err(error) => {
-            tracing::error!("Failed while waiting for FFmpeg recording process: {error}");
-            match child.kill() {
-                Ok(()) => {
-                    force_killed = true;
+    let audio_ok = audio.is_none_or(AudioWorkers::join);
+    let count = frames.load(Ordering::Relaxed);
+    let clocked = config.clocked;
+    let finish = move || {
+        let status = match status {
+            Some(status) => status,
+            None => wait_for_stop(&mut child, stop_at, transition, origin.is_some(), clocked),
+        };
+        let success = match status {
+            Ok(status) => status.success(),
+            Err(error) => {
+                tracing::error!(%error, "Cannot wait for recorder");
+                if let Err(error) = child.kill() {
+                    tracing::warn!(%error, "Recorder kill failed");
                 }
-                Err(kill_error) => {
-                    tracing::debug!("FFmpeg kill after wait failure returned: {kill_error}");
+                if let Err(error) = child.wait() {
+                    tracing::warn!(%error, "Recorder reap failed");
                 }
+                false
             }
-            if let Err(wait_error) = child.wait() {
-                tracing::warn!("Failed to collect FFmpeg exit status after kill: {wait_error}");
+        };
+        if let Some(reader) = progress {
+            if reader.join().is_err() {
+                tracing::warn!("Progress reader failed");
             }
-            false
         }
+        let failure = stderr
+            .and_then(|reader| reader.join().ok())
+            .unwrap_or(Failure::Unknown);
+        let count = frames.load(Ordering::Relaxed);
+        tracing::info!(
+            ?transition,
+            frames = count,
+            success,
+            stop_ms = stop_at.map(|at| at.elapsed().as_millis()),
+            "Recording segment ended"
+        );
+        (
+            success && audio_ok && (origin.is_none() || count > 0),
+            count,
+            failure,
+        )
     };
-
-    let output_written = config.output_path.exists()
-        && config
-            .output_path
-            .metadata()
-            .is_ok_and(|metadata| metadata.len() > 0);
-
-    let transition = determine_segment_transition(
-        config.runtime_capture_mode,
-        capture_input,
-        outcome.state.stop_requested_by_user,
-        outcome.state.requested_transition,
-        ffmpeg_succeeded,
-    );
-
-    SegmentRunResult {
+    if let (Some(reason @ Transition::Switch(RuntimeCaptureMode::Black)), Some(requested)) =
+        (transition, stop_at)
+    {
+        if origin.is_some() && count > 0 {
+            debug_assert!(drain.is_none());
+            // q has been sent and audio joined. Keep at most one closing writer
+            // while black is live. A restore wakes WGC even after a long minimize.
+            *drain = Some(WindowDrain {
+                black_deadline: requested + FFMPEG_MODE_SWITCH_TO_BLACK_TIMEOUT,
+                finish: Box::new(move || {
+                    let (complete, frames, _) = finish();
+                    complete.then_some(frames)
+                }),
+            });
+            return Outcome {
+                transition: reason,
+                frames: count,
+                duration: Duration::from_secs_f64(count as f64 / rate),
+                damaged: false,
+            };
+        }
+    }
+    let (complete, count, failure) = finish();
+    let transition = transition.unwrap_or_else(|| {
+        if session.stopping() {
+            Transition::Stop
+        } else if !audio_ok {
+            Transition::Failure(Failure::Audio)
+        } else if availability(input) == WindowCaptureAvailability::Minimized
+            && mode == RuntimeCaptureMode::Window
+        {
+            Transition::Switch(RuntimeCaptureMode::Black)
+        } else {
+            Transition::Failure(failure)
+        }
+    });
+    Outcome {
         transition,
-        ffmpeg_succeeded,
-        output_written,
-        force_killed,
-        wall_clock_duration: segment_started_at.elapsed(),
+        frames: count,
+        duration: Duration::from_secs_f64(count as f64 / rate),
+        damaged: !complete,
     }
+}
+
+fn wait_for_stop(
+    child: &mut Child,
+    stop_at: Option<Instant>,
+    transition: Option<Transition>,
+    started: bool,
+    clocked: bool,
+) -> std::io::Result<std::process::ExitStatus> {
+    let timeout = match transition {
+        _ if clocked && started => Duration::from_millis(1800),
+        Some(Transition::Stop) if started => FFMPEG_STOP_TIMEOUT,
+        Some(Transition::Switch(RuntimeCaptureMode::Black)) if started => {
+            FFMPEG_MODE_SWITCH_TO_BLACK_TIMEOUT
+        }
+        Some(Transition::Switch(_)) if started => FFMPEG_MODE_SWITCH_TO_WINDOW_TIMEOUT,
+        _ => Duration::from_millis(500),
+    };
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if stop_at.is_none_or(|at| at.elapsed() >= timeout) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    tracing::warn!(?transition, "Recorder missed its stop deadline");
+    child.kill()?;
+    child.wait()
 }

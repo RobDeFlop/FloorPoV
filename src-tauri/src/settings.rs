@@ -32,6 +32,10 @@ pub struct RecordingSettings {
     pub capture_window_hwnd: Option<String>,
     #[serde(default)]
     pub capture_window_title: Option<String>,
+    #[serde(default)]
+    pub capture_window_identity: Option<String>,
+    #[serde(default)]
+    pub unattended: bool,
     pub enable_system_audio: bool,
     #[serde(default = "default_audio_capture_mode")]
     pub audio_capture_mode: String,

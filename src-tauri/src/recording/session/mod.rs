@@ -1,266 +1,351 @@
+//! One start gate and media timeline for manual and unattended recordings.
 mod common;
 mod events;
+mod probe;
 mod segment_runner;
+#[cfg(test)]
+mod tests;
+mod windows;
 
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, oneshot, watch};
 
-use tauri::AppHandle;
-use tokio::sync::{mpsc, watch};
+use super::model::{RecordingSaveError, RecordingStartedPayload, SharedRecordingState};
+use super::{segments, storage};
+use crate::combat_log::watch::{attach_recording, finish_combat_watch_recording};
 
-use crate::combat_log::watch::finish_combat_watch_recording;
+pub(super) use windows::start_windows_recording;
 
-use super::ffmpeg::select_video_encoder;
-use super::model::{
-    RecordingSaveError, RecordingSessionConfig, RuntimeCaptureMode, SegmentConfig,
-    SegmentTransition, SharedRecordingState, WindowCaptureAvailability,
-    WINDOW_CAPTURE_UNAVAILABLE_WARNING,
-};
-use super::segments::{
-    build_segment_output_path, create_segment_workspace, finalize_segmented_recording,
-    remux_to_library_mp4,
-};
-use super::window_capture::{
-    evaluate_window_capture_availability, resolve_capture_dimensions,
-    resolve_window_capture_region, warning_message_for_window_capture,
-};
-
-use self::common::{clear_recording_state, runtime_capture_label, to_runtime_capture_mode};
-use self::events::{
-    emit_recording_finalized, emit_recording_stopped, emit_recording_warning,
-    emit_recording_warning_cleared,
-};
-use self::segment_runner::run_ffmpeg_recording_segment;
-
-pub(crate) fn spawn_ffmpeg_recording_task(
-    app_handle: AppHandle,
-    state: SharedRecordingState,
-    session_config: RecordingSessionConfig,
-    mut stop_rx: mpsc::Receiver<()>,
-    completion_tx: watch::Sender<Option<Result<(), RecordingSaveError>>>,
-) {
-    thread::spawn(move || {
-        let mut capture_input = session_config.capture_input;
-        let (video_encoder, encoder_preset) = select_video_encoder(
-            &session_config.ffmpeg_binary_path,
-            &session_config.video_quality,
-            &session_config.video_encoder_preference,
-        );
-        let mut runtime_capture_mode = to_runtime_capture_mode(&capture_input);
-        let capture_target = capture_input.target_label();
-        let (capture_width, capture_height) = resolve_capture_dimensions(&capture_input);
-
-        if matches!(runtime_capture_mode, RuntimeCaptureMode::Window) {
-            let initial_availability = evaluate_window_capture_availability(&capture_input);
-            let mut startup_warning: Option<&str> = None;
-
-            if initial_availability != WindowCaptureAvailability::Available {
-                runtime_capture_mode = RuntimeCaptureMode::Black;
-                startup_warning = warning_message_for_window_capture(initial_availability);
-            } else if let Err(error) = resolve_window_capture_region(&capture_input) {
-                tracing::warn!("Failed to resolve initial window capture region: {error}");
-                runtime_capture_mode = RuntimeCaptureMode::Black;
-                startup_warning = Some(WINDOW_CAPTURE_UNAVAILABLE_WARNING);
-            }
-
-            if matches!(runtime_capture_mode, RuntimeCaptureMode::Black) {
-                emit_recording_warning(
-                    &app_handle,
-                    startup_warning.unwrap_or(WINDOW_CAPTURE_UNAVAILABLE_WARNING),
-                );
-            }
-        }
-
-        let segment_workspace =
-            if matches!(capture_input, super::model::CaptureInput::Window { .. }) {
-                match create_segment_workspace(&session_config.output_path) {
-                    Ok(workspace) => Some(workspace),
-                    Err(error) => {
-                        tracing::error!("{error}");
-                        if let Err(metadata_error) =
-                            begin_recording_finalization(&state, &session_config.output_path)
-                        {
-                            tracing::error!("Failed to save combat metadata: {metadata_error}");
-                        }
-                        remove_empty_output(
-                            &session_config.output_path,
-                            session_config.output_identity,
-                        );
-                        clear_recording_state(&state);
-                        emit_recording_stopped(&app_handle);
-                        completion_tx.send_replace(Some(Err(RecordingSaveError::Video(error))));
-                        return;
-                    }
-                }
-            } else {
-                None
-            };
-
-        tracing::info!(
-            ffmpeg_path = %session_config.ffmpeg_binary_path.display(),
-            video_quality = %session_config.video_quality,
-            video_encoder_preference = %session_config.video_encoder_preference,
-            requested_frame_rate = session_config.requested_frame_rate,
-            output_frame_rate = session_config.output_frame_rate,
-            bitrate = session_config.bitrate,
-            capture_source = runtime_capture_label(runtime_capture_mode),
-            capture_target = %capture_target,
-            include_system_audio = session_config.include_system_audio,
-            audio_capture_mode = %session_config.audio_capture_mode,
-            enable_diagnostics = session_config.enable_diagnostics,
-            video_encoder,
-            "Starting FFmpeg recording"
-        );
-
-        let mut segment_paths: Vec<PathBuf> = Vec::new();
-        let mut segment_durations: Vec<Duration> = Vec::new();
-        let mut segment_index: usize = 0;
-        let mut consecutive_segment_failures = 0u32;
-
-        loop {
-            let segment_output_path = if let Some(workspace) = &segment_workspace {
-                build_segment_output_path(workspace, segment_index)
-            } else {
-                PathBuf::from(&session_config.output_path)
-            };
-
-            let segment_config = SegmentConfig {
-                ffmpeg_binary_path: &session_config.ffmpeg_binary_path,
-                runtime_capture_mode,
-                output_path: &segment_output_path,
-                video_quality: &session_config.video_quality,
-                requested_frame_rate: session_config.requested_frame_rate,
-                output_frame_rate: session_config.output_frame_rate,
-                bitrate: session_config.bitrate,
-                include_system_audio: session_config.include_system_audio,
-                audio_capture_mode: &session_config.audio_capture_mode,
-                enable_diagnostics: session_config.enable_diagnostics,
-                video_encoder: &video_encoder,
-                encoder_preset: encoder_preset.as_deref(),
-                capture_width,
-                capture_height,
-            };
-
-            let run_result = run_ffmpeg_recording_segment(
-                &app_handle,
-                &segment_config,
-                &mut capture_input,
-                &mut stop_rx,
-            );
-
-            if run_result.output_written && run_result.force_killed {
-                let probe = super::mp4::probe_mp4(&segment_output_path);
-                if probe.has_media_fragment() {
-                    tracing::warn!(
-                        segment_path = %segment_output_path.display(),
-                        wall_clock_secs = run_result.wall_clock_duration.as_secs_f32(),
-                        "FFmpeg was force-killed, but the fragmented MP4 still has media"
-                    );
-                } else {
-                    tracing::warn!(
-                        segment_path = %segment_output_path.display(),
-                        wall_clock_secs = run_result.wall_clock_duration.as_secs_f32(),
-                        "FFmpeg was force-killed before a media fragment was written"
-                    );
-                }
-            }
-            // Count even incomplete files so a join that omits them cannot delete them.
-            if segment_workspace.is_some()
-                && (run_result.output_written || segment_output_path.is_file())
-            {
-                segment_paths.push(segment_output_path);
-                segment_durations.push(run_result.wall_clock_duration);
-            }
-
-            if run_result.ffmpeg_succeeded {
-                consecutive_segment_failures = 0;
-            } else if matches!(run_result.transition, SegmentTransition::Switch(_)) {
-                tracing::debug!(
-                    runtime_capture_mode = runtime_capture_label(runtime_capture_mode),
-                    "Ignoring non-zero FFmpeg exit for expected capture transition"
-                );
-            } else {
-                consecutive_segment_failures = consecutive_segment_failures.saturating_add(1);
-            }
-
-            if consecutive_segment_failures >= 3 {
-                tracing::error!(
-                    runtime_capture_mode = runtime_capture_label(runtime_capture_mode),
-                    "Stopping recording after repeated FFmpeg segment failures"
-                );
-                break;
-            }
-
-            match run_result.transition {
-                SegmentTransition::Stop => {
-                    break;
-                }
-                SegmentTransition::Switch(next_runtime_capture_mode) => {
-                    runtime_capture_mode = next_runtime_capture_mode;
-                    segment_index = segment_index.saturating_add(1);
-                }
-                SegmentTransition::RestartSameMode => {
-                    if matches!(runtime_capture_mode, RuntimeCaptureMode::Monitor) {
-                        break;
-                    }
-                    segment_index = segment_index.saturating_add(1);
-                    thread::sleep(Duration::from_millis(100));
-                }
-            }
-        }
-
-        let metadata_result = begin_recording_finalization(&state, &session_config.output_path);
-        let video_result = if let Some(workspace) = &segment_workspace {
-            finalize_segmented_recording(
-                &session_config.ffmpeg_binary_path,
-                workspace,
-                &segment_paths,
-                &segment_durations,
-                &session_config.output_path,
-            )
-        } else {
-            remux_to_library_mp4(
-                &session_config.ffmpeg_binary_path,
-                Path::new(&session_config.output_path),
-                Some(session_config.output_identity),
-            )
-        };
-
-        let save_result = video_result
-            .map_err(RecordingSaveError::Video)
-            .and(metadata_result.map_err(RecordingSaveError::Metadata));
-        if let Err(error) = &save_result {
-            tracing::error!(
-                output_path = %session_config.output_path,
-                "Recording finalization did not complete: {error}"
-            );
-            remove_empty_output(&session_config.output_path, session_config.output_identity);
-        } else {
-            let finalized_output_path =
-                super::metadata::rename_finalized_recording_if_named(&session_config.output_path);
-            emit_recording_finalized(&app_handle, &finalized_output_path);
-        }
-
-        emit_recording_warning_cleared(&app_handle);
-        clear_recording_state(&state);
-        emit_recording_stopped(&app_handle);
-        completion_tx.send_replace(Some(save_result));
-    });
+enum Source<S> {
+    Display,
+    Window(Option<S>),
 }
 
-fn begin_recording_finalization(
-    state: &SharedRecordingState,
-    output_path: &str,
-) -> Result<(), String> {
-    state.blocking_write().is_stopping = true;
-    // Flush under the original path before a successful finalization can rename it.
-    finish_combat_watch_recording(Path::new(output_path))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Audio {
+    Off,
+    Desktop,
+    Game,
+    #[cfg(test)]
+    Pulses,
 }
 
-fn remove_empty_output(path: &str, identity: super::storage::RecordingFileIdentity) {
-    let path = Path::new(path);
-    if let Err(error) = super::storage::discard_empty_recording(path, identity) {
-        tracing::warn!(output_path = %path.display(), "Failed to remove empty output: {error}");
+struct Request<S> {
+    source: Source<S>,
+    audio: Audio,
+    rate: u32,
+    quality: String,
+    folder: PathBuf,
+    max_bytes: u64,
+    unattended: bool,
+}
+
+struct Ready<P> {
+    platform: P,
+    window_only: bool,
+    audio: Audio,
+    width: u32,
+    height: u32,
+    estimated_bytes: u64,
+    prefix: String,
+}
+
+#[derive(Debug)]
+enum StartError {
+    ActionRequired,
+    Unavailable(String),
+    Cancelled,
+}
+
+impl From<String> for StartError {
+    fn from(error: String) -> Self {
+        Self::Unavailable(error)
     }
+}
+
+const CANCELLED: &str = "Recording start cancelled.";
+type Stop = mpsc::Receiver<()>;
+fn cancelled(stop: &Stop) -> bool {
+    !stop.is_empty() || stop.is_closed()
+}
+
+trait Recorder: Send + 'static {
+    type Selection: Send;
+    type Plan;
+    fn prepare(
+        &self,
+        request: &Request<Self::Selection>,
+        stop: &Stop,
+    ) -> Result<Ready<Self::Plan>, StartError>;
+    fn record(&self, plan: &mut Self::Plan, session: &mut Session) -> Result<(), String>;
+}
+
+enum Event<'a> {
+    Cleanup(crate::settings::CleanupResult),
+    Warning(&'a str),
+    ClearWarning,
+    Finalized(&'a str),
+    Stopped,
+}
+
+type StartResult = Result<RecordingStartedPayload, String>;
+type AudioStart = Box<dyn FnOnce(Instant) -> Result<(), String>>;
+
+struct Session {
+    state: SharedRecordingState,
+    stop: Stop,
+    started: Option<oneshot::Sender<StartResult>>,
+    emit: Box<dyn Fn(Event) + Send>,
+    requested_at: Instant,
+    output: RecordingStartedPayload,
+    workspace: PathBuf,
+    paths: Vec<PathBuf>,
+    durations: Vec<Duration>,
+    retain_parts: bool,
+    audio_start: Option<AudioStart>,
+}
+
+impl Session {
+    fn stopping(&self) -> bool {
+        cancelled(&self.stop) || self.state.blocking_read().is_stopping
+    }
+
+    /// The recorder maps its first confirmed video timestamp to the monotonic session clock.
+    fn media_started(&mut self, origin: Instant) -> Result<(), String> {
+        if let Some(start_audio) = self.audio_start.take() {
+            // Never hold the stop gate while the AAC writer opens its pipe.
+            start_audio(origin)?;
+        }
+        let mut state = self.state.blocking_write();
+        if state.is_stopping || cancelled(&self.stop) {
+            return Err(CANCELLED.into());
+        }
+        state.segment_started_at = Some(origin);
+        if let Some(started) = self.started.take() {
+            state.is_recording = true;
+            state.started_at = Some(origin);
+            state.current_output_path = Some(self.output.output_path.clone());
+            self.output.elapsed_ms = origin.elapsed().as_millis() as u64;
+            if let Err(error) = attach_recording(
+                Path::new(&self.output.output_path),
+                origin,
+                state.cutoff.clone(),
+            ) {
+                tracing::warn!(%error, "Could not attach the combat watcher");
+            }
+            tracing::info!(
+                startup_ms = self.requested_at.elapsed().as_millis(),
+                "Recording started"
+            );
+            started
+                .send(Ok(self.output.clone()))
+                .map_err(|_| CANCELLED.to_owned())?;
+        } else if let (Some(start), Some((last, previous))) =
+            (state.started_at, self.durations.split_last_mut())
+        {
+            // Include the gap between writers in the previous segment's presentation interval.
+            let elapsed = origin.saturating_duration_since(start);
+            *last = elapsed.saturating_sub(previous.iter().sum());
+        }
+        Ok(())
+    }
+
+    fn finished_segment(&mut self, path: PathBuf, duration: Duration) {
+        self.paths.push(path);
+        self.durations.push(duration);
+    }
+
+    fn run<R: Recorder>(
+        &mut self,
+        recorder: R,
+        request: Request<R::Selection>,
+        file_tool: &Path,
+    ) -> Result<(), RecordingSaveError> {
+        let ready = recorder.prepare(&request, &self.stop).map_err(|error| RecordingSaveError::Video(match error {
+            StartError::ActionRequired if request.unattended => "Automatic recording needs access. Choose the source again in Settings before the next encounter.".into(),
+            StartError::ActionRequired => "Choose the recording source again in Settings or renew capture access.".into(),
+            StartError::Cancelled => CANCELLED.into(),
+            StartError::Unavailable(message) => message,
+        }))?;
+        if ready.window_only != matches!(request.source, Source::Window(_))
+            || ready.audio != request.audio
+        {
+            return Err(RecordingSaveError::Video(
+                "The requested recording source or audio is unavailable.".into(),
+            ));
+        }
+        if self.stopping() {
+            return Err(RecordingSaveError::Video(CANCELLED.into()));
+        }
+        std::fs::create_dir_all(&request.folder).map_err(|error| {
+            RecordingSaveError::Video(format!("Cannot create the recording folder: {error}"))
+        })?;
+        let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
+        let (output_path, identity, cleanup) = super::prepare_recording_storage(
+            &request.folder,
+            &ready.prefix,
+            &timestamp,
+            request.max_bytes,
+            ready.estimated_bytes,
+        )
+        .map_err(RecordingSaveError::Video)?;
+        if cleanup.deleted_count > 0 {
+            (self.emit)(Event::Cleanup(cleanup));
+        }
+        self.output = RecordingStartedPayload {
+            output_path,
+            width: ready.width,
+            height: ready.height,
+            elapsed_ms: 0,
+        };
+        let result = self.capture_and_publish(recorder, ready.platform, file_tool, identity);
+        if result.is_err() || self.paths.is_empty() {
+            if let Err(error) =
+                storage::discard_empty_recording(Path::new(&self.output.output_path), identity)
+            {
+                tracing::warn!(%error, "Could not discard the empty output reservation");
+            }
+        }
+        result
+    }
+
+    fn capture_and_publish<R: Recorder>(
+        &mut self,
+        recorder: R,
+        mut plan: R::Plan,
+        file_tool: &Path,
+        identity: storage::RecordingFileIdentity,
+    ) -> Result<(), RecordingSaveError> {
+        self.workspace = segments::create_segment_workspace(&self.output.output_path)
+            .map_err(RecordingSaveError::Video)?;
+        // Keep the plan's verified executable handle alive through recovery and publication.
+        let capture = recorder.record(&mut plan, self);
+        self.state.blocking_write().is_stopping = true;
+        let output = &self.output.output_path;
+        if self.paths.is_empty() && self.started.is_some() {
+            // A failed attempt can contain data even when no segment was confirmed.
+            if let Err(error) = std::fs::remove_dir(&self.workspace) {
+                tracing::debug!(%error, "Retained recording attempts");
+            }
+            return Err(RecordingSaveError::Video(
+                capture.err().unwrap_or_else(|| CANCELLED.into()),
+            ));
+        }
+        let finalizing = Instant::now();
+        let metadata = finish_combat_watch_recording(Path::new(output));
+        if self.paths.is_empty() {
+            // Separate raw tracks are recovery material, not a publishable recording.
+            let reason = capture
+                .err()
+                .unwrap_or_else(|| "No usable recording segments were found".into());
+            tracing::warn!(%reason, "Recording interrupted before publication; retained workspace");
+            return Err(RecordingSaveError::Video(reason));
+        }
+        let joined_all_parts = segments::publish_segments(
+            file_tool,
+            &self.workspace,
+            &self.paths,
+            &self.durations,
+            Path::new(output),
+            Some(identity),
+            self.retain_parts || capture.is_err(),
+        )
+        .map_err(RecordingSaveError::Video)?;
+        tracing::info!(
+            finalization_ms = finalizing.elapsed().as_millis(),
+            complete = joined_all_parts && capture.is_ok(),
+            interrupted = capture.is_err(),
+            "Recording publication"
+        );
+        if let Err(reason) = capture {
+            tracing::warn!(%reason, "Recording interrupted; retained original segments");
+            return Err(RecordingSaveError::Partial);
+        }
+        if !joined_all_parts {
+            return Err(RecordingSaveError::Partial);
+        }
+        metadata.map_err(RecordingSaveError::Metadata)?;
+        let name = super::metadata::rename_finalized_recording_if_named(output);
+        (self.emit)(Event::Finalized(&name));
+        Ok(())
+    }
+}
+
+async fn start<R: Recorder>(
+    state: SharedRecordingState,
+    request: Request<R::Selection>,
+    recorder: R,
+    file_tool: PathBuf,
+    emit: impl Fn(Event) + Send + 'static,
+) -> StartResult {
+    let (stop_tx, stop) = mpsc::channel(1);
+    let (completion, completion_rx) = watch::channel(None);
+    let (started, result) = oneshot::channel();
+    {
+        let mut gate = state.write().await;
+        super::ensure_recording_can_start(&gate)?;
+        gate.stop_tx = Some(stop_tx);
+        gate.completion = Some(completion_rx);
+    }
+    std::thread::spawn(move || {
+        let mut session = Session {
+            state: state.clone(),
+            stop,
+            started: Some(started),
+            emit: Box::new(emit),
+            requested_at: Instant::now(),
+            output: RecordingStartedPayload {
+                output_path: String::new(),
+                width: 0,
+                height: 0,
+                elapsed_ms: 0,
+            },
+            workspace: PathBuf::new(),
+            paths: Vec::new(),
+            durations: Vec::new(),
+            retain_parts: false,
+            audio_start: None,
+        };
+        let save = session.run(recorder, request, &file_tool);
+        let mut gate = state.blocking_write();
+        let was_recording = gate.is_recording;
+        *gate = super::RecordingState {
+            starts_blocked_for_quit: gate.starts_blocked_for_quit,
+            ..Default::default()
+        };
+        if let Some(started) = session.started {
+            let error = save
+                .as_ref()
+                .err()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| CANCELLED.into());
+            if started.send(Err(error)).is_err() {
+                tracing::debug!("Recording start caller disconnected");
+            }
+        }
+        if was_recording {
+            (session.emit)(Event::ClearWarning);
+            (session.emit)(Event::Stopped);
+        }
+        if was_recording || !session.paths.is_empty() {
+            if let Err(error) = &save {
+                let message = match error {
+                    RecordingSaveError::Video(_) => "Could not save the recording. Check the recording folder for recovery files.",
+                    RecordingSaveError::Partial => "Only part of the recording was saved. The original segments were kept.",
+                    RecordingSaveError::Metadata(_) => "The recording was saved, but some combat markers may be missing.",
+                };
+                tracing::error!(message, "Recording finalization incomplete");
+                (session.emit)(Event::Warning(message));
+            }
+        }
+        completion.send_replace(Some(if !was_recording && session.paths.is_empty() {
+            Ok(())
+        } else {
+            save
+        }));
+    });
+    result
+        .await
+        .map_err(|_| "The recording worker stopped during startup.".to_owned())?
 }
