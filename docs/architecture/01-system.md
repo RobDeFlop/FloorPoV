@@ -1,0 +1,38 @@
+# 01. System map
+
+FloorPoV runs a React webview inside a Windows Tauri process. React owns the visible
+session and automatic recording policy. Rust owns native resources and the lifetime of a
+recording. Leaving a page does not itself stop a recording or a live upload.
+
+| Boundary | Caller → owner | What crosses it |
+| --- | --- | --- |
+| Capture | `RecordingContext` → `recording` → FFmpeg | Settings snapshot, target and storage limit in; provisional path and dimensions back |
+| Combat log | WoW log files → `combat_log` → webview | Triggers for policy and events for display; Rust also writes metadata directly |
+| Library | `useRecordingsList` → `settings` | Folder scan and recording summaries |
+| Playback | `RecordingContext.loadPlaybackMetadata` → `settings` | Metadata by path; the webview reads video via the asset protocol |
+| Warcraft Logs | `WclUploadContext` → `wcl_upload` | Scan and report commands, state and progress; a bundled Node process runs the parser |
+
+## Startup and lifetime
+
+[main.rs](../../src-tauri/src/main.rs) enters [lib.rs](../../src-tauri/src/lib.rs).
+The single-instance plugin handles another launch by showing the main window. Tauri manages
+recording state, playback placement, Warcraft Logs authentication and exit coordination.
+Setup installs the tray, shows the initially hidden window and registers playback access
+to the configured output folder. Folder errors warn without aborting startup.
+
+In the webview, [main.tsx](../../src/main.tsx) applies the persisted theme before mounting.
+[Layout.tsx](../../src/components/app/Layout.tsx) nests Video, Settings, Marker, Recording
+and WclUpload providers outside the switch between pages. Look here for operations that
+outlive a view. For example, recording can consume settings and marker state without the
+settings form or video player being mounted.
+
+## Following a change across the boundary
+
+1. Find the command in the `generate_handler!` list in `lib.rs`. Match Rust arguments and
+   serialized fields to the actual `invoke` call and types in `src/types/`. Calls also live
+   in contexts and components, not just `src/services/tauri.ts`.
+2. Trace the reply separately from later events. A command can start work without knowing
+   its result. [Recording](03-recording.md) has distinct acceptance, save and stop signals.
+3. Identify who survives navigation or exit. [Window close](02-desktop.md) can hide the
+   app; quitting waits for a recording save. Do not infer the same guarantees for
+   [live reports](10-warcraft-logs.md).

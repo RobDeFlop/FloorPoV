@@ -1,0 +1,38 @@
+# 12. Decision log and open questions
+
+**Implemented** means the code or a merged change establishes the behavior. It does not
+attribute a decision to the owner. **Proposed** means a choice still needs approval.
+**Needs evidence** means source inspection cannot answer the question. Link an explicit
+approval or accepted ADR before calling a choice approved. Keep the ID when superseding
+an entry and link the replacement.
+
+## Implemented
+
+| ID | Choice and consequence | Evidence |
+| --- | --- | --- |
+| D-01 | Quit waits for recording completion instead of treating a stop request as a save. Quitting can take longer and a save error keeps the app open. | [Close flow](02-desktop.md), [#62](https://github.com/RobDeFlop/FloorPoV/pull/62) |
+| D-02 | Limit automatic cleanup to stamped recordings rather than every listed MP4. This protects unrelated and legacy videos but the quota cannot bound total disk usage. | [Retention](09-storage.md), [#64](https://github.com/RobDeFlop/FloorPoV/pull/64) |
+| D-03 | Keep source segments after partial recovery or a failed publish. This uses additional space so the remaining footage is available for recovery. | [publish_segments](../../src-tauri/src/recording/segments.rs), [#64](https://github.com/RobDeFlop/FloorPoV/pull/64) |
+| D-04 | Run the Warcraft Logs parser in a restricted Node process. The app must ship a compatible runtime rather than rely on the user's PATH. | [Parser boundary](10-warcraft-logs.md), [#63](https://github.com/RobDeFlop/FloorPoV/pull/63) |
+| D-05 | Explicit live stop attempts a final drain instead of cancelling the current upload. The reply confirms stop, not successful delivery. | [Live report](10-warcraft-logs.md), [#65](https://github.com/RobDeFlop/FloorPoV/pull/65) |
+| D-06 | Preserve manual recordings during normal automatic triggers. A raid repull during grace continues one video; a new key splits an automatic session. | [Policy tests](../../src/utils/auto-record-policy.test.ts) |
+| D-07 | Require reselection for stale windows. Never capture the desktop as a substitute. This resolves Q-02. | [Video capture](04-video.md), [#69](https://github.com/RobDeFlop/FloorPoV/pull/69) |
+| D-08 | Reserve successful finalization for complete saves. A playable partial MP4 must not trigger automatic deletion. | [Session](03-recording.md) |
+
+## Questions for the owner
+
+- **Q-01. Manual stop:** Should a non-raid start arriving during a manual stop restart
+  capture immediately, or should the user get an idle recorder until a later trigger?
+  [The current slot](07-auto-recording.md) can restart capture. Ignoring the trigger
+  instead could miss the next activity.
+
+## Needs evidence
+
+| Question | How to resolve it |
+| --- | --- |
+| How much A/V drift occurs during sustained load or target loss? | Compare timed cues and queue counters using the [audio procedure](05-audio.md) on named hardware. |
+| Can a retried report submission create duplicates? | Check the service contract or an authorized test environment with a simulated lost response. Local retry counts do not answer this. |
+| What happens to a live report when the app exits mid-send? | Compare explicit live stop and app quit with synthetic input and a controlled endpoint. Record final batch and report closure separately. |
+
+Attach [trial reports](../spikes/README.md) to the relevant entry. A failed trial, a
+missing prerequisite and an untested assumption are different results.
