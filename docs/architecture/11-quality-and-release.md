@@ -11,6 +11,10 @@ commit conventions and merging.
 | Rust, from `src-tauri/` | `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` |
 | [Commitlint](../../.github/workflows/commitlint.yml) | `bun run commitlint -- --from origin/main --to HEAD --verbose` for the branch; check the PR title too |
 
+[The local gate](../../scripts/gate.ps1) runs the frontend and Rust checks after dependency
+installation. Use `bun run check -Full` for both, including the frontend build. The gate
+does not run commitlint or opt-in hardware tests.
+
 A browser preview cannot establish that Windows capture or native commands work. For a
 change to recording, exercise start, target loss and recovery, stop and playback of the
 saved file. Verify audio and log alignment separately. For window changes run the
@@ -32,6 +36,24 @@ and any untested cases in a [trial report](../spikes/README.md).
    gates automatic checks on Tauri, loaded settings, the update preference and session
    guards. [app-updater.ts](../../src/services/app-updater.ts) checks, downloads and
    installs an available update, then requests relaunch.
+
+## Check a release locally
+
+Run `bun run release:check` before tagging. [The check](../../scripts/check-release.ts)
+compares the app version in `package.json`, Tauri configuration, `Cargo.toml` and
+`Cargo.lock`. It also checks the fork's updater endpoint, a nonempty public key and
+NSIS updater settings. Pass the proposed tag to check it against the version.
+
+To check a draft, download its installer, matching `.exe.sig` and `latest.json` into one
+directory. For example, substitute the actual tag and directory in:
+
+```powershell
+bun run release:check v0.2.4 C:\Temp\release-assets
+```
+
+The check requires a nonempty installer and compares the manifest version, both Windows
+download URLs and signature text with the local files. It reads local files only. It
+does not execute the installer, verify its cryptographic signature, or publish anything.
 
 If a client sees no update, compare installed and published versions, the published
 manifest and the configured endpoint. Do not point the fork at upstream releases.

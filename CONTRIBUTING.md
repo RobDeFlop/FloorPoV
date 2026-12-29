@@ -76,6 +76,12 @@ Every pull request runs these checks. `main` accepts a pull request only after `
 | `rust` (in `src-tauri`) | `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` |
 | `commitlint` | Validates the pull request title and every commit |
 
+After `bun install --frozen-lockfile`, run `bun run check -Full` from the repository root on
+Windows for the frontend and Rust checks. Omit `-Full` to skip the production build, or use
+`-Frontend` or `-Backend` to check just one side without the build. The script reports
+each result and exits nonzero if any check fails. Run commitlint and any live recording
+tests separately.
+
 Pull requests are squash merged. The title becomes the commit message on `main`, so it must follow the commit message format above.
 
 CI, releases, and local builds use the Rust version in `rust-toolchain.toml` and the Bun version in `.bun-version`. To upgrade, change the file in its own pull request and fix any new warnings there. `rustup` picks up the Rust version automatically. Install the matching Bun version yourself.
