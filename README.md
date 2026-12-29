@@ -88,6 +88,9 @@ bun run tauri dev
 ### Development commands
 
 ```powershell
+# Local frontend and Rust checks, including the frontend build
+bun run check -Full
+
 # Frontend development
 bun run dev
 bun run build
@@ -113,7 +116,7 @@ cargo test
 - [Quality and release](docs/architecture/11-quality-and-release.md)
 - [Coding guidelines](docs/coding-guidelines.md)
 
-The GitHub release workflow creates a draft. Check the Windows NSIS installer, signature and `latest.json` before publishing.
+Run `bun run release:check` to check the local version and updater settings. The GitHub release workflow creates a draft. Check the Windows NSIS installer, signature and `latest.json` before publishing.
 
 ## Contributing
 
