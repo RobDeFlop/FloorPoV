@@ -17,12 +17,15 @@ what can fail and where to verify it. Source paths are relative to the repositor
 | File ownership, recovery or deletion | [09 Storage and retention](09-storage.md) |
 | Authentication, scans or live reports | [10 Warcraft Logs](10-warcraft-logs.md) |
 | Build, checks, packaging or updates | [11 Quality and release](11-quality-and-release.md) |
-| Tradeoffs, unresolved choices or evidence gaps | [12 Decision log](12-decisions.md) |
+| Tradeoffs, target decisions or evidence gaps | [12 Decision log](12-decisions.md) |
+| Recording control, crate ownership or dependency rules | [13 Target architecture](13-target-architecture.md) |
+| Workspace rollout, acceptance checks or switching controllers | [14 Migration plan](14-migration-plan.md) |
 
 ## What the pages establish
 
-The recording pages cover `1407394` (0.2.4). The pages describe the checked-in
-implementation, not a future recording backend or a record of tests run on a particular GPU.
+Pages 01–11 describe the checked-in implementation. The recording pages cover `1407394`
+(0.2.4). Page 12 separates implemented behavior from accepted targets. Page 13 describes
+the target, and page 14 proposes a migration. Neither establishes that the code or checks exist.
 Update the affected pages with the code. Cite a symbol or focused test for behavior and a
 [trial report](../spikes/README.md) for results that depend on a machine or service.
 

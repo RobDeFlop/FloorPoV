@@ -29,11 +29,14 @@ associate a death with the last damage to that target.
 
 At media start, `attach_recording` binds an available watch to the provisional MP4 path,
 media origin and stop cutoff. A later `set_combat_watch_recording_output` call ignores
-a stale path or a session already stopping. The session inherits
-current context. Event times use log-clock differences where
-possible, with recording-relative elapsed time as fallback. The starting anchor prefers
-encounter, then challenge, then PvP. High-volume events have a live persistence cap;
-structural events bypass it. A dropped count means the saved list may be incomplete.
+a stale path or a session already stopping. The session inherits the activity context.
+
+For live capture, [`begin_media_session`](../../src-tauri/src/combat_log/metadata.rs) clears
+the activity's log-clock anchor so that encoder startup time does not count as video time.
+`record_important_event` aligns the first usable log timestamp to elapsed media time.
+Events use log-clock differences when possible and recording-relative elapsed time otherwise.
+High-volume events have a live persistence cap; structural events bypass it. A dropped count
+means the saved list may be incomplete.
 
 ## Other writers
 

@@ -217,6 +217,16 @@ Before changing a subsystem, read its page in `docs/architecture/` and the relev
 `docs/architecture/12-decisions.md`. Flag conflicts between the request, code and accepted
 decisions before choosing a direction. Proposals and open questions are not approval.
 
+For recording control, crate ownership or Cargo dependencies, follow the
+[target decisions](docs/architecture/12-decisions.md#target-decisions) and
+[dependency rules](docs/architecture/13-target-architecture.md#dependency-rules).
+Keep one active recording controller. Treat the [migration plan](docs/architecture/14-migration-plan.md)
+as a proposal, not a description of the current build or permission to migrate.
+
+Before adding a workspace dependency, verify that its direction and purpose are approved.
+If not, stop and request a decision. Review manifest changes manually until the shared
+local and CI check exists. Once it does, update its allowlist and tests with any approved change.
+
 When a change affects a documented boundary, state transition, persisted format or failure
 path, update the page in the same change. Link the owning code or test. Record significant
 tradeoffs and unresolved choices in the decision log. For hardware or service claims, use

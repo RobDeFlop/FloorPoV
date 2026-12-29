@@ -19,12 +19,35 @@ an entry and link the replacement.
 | D-07 | Require reselection for stale windows. Never capture the desktop as a substitute. This resolves Q-02. | [Video capture](04-video.md), [#69](https://github.com/RobDeFlop/FloorPoV/pull/69) |
 | D-08 | Reserve successful finalization for complete saves. A playable partial MP4 must not trigger automatic deletion. | [Session](03-recording.md) |
 
-## Questions for the owner
+## Target decisions
 
-- **Q-01. Manual stop:** Should a non-raid start arriving during a manual stop restart
-  capture immediately, or should the user get an idle recorder until a later trigger?
-  [The current slot](07-auto-recording.md) can restart capture. Ignoring the trigger
-  instead could miss the next activity.
+[ADR 0001](../adr/0001-recording-workspace.md) records the owner's acceptance of T-01 through
+T-13. These IDs describe the target, not shipped behavior. Keep the IDs and add implementation
+evidence as changes land. See the [target architecture](13-target-architecture.md) for how
+the decisions fit together.
+
+| ID | Choice | Consequence |
+| --- | --- | --- |
+| T-01 | Rust owns recording control while the native app runs. React sends intent and displays state. | A renderer reload or crash must not prevent an eligible start, stop or save. |
+| T-02 | Manual Stop ends one recording, not auto-recording. This resolves Q-01. | Remember a new eligible non-raid start during the save. After success, start it once if still eligible. Keep D-06. |
+| T-03 | Any recording save failure, including partial video or metadata failure, pauses automatic starts. | The user must explicitly acknowledge the error. A new trigger or a reload cannot clear it. |
+| T-04 | When acknowledging an error during an eligible Mythic+ key, let the user record the remainder or skip it. | Acknowledgement alone does not start capture. Skipping waits for the next eligible trigger. |
+| T-05 | Joining a running key this way starts an automatic recording. | The matching end uses the usual five-second grace period. No manual stop is required. |
+| T-06 | Put the state machine, automatic policy and save-error handling in `floorpov-recording`. | Test decisions independently of Tauri, FFmpeg and Windows. |
+| T-07 | Use a repository-root Cargo workspace and shared lockfile. Keep the app in `src-tauri/`. | Release checks and CI must follow the new workspace paths. |
+| T-08 | Put parsing, event recognition and log-clock arithmetic in `floorpov-combat-log`. | Keep file watching and recording commands outside the parser. |
+| T-09 | Put Warcraft Logs API calls, upload logic and report state in `floorpov-wcl`. | Keep Tauri integration in the app and preserve D-04 and D-05. |
+| T-10 | Keep video, audio, encoders and GPU diagnostics together in `floorpov-capture`. | One capture implementation coordinates media timing across segment changes. |
+| T-11 | Give `floorpov-storage` the full recording library, including metadata, notes, files, quotas and deletion rules. | Storage verifies file ownership and identity independently of recording policy. |
+| T-12 | Allow only explicitly documented internal dependencies. | Reuse requires a named consumer, provider and purpose. |
+| T-13 | Enforce the dependency rules in every local gate run and in GitHub Actions. | An unlisted dependency must fail both checks. |
+
+## Open design questions
+
+- Confirm the [initial dependency list](13-target-architecture.md#dependency-rules) before
+  implementing T-13. The enforcement requirement does not approve each proposed dependency.
+- How should the app preserve an outstanding save error across a full process restart?
+  T-03 requires acknowledgement; a webview reload must never dismiss the error.
 
 ## Needs evidence
 
