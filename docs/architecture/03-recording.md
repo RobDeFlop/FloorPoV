@@ -93,3 +93,30 @@ arrives. This releases the diagnostics busy state, not a save confirmation. See 
 For regression coverage see the quit, reservation and manual marker tests in
 `recording/mod.rs` and the publish failure cases in
 [segments.rs](../../src-tauri/src/recording/segments.rs).
+
+### Diagnosing a visible clocked Stop
+
+The [segment runner](../../src-tauri/src/recording/session/segment_runner.rs) logs
+`Clocked window stop offsets` in milliseconds from the first Stop cutoff. `stop_request_ms`
+marks the worker's shutdown request, `q_written_ms` a successful pipe write and flush,
+and `q_seen_ms` the stderr reader observing a line containing only FFmpeg's
+`[q] command received. Exiting.` acknowledgement. `last_progress_ms` can be negative.
+`progress_end=true` means the reader saw `progress=end`, not that the process exited.
+Missing fields mean no observation. `wait_done_ms` includes any forced
+termination and reap attempt. `readers_done_ms` includes both reader joins. The separate
+`stop_ms` on the deadline warning and segment result starts at the worker request, not
+the cutoff. `stop_to_publish_ms` uses the cutoff again. Publication alone does not
+establish a complete save.
+
+Run the [saved preference test](../../src-tauri/src/recording/session/windows/tests/qualification/clocked_window.rs)
+alone from `src-tauri` on an interactive NVIDIA SDR desktop with both [FFmpeg pins](../ffmpeg.md)
+and no [trial overrides](04-video.md). It calls the Tauri commands with Auto, High and
+audio off. It stops the visible moving fixture about 1.15 seconds after start acceptance.
+It requires Direct NVENC at 240/60, a complete save, scoped and legacy events, decoded
+frames matching the cutoff, and no leftover recorder child or recovery workspace.
+If completion times out after eight seconds, the test fails with the active recorder child
+count. Windows terminates remaining job members when the isolated test process exits.
+
+```powershell
+cargo test --locked --lib recording::session::windows::tests::qualification::clocked_window::saved_enhanced_visible_stop_60 -- --ignored --exact --nocapture --test-threads=1
+```

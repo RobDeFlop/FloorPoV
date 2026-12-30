@@ -9,7 +9,6 @@ use super::model::{
     CaptureInput, RuntimeCaptureMode, SegmentConfig, Transport, WindowCaptureAvailability,
     CREATE_NO_WINDOW, FFMPEG_RESOURCE_PATH,
 };
-use super::window_capture::availability;
 
 pub(crate) fn resolve_ffmpeg_binary_path(app_handle: &AppHandle) -> Result<PathBuf, String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -155,27 +154,25 @@ impl SegmentConfig<'_> {
         &self,
         command: &mut Command,
         input: &CaptureInput,
-    ) -> Result<String, String> {
+        availability: impl FnOnce(&CaptureInput) -> WindowCaptureAvailability,
+    ) -> Result<String, WindowCaptureAvailability> {
         let rate = self.input_rate();
         let (width, height) = (self.capture_width, self.capture_height);
         let graph = match (self.runtime_capture_mode, input) {
             (RuntimeCaptureMode::Monitor, CaptureInput::Monitor) => {
                 format!("ddagrab=output_idx=0:framerate={rate}:draw_mouse=1,hwdownload,format=bgra")
             }
-            (RuntimeCaptureMode::Window, CaptureInput::Window { hwnd, .. })
-                if availability(input) == WindowCaptureAvailability::Available =>
-            {
-                self.window_graph(*hwnd, true)
+            (RuntimeCaptureMode::Window, CaptureInput::Window { hwnd, .. }) => {
+                match availability(input) {
+                    WindowCaptureAvailability::Available => self.window_graph(*hwnd, true),
+                    unavailable => return Err(unavailable),
+                }
             }
             // Pace the source, not the output filter, so graceful stop can flush immediately.
             (RuntimeCaptureMode::Black, CaptureInput::Window { .. }) => {
                 format!("color=c=black:s={width}x{height}:r={rate},realtime")
             }
-            _ => {
-                return Err(
-                    "The selected window is unavailable. Choose it again in Settings.".into(),
-                )
-            }
+            _ => return Err(WindowCaptureAvailability::Closed),
         };
         Ok(self.append_graph(command, &graph, self.audio_capture_mode.is_some()))
     }
@@ -368,12 +365,11 @@ mod tests {
         assert!(!config.uses_nvenc_window_timing(true));
     }
 
-    #[test]
-    fn fourfold_cap_only_changes_the_clocked_nvenc_window_input() {
+    fn clocked_window() -> super::SegmentConfig<'static> {
         use super::{RuntimeCaptureMode, SegmentConfig, Transport};
         use std::path::Path;
 
-        let mut config = SegmentConfig {
+        SegmentConfig {
             ffmpeg_binary_path: Path::new("ffmpeg"),
             runtime_capture_mode: RuntimeCaptureMode::Window,
             clocked: true,
@@ -388,7 +384,36 @@ mod tests {
             video_encoder: "h264_nvenc",
             capture_width: 640,
             capture_height: 360,
+        }
+    }
+
+    #[test]
+    fn input_setup_preserves_a_closed_observation_before_minimization() {
+        use super::{
+            CaptureInput,
+            WindowCaptureAvailability::{Closed, Minimized},
         };
+
+        let config = clocked_window();
+        let input = CaptureInput::Window {
+            hwnd: 42,
+            title: "fixture".into(),
+            identity: "original".into(),
+        };
+        let mut observations = [Closed, Minimized].into_iter();
+        let mut command = config.command(false);
+        let mut attempt =
+            || config.append_input(&mut command, &input, |_| observations.next().unwrap());
+        assert!(matches!(attempt(), Err(Closed)));
+        assert!(matches!(attempt(), Err(Minimized)));
+        assert!(!command.get_args().any(|arg| arg == "-i"));
+    }
+
+    #[test]
+    fn fourfold_cap_only_changes_the_clocked_nvenc_window_input() {
+        use super::{RuntimeCaptureMode, Transport};
+
+        let mut config = clocked_window();
         for rate in [30, 60] {
             config.output_frame_rate = rate;
             for transport in [Transport::Direct, Transport::Baseline] {

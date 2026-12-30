@@ -1,5 +1,5 @@
 //! Opt-in window recorder. One monotonic cutoff controls continuous audio and paced black video.
-use super::super::AudioStart;
+use super::super::{segment_runner::Restart, AudioStart};
 use super::*;
 use crate::recording::{mp4, packets};
 use std::io::Write;
@@ -293,6 +293,22 @@ fn continuous_audio(
     Ok(worker)
 }
 
+struct BlackWriter {
+    path: PathBuf,
+    writer: JoinHandle<Result<u64, String>>,
+    next: mpsc::Receiver<mpsc::Sender<Restart>>,
+}
+
+impl BlackWriter {
+    fn finish(self, paths: &mut Vec<PathBuf>) -> Result<u64, String> {
+        let written = join(self.writer)?;
+        if written > 0 {
+            paths.push(self.path);
+        }
+        Ok(written)
+    }
+}
+
 enum ClockedVideo {
     Complete(u64),
     RetryPrevious { next_segment: usize },
@@ -427,7 +443,7 @@ impl WindowsRecorder {
     ) -> Result<ClockedVideo, String> {
         let mut count = 0;
         let mut index = 0;
-        let mut closing = None;
+        let mut closing: Option<BlackWriter> = None;
         loop {
             let starting = session.started.is_some();
             if starting && plan.writer.clocked_binary().is_none() {
@@ -454,6 +470,18 @@ impl WindowsRecorder {
                     plan.verify_clocked_candidates(self, &session.stop)?;
                 }
             }
+            let restart = if let Some(black) = closing.take() {
+                let Ok(reply) = black.next.recv() else {
+                    count += black.finish(paths)?;
+                    break;
+                };
+                closing = Some(black);
+                plan.mode = RuntimeCaptureMode::Window;
+                plan.deadline = Instant::now() + Duration::from_secs(5);
+                Some(reply)
+            } else {
+                None
+            };
             let mut drain = None;
             let path = segments::build_segment_output_path(&session.workspace, index);
             let result = self.recheck_device(plan, session).map(|retry| {
@@ -467,23 +495,32 @@ impl WindowsRecorder {
                     session,
                     plan.deadline,
                     &mut drain,
+                    restart,
                 ))
             });
             // Reap both writers even when one fails. Black ends at the next confirmed
             // window origin, not when the OS first reports the window as available.
             let flushed = drain.map(|writer| (writer.finish)());
-            if let Some(writer) = closing.take() {
-                if result.is_err()
-                    || matches!(&result, Ok(Some(outcome)) if matches!(outcome.transition, Transition::Failure(_)))
-                {
-                    session.state.blocking_write().is_stopping = true;
+            // A flush-only restore never cleared the minimized warning.
+            let visible = closing.is_none() || flushed.is_some();
+            if closing.is_some() {
+                match &result {
+                    Ok(Some(window)) if window.bounced() => continue,
+                    Ok(Some(window)) if window.clean() => {}
+                    _ => {
+                        probe::invalidate();
+                        session.state.blocking_write().is_stopping = true;
+                    }
                 }
-                count += join(writer)?;
             }
+            let black = closing.take().map(|writer| writer.finish(paths));
             let Some(window) = result? else {
                 plan.verify_clocked_candidates(self, &session.stop)?;
                 continue;
             };
+            if let Some(written) = black {
+                count += written?;
+            }
             let frames = flushed
                 .unwrap_or(Some(window.frames))
                 .ok_or("Window writer did not flush")?;
@@ -505,12 +542,7 @@ impl WindowsRecorder {
                 }
                 return Err("The recorder exited before video and audio were ready.".into());
             }
-            let cancelled_restart = frames == 0
-                && matches!(window.transition, Transition::Failure(Failure::Cancelled))
-                && session.state.blocking_read().stop_requested_at().is_some();
-            if window.damaged
-                || (matches!(window.transition, Transition::Failure(_)) && !cancelled_restart)
-            {
+            if !window.clean() {
                 probe::invalidate();
                 return Err("The selected window did not finish cleanly.".into());
             }
@@ -529,7 +561,7 @@ impl WindowsRecorder {
                     return Err("Missing frames before Stop".into());
                 }
             }
-            if plan.mode != RuntimeCaptureMode::Black {
+            if visible && plan.mode != RuntimeCaptureMode::Black {
                 (session.emit)(Event::Warning(CLOCKED_MINIMIZED_WARNING));
             }
             plan.mode = RuntimeCaptureMode::Black;
@@ -548,25 +580,16 @@ impl WindowsRecorder {
                     &state,
                     #[cfg(test)]
                     (&fault, Fault::KillBlack),
-                    |stdin| write_black(stdin, &state, &input, rate, count, resume),
+                    |stdin| {
+                        write_black(stdin, &state, || availability(&input), rate, count, resume)
+                    },
                 );
                 if result.is_err() {
                     state.blocking_write().is_stopping = true;
                 }
                 result
             });
-            if next.recv().is_err() {
-                let written = join(writer)?;
-                if written > 0 {
-                    paths.push(path);
-                    count += written;
-                }
-                break;
-            }
-            paths.push(path);
-            closing = Some(writer);
-            plan.mode = RuntimeCaptureMode::Window;
-            plan.deadline = Instant::now() + Duration::from_secs(5);
+            closing = Some(BlackWriter { writer, next, path });
         }
         Ok(ClockedVideo::Complete(count))
     }
@@ -611,55 +634,55 @@ impl WindowsRecorder {
 }
 
 fn write_black(
-    mut stdin: ChildStdin,
+    mut stdin: impl Write,
     state: &SharedRecordingState,
-    input: &CaptureInput,
+    availability: impl Fn() -> WindowCaptureAvailability,
     rate: u32,
     first: u64,
-    resume: mpsc::Sender<()>,
+    resume: mpsc::Sender<mpsc::Sender<Restart>>,
 ) -> Result<u64, String> {
-    let (origin, previous) = {
-        let gate = state.blocking_read();
-        (
-            gate.started_at.ok_or("Missing black video clock")?,
-            gate.segment_started_at,
-        )
-    };
+    let origin = state
+        .blocking_read()
+        .started_at
+        .ok_or("Missing black video clock")?;
     let mut count = first;
-    let mut restoring = None;
     let mut check = Instant::now();
     loop {
         let now = Instant::now();
-        let cutoff = {
+        let mut cutoff = {
             let gate = state.blocking_read();
             if gate.is_stopping && gate.stop_requested_at().is_none() {
                 return Err("Recording interrupted before Stop".into());
             }
-            gate.segment_started_at
-                .filter(|at| Some(*at) != previous)
-                .or(gate.stop_requested_at())
+            gate.stop_requested_at()
         };
-        if cutoff.is_none() {
-            if let Some(deadline) = restoring {
-                if now >= deadline {
-                    return Err("Window restart timed out".into());
-                }
-                sleep(Duration::from_millis(5));
-                continue;
-            }
-            if now >= check {
-                check = now + WINDOW_CAPTURE_STATUS_POLL_INTERVAL;
-                match availability(input) {
-                    WindowCaptureAvailability::Closed => {
-                        return Err("Selected window closed".into())
+        if cutoff.is_none() && now >= check {
+            check = now + WINDOW_CAPTURE_STATUS_POLL_INTERVAL;
+            match availability() {
+                WindowCaptureAvailability::Closed => return Err("Selected window closed".into()),
+                WindowCaptureAvailability::Available if count > first => {
+                    let (reply, result) = mpsc::channel();
+                    resume.send(reply).map_err(|_| "Missing window writer")?;
+                    let remaining = Duration::from_secs(6).saturating_sub(now.elapsed());
+                    match result.recv_timeout(remaining) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            return Err("Window restart timed out".into())
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            return Err("Window restart failed".into())
+                        }
+                        Ok(Restart::Window(at)) => {
+                            cutoff = Some(
+                                state
+                                    .blocking_read()
+                                    .stop_requested_at()
+                                    .map_or(at, |stop| stop.min(at)),
+                            );
+                        }
+                        Ok(Restart::KeepBlack) => continue,
                     }
-                    WindowCaptureAvailability::Available if count > first => {
-                        resume.send(()).map_err(|_| "Missing window writer")?;
-                        restoring = Some(now + Duration::from_secs(6));
-                        continue;
-                    }
-                    _ => {}
                 }
+                _ => {}
             }
         }
         let total = frame_index(origin, cutoff.unwrap_or(now), rate);
@@ -729,6 +752,235 @@ pub(super) fn finish_tracks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recording::session::segment_runner::Outcome;
+    use WindowCaptureAvailability::{Available, Closed, Minimized};
+
+    fn switched(frames: u64) -> Outcome {
+        Outcome {
+            transition: Transition::Switch(RuntimeCaptureMode::Black),
+            frames,
+            duration: Duration::from_secs_f64(frames as f64 / 60.0),
+            damaged: false,
+        }
+    }
+
+    fn stopped(frames: u64) -> Outcome {
+        Outcome {
+            transition: Transition::Stop,
+            ..switched(frames)
+        }
+    }
+
+    fn black_writer(state: &SharedRecordingState) -> BlackWriter {
+        let state = state.clone();
+        let (resume, next) = mpsc::channel();
+        let writer = thread::spawn(move || {
+            write_black(std::io::sink(), &state, || Available, 60, 60, resume)
+        });
+        BlackWriter {
+            writer,
+            next,
+            path: "black.mp4".into(),
+        }
+    }
+
+    fn restoring_session(start: Instant) -> Session {
+        let state = SharedRecordingState::default();
+        let (stop_tx, stop) = tokio::sync::mpsc::channel(1);
+        {
+            let mut gate = state.blocking_write();
+            gate.started_at = Some(start);
+            gate.stop_tx = Some(stop_tx);
+        }
+        Session {
+            state,
+            stop,
+            started: None,
+            emit: Box::new(|_| panic!("No visible media was confirmed")),
+            requested_at: start,
+            output: RecordingStartedPayload {
+                output_path: String::new(),
+                width: 640,
+                height: 360,
+                elapsed_ms: 0,
+            },
+            workspace: PathBuf::new(),
+            paths: Vec::new(),
+            durations: Vec::new(),
+            retain_parts: false,
+            audio_start: None,
+            visible_warning: None,
+        }
+    }
+
+    fn request_stop(state: &SharedRecordingState) -> Instant {
+        let mut gate = state.blocking_write();
+        gate.take_stop_signal().unwrap().try_send(()).unwrap();
+        gate.stop_requested_at().unwrap()
+    }
+
+    #[test]
+    fn stop_before_spawn_ends_black_at_the_first_cutoff_while_available() {
+        let start = Instant::now() - Duration::from_secs(2);
+        let session = restoring_session(start);
+        let black = black_writer(&session.state);
+        let mut reply = Some(black.next.recv_timeout(Duration::from_secs(1)).unwrap());
+        assert!(Outcome::before_spawn(&session, &mut reply, || Available).is_none());
+        let cutoff = request_stop(&session.state);
+        // Keep the reply pending for several ticks so a late cutoff would change the count.
+        sleep(Duration::from_millis(50));
+        assert!(session.state.blocking_write().take_stop_signal().is_none());
+        let window = Outcome::before_spawn(&session, &mut reply, || Available).unwrap();
+        let mut paths = Vec::new();
+        let written = black.finish(&mut paths).unwrap();
+        assert!(window.clean() && !window.bounced());
+        assert!(matches!(window.transition, Transition::Stop));
+        assert_eq!(window.frames, 0);
+        assert_eq!(paths, [PathBuf::from("black.mp4")]);
+        assert_eq!(
+            session.state.blocking_read().stop_requested_at(),
+            Some(cutoff)
+        );
+        assert_eq!(60 + written, frame_index(start, cutoff, 60));
+    }
+
+    #[test]
+    fn interrupted_or_closed_restore_before_spawn_fails_the_waiting_writer() {
+        for availability in [Available, Minimized, Closed] {
+            let session = restoring_session(Instant::now() - Duration::from_secs(2));
+            let black = black_writer(&session.state);
+            let mut reply = Some(black.next.recv_timeout(Duration::from_secs(1)).unwrap());
+            if availability == Closed {
+                request_stop(&session.state);
+            } else {
+                session.state.blocking_write().is_stopping = true;
+            }
+            let window = Outcome::before_spawn(&session, &mut reply, || availability).unwrap();
+            assert!(!window.clean() && !window.bounced());
+            assert!(black.finish(&mut Vec::new()).is_err());
+        }
+    }
+
+    #[test]
+    fn clean_stop_after_launch_without_window_media_finishes_black() {
+        let start = Instant::now() - Duration::from_secs(2);
+        let session = restoring_session(start);
+        let state = &session.state;
+        let black = black_writer(state);
+        let reply = black.next.recv_timeout(Duration::from_secs(1)).unwrap();
+        let cutoff = request_stop(state);
+        let window = stopped(0).finish_restart(reply, None, Available, state);
+        assert!(window.clean() && !window.bounced());
+        let written = black.finish(&mut Vec::new()).unwrap();
+        assert_eq!(60 + written, frame_index(start, cutoff, 60));
+    }
+
+    #[test]
+    fn reminimize_before_progress_keeps_the_flushed_window_frames() {
+        let state = SharedRecordingState::default();
+        let start = Instant::now() - Duration::from_secs(2);
+        state.blocking_write().started_at = Some(start);
+        let black = black_writer(&state);
+        let reply = black.next.recv_timeout(Duration::from_secs(1)).unwrap();
+        // Switch(Black) won the race with media_started. Only the joined reader
+        // has the six encoded frames and the pre-encode origin for this restart.
+        let sampled = Instant::now();
+        sleep(Duration::from_millis(100));
+        // Stop arrives while q drains. It must not extend black over those frames.
+        {
+            let mut gate = state.blocking_write();
+            gate.cutoff
+                .set(sampled + Duration::from_millis(100))
+                .unwrap();
+            gate.is_stopping = true;
+        }
+        let window = switched(6).finish_restart(reply, Some(sampled), Minimized, &state);
+        assert!(!window.damaged && !window.bounced());
+        let written = black.finish(&mut Vec::new()).unwrap();
+        assert_eq!(
+            60 + written + window.frames,
+            frame_index(start, sampled, 60) + 6
+        );
+    }
+
+    #[test]
+    fn empty_restarts_keep_one_black_span_until_resume_or_stop() {
+        for stop in [false, true] {
+            let state = SharedRecordingState::default();
+            let start = Instant::now() - Duration::from_secs(2);
+            state.blocking_write().started_at = Some(start);
+            let black = black_writer(&state);
+            let retry = || black.next.recv_timeout(Duration::from_secs(1)).unwrap();
+            for _ in 0..2 {
+                assert!(switched(0)
+                    .finish_restart(retry(), None, Minimized, &state)
+                    .bounced());
+            }
+            let reply = retry();
+            let at = Instant::now();
+            if stop {
+                let mut gate = state.blocking_write();
+                gate.cutoff.set(at).unwrap();
+                gate.is_stopping = true;
+                drop(gate);
+                assert!(switched(0)
+                    .finish_restart(reply, None, Minimized, &state)
+                    .bounced());
+                assert!(black.next.recv_timeout(Duration::from_secs(1)).is_err());
+            } else {
+                reply.send(Restart::Window(at)).unwrap();
+            }
+            let mut paths = Vec::new();
+            let written = black.finish(&mut paths).unwrap();
+            assert_eq!(paths, [PathBuf::from("black.mp4")]);
+            assert_eq!(60 + written, frame_index(start, at, 60));
+        }
+    }
+
+    #[test]
+    fn a_failed_or_ambiguous_restart_cannot_resume_black() {
+        let state = SharedRecordingState::default();
+        let mut damaged = switched(0);
+        damaged.damaged = true;
+        let mut device = switched(0);
+        device.transition = Transition::Failure(Failure::Device);
+        for (window, availability) in [
+            (damaged, Minimized),
+            (device, Minimized),
+            (switched(0), Closed),
+            (switched(0), Available),
+            (switched(6), Minimized),
+        ] {
+            let (reply, result) = mpsc::channel();
+            let window = window.finish_restart(reply, None, availability, &state);
+            assert!(!window.clean() && !window.bounced());
+            assert!(result.recv().is_err());
+        }
+    }
+
+    #[test]
+    fn a_cutoff_cannot_override_a_failed_or_ambiguous_restart() {
+        let session = restoring_session(Instant::now());
+        let state = &session.state;
+        let cutoff = request_stop(state);
+        let mut damaged = stopped(0);
+        damaged.damaged = true;
+        let mut storage = stopped(0);
+        storage.transition = Transition::Failure(Failure::Storage);
+        for (window, sample, availability) in [
+            (switched(0), None, Available),
+            (storage, None, Available),
+            (damaged, None, Available),
+            (stopped(0), None, Closed),
+            (stopped(0), Some(cutoff), Available),
+            (stopped(6), None, Available),
+        ] {
+            let (reply, result) = mpsc::channel();
+            let window = window.finish_restart(reply, sample, availability, state);
+            assert!(!window.clean() && !window.bounced());
+            assert!(result.recv().is_err());
+        }
+    }
 
     #[test]
     fn replacement_probe_waits_for_preroll_shutdown_and_propagates_failures() {

@@ -619,7 +619,7 @@ impl WindowsRecorder {
             } else {
                 Instant::now() + Duration::from_secs(10)
             };
-            let outcome = run_segment(&config, &plan.input, session, deadline, drain);
+            let outcome = run_segment(&config, &plan.input, session, deadline, drain, None);
             let nonempty = path.metadata().is_ok_and(|file| file.len() > 0);
             let media =
                 outcome.frames > 0 || super::super::mp4::probe_mp4(&path).is_usable_segment();

@@ -742,7 +742,7 @@ export function VideoPlayer() {
       tabIndex={showVideo ? 0 : undefined}
       role={showVideo ? "region" : undefined}
       aria-label={showVideo ? "Video player" : undefined}
-      aria-busy={isVideoLoading}
+      aria-busy={showVideo && isVideoLoading}
     >
       {showVideo && (
         <div

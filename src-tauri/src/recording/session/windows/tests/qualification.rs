@@ -29,7 +29,7 @@ impl RecorderJob {
         }
     }
 
-    fn cpu_seconds(&self) -> f64 {
+    fn accounting(&self) -> JOBOBJECT_BASIC_ACCOUNTING_INFORMATION {
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         unsafe {
             assert_ne!(
@@ -43,6 +43,11 @@ impl RecorderJob {
                 0
             );
         }
+        info
+    }
+
+    fn cpu_seconds(&self) -> f64 {
+        let info = self.accounting();
         assert_eq!(info.ActiveProcesses, 1, "a recorder child was left running");
         (info.TotalKernelTime + info.TotalUserTime) as f64 / 10_000_000.0
     }
@@ -77,12 +82,16 @@ fn finish_pull(state: &SharedRecordingState) {
     assert!(!idle.is_recording && idle.completion.is_none() && idle.started_at.is_none());
 }
 
-fn verify_video(binary: &Path, path: &Path, markers: &[f64]) {
+fn verify_direct_color(path: &Path) {
     assert_eq!(
         recording::mp4::color_tag(path).unwrap().as_deref(),
         Some(&b"nclx\x00\x01\x00\x0d\x00\x05\x00"[..]),
         "unexpected color or fallback"
     );
+}
+
+fn verify_video(binary: &Path, path: &Path, markers: &[f64]) {
+    verify_direct_color(path);
     verify_saved_media(binary, path, markers);
 }
 
@@ -741,6 +750,16 @@ fn transitions(transport: Transport, rate: u32, seconds: u64, cuts: &[(u64, u64)
     }
 }
 
+fn recording_app(state: &SharedRecordingState) -> tauri::App {
+    let mut context = tauri::generate_context!();
+    context.config_mut().app.windows.clear();
+    tauri::Builder::default()
+        .any_thread()
+        .manage(state.clone())
+        .build(context)
+        .unwrap()
+}
+
 #[test]
 #[ignore = "requires the installed trial FFmpeg and an interactive Windows desktop"]
 fn clocked_app_commands() {
@@ -754,13 +773,7 @@ fn clocked_app_commands() {
     let target = target(folder.path(), true);
     let hwnd = target.1.hwnd.parse::<usize>().unwrap();
     let state = SharedRecordingState::default();
-    let mut context = tauri::generate_context!();
-    context.config_mut().app.windows.clear();
-    let app = tauri::Builder::default()
-        .any_thread()
-        .manage(state.clone())
-        .build(context)
-        .unwrap();
+    let app = recording_app(&state);
     // The app's screenshot command still uses the bundled binary, not the trial writer.
     let binary = ffmpeg::resolve_ffmpeg_binary_path(app.handle()).unwrap();
     assert_ne!(binary, ffmpeg::clocked_binary_path(app.handle()).unwrap());

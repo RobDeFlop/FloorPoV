@@ -36,7 +36,9 @@ During recording, [VideoPlayer](../../src/components/playback/VideoPlayer.tsx) r
 one upper notice: fullscreen error, screenshot error, [live status](03-recording.md), then
 screenshot success, in that order. A covered error remains dismissible once revealed.
 Success still expires after three seconds. A source change invalidates pending screenshot
-replies. Outside recording, playback keeps its own notices. See the [mounted player tests](../../src/components/playback/VideoPlayer.test.ts).
+replies. Only visible playback can mark the player busy. Starting a recording while a file
+loads clears `aria-busy` so the live status is not delayed. Outside recording, playback
+keeps its own notices. See the [mounted player tests](../../src/components/playback/VideoPlayer.test.ts).
 
 ## Outputs
 

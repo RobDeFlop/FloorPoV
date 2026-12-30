@@ -100,6 +100,20 @@ async function status(message: string | null) {
   }));
 }
 
+test("a live warning is not busy when recording interrupts playback loading", async () => {
+  await act(async () => video.loadVideo("asset://other.mp4", "other.mp4"));
+  const player = document.querySelector('[aria-label="Video player"]')!;
+  expect(player.getAttribute("aria-busy")).toBe("true");
+
+  await act(async () => recording.startRecording());
+  await status(fallback);
+  expect(video.isVideoLoading).toBe(true);
+  expect(notices()).toEqual([fallback]);
+  expect(player.getAttribute("aria-busy")).toBe("false");
+  const warning = player.querySelector('[role="status"][aria-live="polite"]');
+  expect(warning?.textContent).toBe(fallback);
+});
+
 test("recording exposes only the top error, then the current status after dismissal", async () => {
   await act(async () => screenshot.reject(error));
   await act(async () => video.toggleFullscreen());

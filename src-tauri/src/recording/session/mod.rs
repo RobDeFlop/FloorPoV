@@ -229,7 +229,11 @@ impl Session {
             .map_err(RecordingSaveError::Video)?;
         // Keep the plan's verified executable handle alive through recovery and publication.
         let capture = recorder.record(&mut plan, self);
-        self.state.blocking_write().is_stopping = true;
+        let cutoff = {
+            let mut gate = self.state.blocking_write();
+            gate.is_stopping = true;
+            gate.stop_requested_at()
+        };
         let output = &self.output.output_path;
         if self.paths.is_empty() && self.started.is_some() {
             // A failed attempt can contain data even when no segment was confirmed.
@@ -250,7 +254,7 @@ impl Session {
             tracing::warn!(%reason, "Recording interrupted before publication; retained workspace");
             return Err(RecordingSaveError::Video(reason));
         }
-        let joined_all_parts = segments::publish_segments(
+        let publication = segments::publish_segments(
             R::publication_tool(&plan).unwrap_or(file_tool),
             &self.workspace,
             &self.paths,
@@ -258,14 +262,16 @@ impl Session {
             Path::new(output),
             Some(identity),
             self.retain_parts || capture.is_err(),
-        )
-        .map_err(RecordingSaveError::Video)?;
+        );
         tracing::info!(
             finalization_ms = finalizing.elapsed().as_millis(),
-            complete = joined_all_parts && capture.is_ok(),
+            stop_to_publish_ms = cutoff.map(|stop| stop.elapsed().as_millis()),
+            published = publication.is_ok(),
+            complete = matches!(publication, Ok(true)) && capture.is_ok(),
             interrupted = capture.is_err(),
             "Recording publication"
         );
+        let joined_all_parts = publication.map_err(RecordingSaveError::Video)?;
         if let Err(reason) = capture {
             tracing::warn!(%reason, "Recording interrupted; retained original segments");
             return Err(RecordingSaveError::Partial);

@@ -87,6 +87,35 @@ selects the last sample in the output interval to avoid carrying an initial blan
 of a painted sample in that interval. This does not change the default writer’s timing,
 probes, GPU test, black frames or output rate. See [trial 003](../spikes/003-clocked-wgc.md).
 
+### Clocked window restarts
+
+On restore, the [paced black writer](../../src-tauri/src/recording/session/windows/clocked.rs)
+waits up to six seconds for that window attempt. A live restart ends black at its
+confirmed media origin. If the window minimizes again before confirmation, the
+[segment runner](../../src-tauri/src/recording/session/segment_runner.rs) joins the
+readers. A clean flush with encoded frames ends black at the sampled pre-encode origin
+and keeps the short segment. It does not clear and reissue the minimized warning.
+A clean empty attempt with the same window still minimized keeps the black writer
+running, including a minimize before input setup. A later restore can try again.
+[Input setup](../../src-tauri/src/recording/ffmpeg.rs) returns the original window
+status. A later minimize cannot override failed identity validation. FFmpeg's
+informational and verbose lines do not count as failures when they print paths.
+If Stop arrives before launch or the new writer shuts down cleanly on Stop without
+media, black ends at the first Stop cutoff even if the same window is visible again.
+A missing cutoff, ambiguous media, a changed target or a failed writer interrupts
+capture instead of filling the gap with black.
+
+See the [restart and Stop tests](../../src-tauri/src/recording/session/windows/clocked.rs).
+For the [short hardware check](../../src-tauri/src/recording/session/windows/tests/qualification/clocked_window.rs),
+set `FLOORPOV_TEST_FFMPEG` to the [clocked pin](../ffmpeg.md). Run this test alone from
+`src-tauri` on an interactive NVIDIA SDR desktop. It targets the first status poll
+on restore and fails if the restore already confirmed. It checks the short segment's
+encoded slices against the saved MP4, decodes the video and checks child cleanup.
+
+```powershell
+cargo test --locked --lib recording::session::windows::tests::qualification::clocked_window::reminimize_during_direct_restart_60 -- --ignored --exact --nocapture --test-threads=1
+```
+
 ## On-demand GPU test
 
 The [fixture](../../src-tauri/src/recording/session/diagnostics/fixture.rs) draws known

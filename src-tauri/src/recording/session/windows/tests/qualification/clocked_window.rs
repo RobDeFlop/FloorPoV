@@ -650,3 +650,372 @@ fn immediate_visible_stop() {
         duration.as_secs_f64()
     );
 }
+
+fn isolated_stop_job() -> &'static RecorderJob {
+    use windows_sys::Win32::System::JobObjects::{
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    // The test host is a member too. Keep the non-inheritable handle open through
+    // unwinding so only OS process teardown can close it and reap any stragglers.
+    static JOB: std::sync::OnceLock<RecorderJob> = std::sync::OnceLock::new();
+    let job = JOB.get_or_init(RecorderJob::new);
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    assert_ne!(
+        unsafe {
+            SetInformationJobObject(
+                job.0.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&limits).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        },
+        0,
+        "could not enable recorder child cleanup: {}",
+        std::io::Error::last_os_error()
+    );
+    job
+}
+
+#[test]
+#[ignore = "one process, no trial overrides, installed clocked pin and interactive NVIDIA SDR"]
+fn saved_enhanced_visible_stop_60() {
+    use serde_json::json;
+    use tauri::{Listener, Manager};
+    use tracing_subscriber::fmt::writer::{MakeWriter, MakeWriterExt};
+
+    let mut filters = std::env::args().skip(1).filter(|arg| !arg.starts_with('-'));
+    assert!(
+        std::env::args().any(|arg| arg == "--exact")
+            && filters
+                .next()
+                .is_some_and(|name| name.ends_with("::saved_enhanced_visible_stop_60"))
+            && filters.next().is_none(),
+        "run only saved_enhanced_visible_stop_60 with --exact"
+    );
+    for name in ["FLOORPOV_RECORDER", "FLOORPOV_WGC", "FLOORPOV_WGC_4X"] {
+        assert!(std::env::var_os(name).is_none(), "unset {name}");
+    }
+    // Observe the actual live segment, not the initial plan or a successful probe.
+    static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+    tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(
+            std::io::stdout
+                .and(|| LOG.make_writer())
+                .with_filter(|meta| meta.target().contains("recording::session")),
+        )
+        .init();
+    let folder = RecordingTestFolder::new();
+    let target = fixture_target(folder.path(), true, 30, true);
+    let state = SharedRecordingState::default();
+    let app = recording_app(&state);
+    let binary = ffmpeg::resolve_ffmpeg_binary_path(app.handle()).unwrap();
+    let (request, recorder) = setup(
+        folder.path(),
+        &target.1,
+        &binary,
+        "auto",
+        Transport::Direct,
+        60,
+    );
+    let mut settings = recorder.settings;
+    settings.unattended = false;
+    settings.enable_direct_gpu_capture = true;
+    assert!(!settings.enable_system_audio);
+    let (events, received) = std::sync::mpsc::channel();
+    for name in [
+        "recording-session",
+        "recording-warning",
+        "recording-warning-cleared",
+        "recording-finalized",
+        "recording-stopped",
+    ] {
+        let events = events.clone();
+        app.listen(name, move |event| {
+            events
+                .send((
+                    name,
+                    serde_json::from_str::<serde_json::Value>(event.payload()).unwrap(),
+                ))
+                .unwrap();
+        });
+    }
+    let job = isolated_stop_job();
+    let id = "visible-60";
+    let output = tauri::async_runtime::block_on(recording::start_recording(
+        app.handle().clone(),
+        app.state(),
+        settings,
+        request.folder.to_string_lossy().into_owned(),
+        u64::MAX,
+        Some(id.into()),
+    ))
+    .unwrap();
+    let accepted = Instant::now();
+    let (origin, cutoff, mut completion) = {
+        let gate = state.blocking_read();
+        (
+            gate.started_at.unwrap(),
+            gate.cutoff.clone(),
+            gate.completion.clone().unwrap(),
+        )
+    };
+    sleep(Duration::from_millis(1150).saturating_sub(accepted.elapsed()));
+    let (reply, saved) = tauri::async_runtime::block_on(async {
+        let reply = recording::stop_recording(app.state()).await.unwrap();
+        let saved =
+            tokio::time::timeout(Duration::from_secs(8), completion.wait_for(Option::is_some))
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "recording did not finish in 8s; active recorder children: {}",
+                        job.accounting().ActiveProcesses - 1
+                    )
+                })
+                .unwrap()
+                .clone()
+                .unwrap();
+        (reply, saved)
+    });
+    let stop = *cutoff.get().unwrap();
+    let elapsed = stop.elapsed();
+    let duration = stop.duration_since(origin).as_secs_f64();
+    let frames = (duration * 60.0).round() as u64;
+    println!(
+        "accepted_to_stop_ms={} stop_to_save_ms={} cutoff_s={duration:.6} frames={frames} saved={saved:?}",
+        stop.duration_since(accepted).as_millis(),
+        elapsed.as_millis()
+    );
+    job.cpu_seconds();
+    drop(target);
+    app.cleanup_before_exit();
+    assert_eq!(reply, output.output_path);
+    saved.unwrap();
+    assert!(elapsed < Duration::from_secs(2));
+    assert_eq!((output.width, output.height), (640, 360));
+    let log = String::from_utf8(LOG.lock().unwrap().clone()).unwrap();
+    let mut segments = log
+        .lines()
+        .filter(|line| line.contains("Starting recording segment"));
+    let segment = segments.next().unwrap();
+    assert!(segments.next().is_none());
+    for field in [
+        "mode=Window",
+        "effective=Direct",
+        "encoder=\"h264_nvenc\"",
+        "input_rate=240",
+        "output_rate=60",
+    ] {
+        assert!(
+            segment.split_whitespace().any(|token| token == field),
+            "missing {field}"
+        );
+    }
+    assert!(log.contains("Clocked capture released"));
+    assert!(!log.contains("Recorder missed its stop deadline"));
+    let clear = json!({"sessionId": id, "kind": "clearWarning"});
+    assert_eq!(
+        received.try_iter().collect::<Vec<_>>(),
+        [
+            ("recording-session", clear.clone()),
+            ("recording-warning-cleared", json!(null)),
+            (
+                "recording-session",
+                json!({"sessionId": id, "kind": "finalized", "message": output.output_path})
+            ),
+            ("recording-finalized", json!(output.output_path)),
+            ("recording-session", clear),
+            ("recording-warning-cleared", json!(null)),
+            (
+                "recording-session",
+                json!({"sessionId": id, "kind": "stopped"})
+            ),
+            ("recording-stopped", json!(null)),
+        ]
+    );
+    let path = Path::new(&output.output_path);
+    for entry in fs::read_dir(request.folder).unwrap() {
+        let file = entry.unwrap().path();
+        assert!(
+            file == path || file == path.with_extension("meta.json"),
+            "unexpected recording artifact"
+        );
+    }
+    verify_direct_color(path);
+    recording::packets::verify_clocked(&binary, path, frames, 60, None).unwrap();
+    let decoded = samples(
+        &binary,
+        path,
+        &[
+            "-fps_mode",
+            "passthrough",
+            "-vf",
+            "scale=80:20:flags=neighbor",
+            "-pix_fmt",
+            "gray",
+            "-f",
+            "rawvideo",
+        ],
+    );
+    assert_eq!(decoded.len() as u64, frames * 1600);
+    let mut paints = decoded.as_chunks::<1600>().0.iter().map(read_paint);
+    let first = paints.next().unwrap();
+    let mut moving = false;
+    for (id, stamp, flash) in paints {
+        assert!(stamp < 2000 && flash == (stamp < 300));
+        moving |= id != first.0 && stamp != first.1;
+    }
+    assert!(moving);
+}
+
+#[test]
+#[ignore = "one process, clocked pin and interactive NVIDIA SDR"]
+fn reminimize_during_direct_restart_60() {
+    use tracing_subscriber::fmt::writer::{MakeWriter, MakeWriterExt};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_MINIMIZE, SW_RESTORE};
+
+    assert!(std::env::args().any(|arg| arg == "--exact"));
+    static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+    tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::io::stdout.and(|| LOG.make_writer()))
+        .init();
+    let folder = RecordingTestFolder::new();
+    let target = fixture_target(folder.path(), true, 30, true);
+    let hwnd = target.1.hwnd.parse::<usize>().unwrap();
+    let show = |mode| {
+        // Only the synthetic process's verified HWND is ever controlled.
+        unsafe { assert_ne!(ShowWindowAsync(hwnd as _, mode), 0) };
+    };
+    let binary = qualification_binary();
+    let (request, mut recorder) = setup(
+        folder.path(),
+        &target.1,
+        &binary,
+        "h264_nvenc",
+        Transport::Direct,
+        60,
+    );
+    recorder.clocked = true;
+    recorder.sampling_override = Some("1".into());
+    let job = isolated_stop_job();
+    let state = SharedRecordingState::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let output = tauri::async_runtime::block_on(start(
+        state.clone(),
+        request,
+        recorder,
+        binary.clone(),
+        move |event| match event {
+            Event::Warning(CLOCKED_MINIMIZED_WARNING) => tx.send(true).unwrap(),
+            Event::ClearWarning => tx.send(false).unwrap(),
+            _ => {}
+        },
+    ))
+    .unwrap();
+    let path = Path::new(&output.output_path);
+    // WGC can itself deliver only black during a short restore. Compare encoded
+    // slices instead of inferring that the segment survived from a color change.
+    let slices = |video: &Path| {
+        let hashes = samples(
+            &binary,
+            video,
+            &[
+                "-c:v",
+                "copy",
+                "-bsf:v",
+                "h264_mp4toannexb,filter_units=pass_types=1-5",
+                "-f",
+                "framehash",
+            ],
+        );
+        String::from_utf8(hashes)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(|line| line.rsplit_once(',').unwrap().1.trim().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let (origin, cutoff) = {
+        let gate = state.blocking_read();
+        (gate.started_at.unwrap(), gate.cutoff.clone())
+    };
+    let timeout = Duration::from_secs(3);
+    let log = || String::from_utf8(LOG.lock().unwrap().clone()).unwrap();
+    let segment = "Starting recording segment mode=Window effective=Direct encoder=\"h264_nvenc\" input_rate=240 output_rate=60";
+    assert_eq!((output.width, output.height), (640, 360));
+    assert!(!rx.recv_timeout(timeout).unwrap());
+    sleep(Duration::from_millis(750));
+    show(SW_MINIMIZE);
+    assert!(rx.recv_timeout(timeout).unwrap());
+    sleep(Duration::from_millis(450));
+    show(SW_RESTORE);
+    let restored = Instant::now();
+    while log().matches(segment).count() < 2 {
+        assert!(restored.elapsed() < timeout);
+        sleep(Duration::from_millis(2));
+    }
+    // Aim for the first status poll, before the first encoded progress report.
+    sleep(Duration::from_millis(105));
+    show(SW_MINIMIZE);
+    sleep(Duration::from_millis(900));
+    let unconfirmed = state.blocking_read().segment_started_at == Some(origin);
+    show(SW_RESTORE);
+    assert!(!rx.recv_timeout(timeout).unwrap());
+    let workspace = fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|entry| entry.is_dir())
+        .unwrap();
+    let [first, black, bounce] =
+        [0, 1, 2].map(|index| slices(&segments::build_segment_output_path(&workspace, index)));
+    sleep(Duration::from_millis(650));
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), stop(&state))
+            .await
+            .unwrap()
+            .unwrap();
+    });
+    job.cpu_seconds();
+    drop(target);
+    assert!(!workspace.exists());
+    let frames = (cutoff.get().unwrap().duration_since(origin).as_secs_f64() * 60.0).round() as u64;
+    verify_direct_color(path);
+    recording::packets::verify_clocked(&binary, path, frames, 60, None).unwrap();
+    let decoded = samples(
+        &binary,
+        path,
+        &[
+            "-fps_mode",
+            "passthrough",
+            "-vf",
+            "scale=16:1:flags=neighbor",
+            "-pix_fmt",
+            "gray",
+            "-f",
+            "rawvideo",
+        ],
+    );
+    assert_eq!(decoded.len() as u64, frames * 16);
+    let visible_end = first.len();
+    let bounce_at = visible_end + black.len();
+    let next_black = bounce_at + bounce.len();
+    println!("frames={frames} first_black={visible_end} bounce={bounce_at}..{next_black} restart_unconfirmed={unconfirmed}");
+    assert!(!bounce.is_empty());
+    let published = slices(path);
+    assert_eq!(published.len(), frames as usize);
+    assert_eq!(&published[bounce_at..next_black], bounce);
+    let sections = black_sections(&decoded);
+    assert!(!sections[0] && !sections[sections.len() - 1]);
+    assert!(sections[visible_end..bounce_at].iter().all(|blank| *blank));
+    assert!(sections[next_black]);
+    assert!(
+        unconfirmed,
+        "restore confirmed before the bounce; race not exercised"
+    );
+    assert_eq!(log().matches(segment).count(), 3);
+    job.cpu_seconds();
+}
