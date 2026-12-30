@@ -1,10 +1,8 @@
 # 14. Migration plan
 
-**Step 1 is [accepted](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement).
-Steps 2–6 remain proposals.** This plan does not authorize implementation.
-At `2d7754e` the app still has
-one [Cargo package](../../src-tauri/Cargo.toml). React still runs the automatic policy. The
-workspace commands and dependency check below are acceptance criteria, not current tooling.
+**Step 1 is implemented. Steps 2–6 remain proposals.**
+The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
+does not authorize the remaining migration. React still runs the automatic policy.
 
 Keep the app runnable at each step. Move one responsibility at a time and update its current
 architecture page with the code and tests. Preserve existing settings, IPC contracts, MP4s and
@@ -13,33 +11,28 @@ recording directories. Never exercise deletion against a user's library.
 
 ## 1. Workspace and dependency check
 
-Create a virtual workspace at the repository root with only the desktop package.
-Keep the package and its version in `src-tauri/Cargo.toml`. Move `Cargo.lock` to the root.
-Add each library with its first behavior. Keep the existing Clippy rules for every member.
+The [virtual workspace](../../Cargo.toml) contains only the [desktop package](../../src-tauri/Cargo.toml).
+The app keeps its own version and inherits the workspace Clippy rules. Cargo uses one
+[root lockfile](../../Cargo.lock) and `target/` directory. Add each library with its first
+behavior and inherit the same lints.
 
-Use one versioned [allowlist](13-target-architecture.md#dependency-rules) and one checker in
-[GitHub Actions](../../.github/workflows/ci.yml) and every [local gate](../../scripts/gate.ps1)
-mode, including `-Frontend`. This requires Cargo even for frontend checks, but no Rust build.
+The [checker and allowlist](../../scripts/check-workspace.ts) enforce the
+[dependency rules](13-target-architecture.md#dependency-rules) in [CI](../../.github/workflows/ci.yml),
+[release packaging](../../.github/workflows/release.yml) and every [local gate](../../scripts/gate.ps1)
+mode, including `-Frontend`. The check matches declared path dependencies to member manifests
+and checks resolved package IDs for patched sources. Cargo can omit binary-only providers
+from the graph. If a registry or Git declaration names a member, the check requires a
+resolved edge for each declaration with that name, kind and target. It rejects unknown
+members, unreadable or ambiguous metadata and unlisted direct dependencies. Errors identify
+the consumer, provider and dependency kind.
 
-Read Cargo metadata and match workspace members by package identity. Check declarations,
-not just the active build graph. Include renamed, optional, target-specific, build and test
-dependencies. Reject unknown members and unreadable or ambiguous input. For an unlisted
-dependency, report the consumer, provider and dependency kind.
+Run `bun test scripts/check-workspace.test.ts` for [disposable workspace fixtures](../../scripts/check-workspace.test.ts).
+They cover the allowed app and WCL dependencies, forbidden recording-to-capture dependencies
+(including renamed, optional, target-specific, build and dev declarations), invalid inputs
+and third-party packages with a member's name.
 
-Before moving application logic:
-
-- Run the same small Cargo workspace fixtures locally and in CI. Accept `floorpov-wcl` depending
-  on `floorpov-combat-log`. Reject `floorpov-recording` depending on `floorpov-capture` even
-  under an alias or a disabled feature. Verify unknown members and invalid metadata fail.
-- Check the root lockfile in [release validation](../../scripts/check-release.ts). Review the
-  Rust cache paths in CI and [release packaging](../../.github/workflows/release.yml). Verify
-  Tauri finds the desktop app and its bundle in the workspace build directory. Keep
-  [hardware qualification](../../scripts/qualify-recording.ps1) scoped to the app: it expects
-  one test executable.
-- Run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
-  and `cargo test --workspace --locked` from the root. Run `bun run release:check` and verify
-  the [frontend checks](11-quality-and-release.md). As members land, run each library's tests
-  separately with `cargo test --locked -p <package>` and repeat the workspace checks.
+Repeat the [workspace, frontend and release checks](11-quality-and-release.md) as members
+land. Test each new library separately with `cargo test --locked -p <package>`.
 
 ## 2. Recording decisions without a second controller
 

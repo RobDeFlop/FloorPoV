@@ -25,13 +25,13 @@ function Invoke-Check([string]$Name, [bool]$Enabled, [scriptblock]$Command) {
 
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
+  Invoke-Check 'Workspace dependencies' $true { bun scripts/check-workspace.ts }
   Invoke-Check 'TypeScript' (!$Backend) { bunx tsc --noEmit }
   Invoke-Check 'Frontend tests' (!$Backend) { bun test }
   Invoke-Check 'Frontend build' $Full { bun run build }
-  Set-Location src-tauri
-  Invoke-Check 'Rust formatting' (!$Frontend) { cargo fmt --check }
-  Invoke-Check 'Clippy' (!$Frontend) { cargo clippy --all-targets --locked -- -D warnings }
-  Invoke-Check 'Rust tests' (!$Frontend) { cargo test --locked }
+  Invoke-Check 'Rust formatting' (!$Frontend) { cargo fmt --all --check }
+  Invoke-Check 'Clippy' (!$Frontend) { cargo clippy --workspace --all-targets --locked -- -D warnings }
+  Invoke-Check 'Rust tests' (!$Frontend) { cargo test --workspace --locked }
 } finally {
   Pop-Location
 }

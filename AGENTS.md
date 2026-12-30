@@ -73,12 +73,12 @@ bun run tauri build -- --debug
 # Type checking
 bunx tsc --noEmit
 
-# Rust lint/format/check
-cd src-tauri
-cargo check
-cargo clippy
-cargo fmt --check
-cargo fmt
+# Workspace checks from the repository root
+bun scripts/check-workspace.ts
+cargo check --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo fmt --all --check
+cargo fmt --all
 ```
 
 ### Tests
@@ -93,10 +93,9 @@ bun test src/utils/auto-record-policy.test.ts
 Rust tests:
 
 ```bash
-cd src-tauri
-cargo test
-cargo test <pattern>
-cargo test --lib
+cargo test --workspace --locked
+cargo test -p FloorPoV --locked <pattern>
+cargo test -p FloorPoV --locked --lib
 ```
 
 ## Shipping app updates
@@ -174,7 +173,8 @@ Tailwind:
 
 Clippy enforcement:
 
-- Configure these lints in `Cargo.toml` under `[lints.clippy]`:
+- Inherit the root `[workspace.lints.clippy]` rules in each member by setting `workspace = true`
+  under `[lints]`:
   - `dbg_macro = "forbid"`
   - `todo = "forbid"`
   - `unimplemented = "forbid"`
@@ -243,12 +243,13 @@ decisions before choosing a direction. Proposals and open questions are not appr
 For recording control, crate ownership or Cargo dependencies, follow the
 [target decisions](docs/architecture/12-decisions.md#target-decisions) and
 [dependency rules](docs/architecture/13-target-architecture.md#dependency-rules).
-Keep one active recording controller. Treat the [migration plan](docs/architecture/14-migration-plan.md)
-as a proposal, not a description of the current build or permission to migrate.
+Keep one active recording controller. Steps 2–6 of the [migration plan](docs/architecture/14-migration-plan.md)
+remain proposals, not permission to migrate.
 
 Before adding a workspace dependency, verify that its direction and purpose are approved.
-If not, stop and request a decision. Review manifest changes manually until the shared
-local and CI check exists. Once it does, update its allowlist and tests with any approved change.
+If not, stop and request a decision. Update the [allowlist](scripts/check-workspace.ts) and
+[fixtures](scripts/check-workspace.test.ts) with any approved rule change. Review how each
+consumer uses its dependencies. The check enforces direction, not purpose.
 
 When a change affects a documented boundary, state transition, persisted format or failure
 path, update the page in the same change. Link the owning code or test. Record significant

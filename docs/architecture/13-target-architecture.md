@@ -1,6 +1,7 @@
 # 13. Target architecture
 
-**Target, not current behavior.** [T-01 through T-13](12-decisions.md#target-decisions)
+**Recording control and library ownership are targets. The workspace rules apply today.**
+[T-01 through T-13](12-decisions.md#target-decisions)
 record the owner's decisions. The [system map](01-system.md) describes the running app.
 The [migration plan](14-migration-plan.md) proposes how to get from one to the other.
 
@@ -81,8 +82,9 @@ either writer cannot restart the session. Preserve usable footage under the exis
 
 ## Workspace and ownership
 
-The target is a virtual Cargo workspace with one lockfile. The app keeps its own manifest.
-The current code links below are starting points for extraction, not files to move wholesale.
+The [virtual workspace](../../Cargo.toml) shares one [lockfile](../../Cargo.lock). Its only
+member is the [desktop package](../../src-tauri/Cargo.toml). The tree below shows the target
+layout. The code links are starting points for extraction, not files to move wholesale.
 
 ```text
 Cargo.toml
@@ -115,8 +117,8 @@ the app. Keep recording policy independent of capture and log interpretation. Do
 a shared `core` crate just to pass data between them.
 
 **[Approved initial allowlist](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement).**
-The [shared check](14-migration-plan.md#1-workspace-and-dependency-check) must reject unknown
-members and unlisted direct dependencies, including those disabled in the current build.
+The [shared check](../../scripts/check-workspace.ts) rejects unknown members and unlisted
+direct dependencies, including those disabled in the current build.
 The table allows dependencies as libraries join the workspace. It does not require them.
 
 | Consumer | Allowed workspace dependencies | Reason |

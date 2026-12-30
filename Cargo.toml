@@ -1,0 +1,12 @@
+[workspace]
+members = ["src-tauri"]
+resolver = "2"
+
+# Clocked recording verifies the entire FFmpeg binary before every start.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[workspace.lints.clippy]
+dbg_macro = "forbid"
+todo = "forbid"
+unimplemented = "forbid"

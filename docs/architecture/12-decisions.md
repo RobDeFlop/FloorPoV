@@ -28,9 +28,9 @@ an entry and link the replacement.
 ## Target decisions
 
 [ADR 0001](../adr/0001-recording-workspace.md) records the owner's acceptance of T-01 through
-T-13. These IDs describe the target, not shipped behavior. Keep the IDs and add implementation
-evidence as changes land. See the [target architecture](13-target-architecture.md) for how
-the decisions fit together.
+T-13. T-07, T-12 and T-13 are implemented. The other IDs describe targets. Keep the IDs
+and add implementation evidence as changes land. See the [target architecture](13-target-architecture.md)
+for how the decisions fit together.
 
 | ID | Choice | Consequence |
 | --- | --- | --- |
@@ -51,7 +51,9 @@ the decisions fit together.
 The [follow-up to ADR 0001](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
 confirms the [initial dependency list](13-target-architecture.md#dependency-rules) for T-12
 and the [shared check and fixture tests](14-migration-plan.md#1-workspace-and-dependency-check)
-for T-13. Establish both in the root workspace before moving application logic.
+for T-13. The [root workspace](../../Cargo.toml) shares one [lockfile](../../Cargo.lock).
+The [checker](../../scripts/check-workspace.ts) runs in every [gate](../../scripts/gate.ps1)
+mode and in [CI](../../.github/workflows/ci.yml). Application logic has not moved.
 
 The [save-error revision](../adr/0001-recording-workspace.md#follow-up-keep-recording-after-save-errors)
 replaces the pause and confirmation rules in T-02 through T-05. See the

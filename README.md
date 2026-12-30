@@ -100,12 +100,12 @@ bunx tsc --noEmit
 bun run tauri dev
 bun run tauri build
 
-# Rust checks
-Set-Location src-tauri
-cargo check
-cargo clippy
-cargo fmt --check
-cargo test
+# Rust workspace checks
+bun scripts/check-workspace.ts
+cargo check --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo fmt --all --check
+cargo test --workspace --locked
 ```
 
 ### Architecture, runtime and release documentation

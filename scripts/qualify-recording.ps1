@@ -72,7 +72,7 @@ function Measure-RecorderGpu([Diagnostics.Process]$Recorder) {
 $load = $null
 Push-Location (Join-Path $PSScriptRoot '../src-tauri')
 try {
-  $binary = cargo test --locked --lib --no-run --message-format=json-render-diagnostics |
+  $binary = cargo test --locked -p FloorPoV --lib --no-run --message-format=json-render-diagnostics |
     ForEach-Object { ConvertFrom-Json $_ } | Where-Object { $_.executable -and $_.profile.test } |
     ForEach-Object executable
   if ($LASTEXITCODE -ne 0 -or @($binary).Count -ne 1) { throw 'Cannot find the Rust test executable' }

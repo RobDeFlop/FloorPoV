@@ -45,11 +45,5 @@ keyring = "3"
 [dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_JobObjects", "Win32_System_ProcessStatus"] }
 
-# Clocked recording verifies the entire FFmpeg binary before every start.
-[profile.dev.package.sha2]
-opt-level = 3
-
-[lints.clippy]
-dbg_macro = "forbid"
-todo = "forbid"
-unimplemented = "forbid"
+[lints]
+workspace = true
