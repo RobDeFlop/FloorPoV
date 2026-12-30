@@ -82,8 +82,9 @@ either writer cannot restart the session. Preserve usable footage under the exis
 
 ## Workspace and ownership
 
-The [virtual workspace](../../Cargo.toml) shares one [lockfile](../../Cargo.lock). Its only
-member is the [desktop package](../../src-tauri/Cargo.toml). The tree below shows the target
+The [virtual workspace](../../Cargo.toml) has two members: the [desktop package](../../src-tauri/Cargo.toml)
+and [floorpov-recording](../../crates/floorpov-recording/Cargo.toml). They share one
+[lockfile](../../Cargo.lock). Neither depends on the other. The tree below shows the target
 layout. The code links are starting points for extraction, not files to move wholesale.
 
 ```text
@@ -103,7 +104,7 @@ src-tauri/
 
 | Target owner | Responsibility | Current code |
 | --- | --- | --- |
-| `floorpov-recording` | Recording state machine, automatic rules, deadlines, pending starts, save outcomes and short-pull decisions. No Tauri, FFmpeg or Windows dependencies. | [Policy](../../src/utils/auto-record-policy.ts), [recording context](../../src/contexts/RecordingContext.tsx) |
+| `floorpov-recording` | Recording state machine, automatic rules, deadlines, pending starts, save outcomes and short-pull decisions. No Tauri, FFmpeg or Windows dependencies. | [Standalone decisions](../../crates/floorpov-recording/src/lib.rs); running app: [policy](../../src/utils/auto-record-policy.ts), [recording context](../../src/contexts/RecordingContext.tsx) |
 | `floorpov-combat-log` | Interpret complete lines, track activity context, classify events and calculate log-time differences. No file watcher or recording commands. | [Parser](../../src-tauri/src/combat_log/parse.rs), [context](../../src-tauri/src/combat_log/metadata.rs) |
 | `floorpov-wcl` | Authentication state, fight selection, API requests, file uploads, live reports and final drain. | [Upload](../../src-tauri/src/wcl_upload/core.rs), [authentication](../../src-tauri/src/wcl_upload/auth_service.rs) |
 | `floorpov-capture` | Window and display capture, FFmpeg, encoder probes, WASAPI, segments and GPU diagnostics. Audio and video share a media timeline and stop cutoff. | [Video](04-video.md), [audio](05-audio.md) |

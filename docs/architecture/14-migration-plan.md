@@ -1,20 +1,19 @@
 # 14. Migration plan
 
-**Step 1 is implemented. Steps 2–6 remain proposals.**
+**Steps 1 and 2 are implemented. Steps 3–6 remain proposals.**
 The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
 does not authorize the remaining migration. React still runs the automatic policy.
 
-Keep the app runnable at each step. Move one responsibility at a time and update its current
-architecture page with the code and tests. Preserve existing settings, IPC contracts, MP4s and
-sidecars unless a separate change explicitly migrates them. Use synthetic logs and disposable
-recording directories. Never exercise deletion against a user's library.
+Move one responsibility at a time and keep the app runnable at each step. Preserve existing
+settings, IPC contracts, MP4s and sidecars unless a separate change explicitly migrates them.
+Use synthetic logs and disposable recording directories. Never exercise deletion against a
+user's library.
 
 ## 1. Workspace and dependency check
 
-The [virtual workspace](../../Cargo.toml) contains only the [desktop package](../../src-tauri/Cargo.toml).
-The app keeps its own version and inherits the workspace Clippy rules. Cargo uses one
-[root lockfile](../../Cargo.lock) and `target/` directory. Add each library with its first
-behavior and inherit the same lints.
+The [virtual workspace](../../Cargo.toml) contains the [desktop package](../../src-tauri/Cargo.toml)
+and [recording library](../../crates/floorpov-recording/Cargo.toml). Cargo uses one
+[root lockfile](../../Cargo.lock) and `target/` directory. Add each library with its first behavior.
 
 The [checker and allowlist](../../scripts/check-workspace.ts) enforce the
 [dependency rules](13-target-architecture.md#dependency-rules) in [CI](../../.github/workflows/ci.yml),
@@ -36,12 +35,14 @@ land. Test each new library separately with `cargo test --locked -p <package>`.
 
 ## 2. Recording decisions without a second controller
 
-Build `floorpov-recording` against a controlled clock and simulated session outcomes. Keep React
-as the sole issuer of automatic commands until the switch in step 6. The new policy may return
-actions in tests; it must not start, stop or delete anything in the running app yet.
+[RecordingPolicy](../../crates/floorpov-recording/src/lib.rs) takes ordered inputs and
+monotonic times. It returns decisions, not commands to the desktop. The app does not depend
+on the library. Keep React as the sole issuer of automatic commands until the switch in step 6.
 
-Port the [policy cases](../../src/utils/auto-record-policy.test.ts) and add sequences for the
-[new behavior](13-target-architecture.md#recording-control). Assert the actions and their count:
+The [sequence tests](../../crates/floorpov-recording/tests/decisions.rs) exercise the
+[existing policy cases](../../src/utils/auto-record-policy.test.ts) and the
+[target behavior](13-target-architecture.md#recording-control) with simulated session results.
+They check which actions occur and how many times:
 
 | Sequence | Required result |
 | --- | --- |
@@ -129,7 +130,3 @@ Verify the [save warnings](13-target-architecture.md#after-a-save-error) after a
 Distinguish a partial video from a metadata failure on the correct library entry. Simulate three
 attempts with no saved video. Expect one notice listing all three, even after a later success.
 Dismiss it once and restart again. None of the three should reappear.
-
-Report results, skipped checks and remaining [evidence gaps](12-decisions.md#needs-evidence).
-Update the [system map](01-system.md) and [automatic policy](07-auto-recording.md) in the
-same change that switches control.

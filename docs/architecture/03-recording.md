@@ -47,6 +47,13 @@ short-pull deletion. `saveWarning` can arrive after `stopped`, even across an au
 restart. It stays separate from live status and appears when idle, below `lastError` in
 priority. A new independent start clears it. See the [restart and cancellation tests](../../src/contexts/RecordingContext.test.ts).
 
+The [standalone Rust policy](../../crates/floorpov-recording/src/lib.rs) differs from this
+webview behavior. `Completed` means the native result is known and the recorder is free.
+The policy keeps partial-video, metadata and missing-video warnings by session in memory
+across starts. Reading warnings or dismissing missing-video failures cannot start or stop
+a recording. The [sequence tests](../../crates/floorpov-recording/tests/decisions.rs) do not
+exercise desktop integration, display or [persistence](13-target-architecture.md#after-a-save-error).
+
 ## Recording priority over a GPU test
 
 The [test owner](../../src-tauri/src/recording/session/diagnostics/mod.rs) checks the same

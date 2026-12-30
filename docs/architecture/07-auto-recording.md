@@ -8,12 +8,13 @@ identifies the activity that owns an automatic recording. These are not capture 
 
 [resolveAutoRecordTriggerAction](../../src/utils/auto-record-policy.ts) returns an action.
 [RecordingContext](../../src/contexts/RecordingContext.tsx) owns timers, the pending mode
-and the actual start and stop calls. With auto-recording disabled both edges are ignored.
-During startup the context cancels a pending automatic start on a matching end and
-ignores other triggers. If native startup succeeds after cancellation, the context
+and the actual start and stop calls. During startup a matching end cancels a pending
+automatic start even if the user has since disabled auto-recording. The context ignores
+other triggers during startup. If native startup succeeds after cancellation, the context
 blocks new starts until [confirmed completion](03-recording.md). It ignores triggers
 before evaluating policy for a canceled start, even if watch binding settles before
-the Stop reply. Otherwise it applies the following rules:
+the Stop reply. Outside startup, the context ignores both edges when auto-recording is
+disabled. Otherwise it applies the following rules:
 
 | Condition | Result |
 | --- | --- |
@@ -54,3 +55,22 @@ check which naming rules apply before changing this behavior.
 Run `bun test src/utils/auto-record-policy.test.ts` for the decision table. Test delayed
 stop events with the [mounted session tests](../../src/contexts/RecordingContext.test.ts):
 a pure policy test does not exercise timers or Tauri delivery.
+
+## Standalone Rust decisions
+
+[RecordingPolicy](../../crates/floorpov-recording/src/lib.rs) does not run in the app.
+Its [tests](../../crates/floorpov-recording/tests/decisions.rs) supply monotonic times and
+return the exact deadline or poll token with each callback. Replaced timers and callbacks
+from an earlier session cannot stop the current recording. The first WoW check is due
+when an automatic recording starts. After each rejected Stop, the policy waits three
+seconds before checking again.
+
+Unlike the webview, the policy waits for native completion before starting the latest
+eligible non-raid activity. A matching end, disabling auto-recording or beginning quit
+clears that pending start. While [quit awaits confirmation](02-desktop.md#closing-while-work-is-in-flight),
+the policy blocks new starts and splits. With auto-recording enabled, a matching end still
+starts the grace period for a live automatic recording and a raid repull still cancels it.
+
+Save errors do not block a restart. `ConsiderDiscard` identifies a short automatic raid
+by session, not by path. It requires an automatic stop and a complete
+save. [Storage must still verify the exact file](13-target-architecture.md#short-raid-recordings).

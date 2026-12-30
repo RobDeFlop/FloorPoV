@@ -25,8 +25,8 @@ what can fail and where to verify it. Source paths are relative to the repositor
 
 Pages 01–11 describe the checked-in implementation. The recording pages cover `1407394`
 (0.2.4). Page 12 separates implemented behavior from accepted targets. Page 13 describes
-the target and the current dependency rules. Page 14 links the implemented workspace checks
-and proposes the remaining migration.
+the target and the current dependency rules. Page 14 links the workspace checks and
+standalone recording policy tests and proposes the remaining migration.
 Update the affected pages with the code. Cite a symbol or focused test for behavior and a
 [trial report](../spikes/README.md) for results that depend on a machine or service.
 

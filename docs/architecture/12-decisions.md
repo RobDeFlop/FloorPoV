@@ -28,8 +28,9 @@ an entry and link the replacement.
 ## Target decisions
 
 [ADR 0001](../adr/0001-recording-workspace.md) records the owner's acceptance of T-01 through
-T-13. T-07, T-12 and T-13 are implemented. The other IDs describe targets. Keep the IDs
-and add implementation evidence as changes land. See the [target architecture](13-target-architecture.md)
+T-13. T-07, T-12 and T-13 are implemented. T-06 has a standalone implementation;
+the other IDs remain targets for the running app. Keep the IDs and add implementation
+evidence as changes land. See the [target architecture](13-target-architecture.md)
 for how the decisions fit together.
 
 | ID | Choice | Consequence |
@@ -53,11 +54,14 @@ confirms the [initial dependency list](13-target-architecture.md#dependency-rule
 and the [shared check and fixture tests](14-migration-plan.md#1-workspace-and-dependency-check)
 for T-13. The [root workspace](../../Cargo.toml) shares one [lockfile](../../Cargo.lock).
 The [checker](../../scripts/check-workspace.ts) runs in every [gate](../../scripts/gate.ps1)
-mode and in [CI](../../.github/workflows/ci.yml). Application logic has not moved.
+mode and in [CI](../../.github/workflows/ci.yml).
 
 The [save-error revision](../adr/0001-recording-workspace.md#follow-up-keep-recording-after-save-errors)
 replaces the pause and confirmation rules in T-02 through T-05. See the
-[reporting rules](13-target-architecture.md#after-a-save-error).
+[reporting rules](13-target-architecture.md#after-a-save-error). The T-06
+[policy](../../crates/floorpov-recording/src/lib.rs) and [sequence tests](../../crates/floorpov-recording/tests/decisions.rs)
+cover these decisions with simulated native results. React still controls automatic recording.
+The tests do not establish renderer independence or warning persistence.
 
 For T-06 and T-11, the owner confirmed the [short-pull deletion rule](13-target-architecture.md#short-raid-recordings).
 Keep the existing filenames. If storage cannot verify the saved file, keep it without
