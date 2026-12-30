@@ -195,7 +195,7 @@ impl Adapter {
             _ => "other",
         }
     }
-    pub fn direct_encoder(
+    pub(super) fn direct_encoder(
         &self,
         rate: u32,
         transport: Transport,
@@ -222,7 +222,7 @@ impl Adapter {
         matches!(self.vendor, 0x10de | 0x1002) && self.known_driver() && self.sdr_window(*hwnd)
     }
 
-    pub fn sdr_window(&self, hwnd: usize) -> bool {
+    pub(super) fn sdr_window(&self, hwnd: usize) -> bool {
         let monitor = unsafe { MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONULL) } as usize;
         self.sdr_monitor(monitor)
     }

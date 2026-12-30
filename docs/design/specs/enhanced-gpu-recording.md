@@ -1,6 +1,6 @@
 # Enhanced GPU recording
 
-Source: [approved Mazok design](../../../design/enhanced-gpu-recording.mazok). Video `u33bqy`, Edge cases `m9ig9r`, Parts and states `s82ebe`. Frame names and IDs below.
+Shell and interaction reference: [approved Mazok design](../../../design/enhanced-gpu-recording.mazok). Video `u33bqy`, Edge cases `m9ig9r`, Parts and states `s82ebe`. Frame names and IDs below.
 
 ## Scope and acceptance
 
@@ -10,16 +10,20 @@ This supersedes only the preference copy and start policy in [Experimental GPU c
 
 All `Behind /` items are existing context: shell, selectors, diagnostics, Audio, footer, lock, leave dialog, player, events and splitter. Preserve their actual geometry, icons, native rendering, tints, blur and behavior. Do not implement the illustrative shell. No new screen, option, overlay, environment control, download or packaging.
 
+**Developer override exception.** During review, the owner agreed to keep `FLOORPOV_WGC_4X` for testing 4× sampling. This is the only exception to the environment control restriction. It adds no Settings control. See [D-13](../../architecture/12-decisions.md#implemented).
+
+**Timing boundary.** The default recorder already includes the [native NVENC timing correction](../../spikes/005-standard-nvenc-timing.md) from `8aabb7b`. This is separate from the preference integration in `64ff8b0`. Off keeps standard transport and the default writer. Toggling the preference does not toggle the timing correction.
+
 ## Screens and states
 
-Windows logical pixels including title bar. At 100% use Primary monitor, Auto, High (12 Mbps), 30 FPS, system audio off and Recording expanded unless noted. Coordinates start at client top left. The reference frames use the shorter helper. Let the NVIDIA requirements wrap and move the diagnostics and Audio sections down as needed.
+Windows logical pixels including title bar. At 100% use Primary monitor, Auto, High (12 Mbps), 30 FPS, system audio off and Recording expanded unless noted. Coordinates start at client top left. The original Mazok frames predate the NVIDIA requirements. For the checkbox, helper and diagnostics position, use the rendered control crops below instead of the original frames. Audio follows the expanded row in document flow.
 
 | Item and state | Frame or variant ID | Logical size | How to reproduce | Expected result |
 | --- | --- | --- | --- | --- |
-| Saved off | `khi7vn` / `vnzly9` | 800×600 | Dark, clean false, Video divider y=138 | Two-line helper. Test GPU capture sits below, then Audio. |
-| Saved on · wide | `hobjfe` / `0plfqb` | 1200×800 | Light, saved true, 60 FPS, same divider | Checked even for a monitor. One-line helper. |
-| Focus · growing result | `ffoumj` / `e030cr` | 800×500 | Light, row y=154. Tab from Frame rate, Space on. Complete a synthetic standard fallback test while focused. | Ring stays on square. Two-line result, actions and notice end at y=388, above footer. |
-| Quality menu · running | `7csbyb` / `2subtz` | 800×500 | Dark, off, running test, Quality trigger y=156. Open list. | Portal covers square, left copy and top of Cancel test. No click-through. |
+| Saved off | `khi7vn` / `vnzly9` | 800×600 | Dark, clean false, Video divider y=138 | [Three-line helper](../evidence/gpu-helper-off.png). Test GPU capture sits below, then Audio. |
+| Saved on · wide | `hobjfe` / `0plfqb` | 1200×800 | Light, saved true, 60 FPS, same divider | Checked even for a monitor. [Two-line helper](../evidence/gpu-helper-wide.png). |
+| Focus · growing result | `ffoumj` / `e030cr` | 800×500 | Light, row y=154. Tab from Frame rate, Space on. Complete a synthetic standard fallback test while focused. | [Ring stays on square](../evidence/gpu-helper-focus.png). Result, actions and notice end at y=404, above footer. |
+| Quality menu · running | `7csbyb` / `2subtz` | 800×500 | Dark, off, running test, Quality trigger y=156. Open list. | Portal covers square and left copy. Cancel test starts at its bottom edge. No click-through. |
 | Saving | `8bhjyd` / `jqg0ho` | 800×500 | Light, row y=154, turn on and hold save pending | Disabled checked square, test and footer actions. |
 | Save failed | `qjxzr8` / `0v3y65` | 800×500 | Dark, reject same save | Checked draft remains editable. Footer alert, Cancel and Save changes available. |
 | Recording lock | `ir2zdh` / `k6kluu` | 800×500 | Dark, saved off, keyboard focus in settings, start recording | Panel lock owns focus. Sidebar Stop recording remains reachable. |
@@ -28,7 +32,7 @@ Windows logical pixels including title bar. At 100% use Primary monitor, Auto, H
 | Fallback · narrow player | `hwu5mk` / `fpwhce` | 800×500 | Light, same status with 288 px Events column retained | Dark media surface, 226×78 status with 176 px text column. Wrap without clipping. |
 | One player status | `ocg1h9` | 1200×320 comparison only | Compare individual player regions | Fallback/restored `5vvaxz`, existing longer minimized message `rhw03w`, ordinary recording `96m1iy`, stopped without selection `yqzjva`. Only the top status slot matters after stop. |
 
-**Native checkbox** `ykkdne` (1200×538). Each cell gives kit variant / comparison instance, 448×78. Use individual rows, not the board, for visual comparison. Test each starting value.
+**Native checkbox** `ykkdne`. Each cell gives kit variant / comparison instance. Compare interaction styling at the current 448×94 size. Use individual rows, not the board, for visual comparison. Test each starting value.
 
 | State | Off | On | Trigger and expected result |
 | --- | --- | --- | --- |
@@ -42,9 +46,9 @@ N/A: no new panel, list, count, input validation, mixed value, dynamic label or 
 
 ### Layout and collisions
 
-The 40 px title bar, 12 px layout padding, 224 px sidebar and 12 px gap put Settings at (248,52). Outer panel: 540×436 minimum, 540×536 default, 940×736 wide. Header 85 and footer 71 stay outside the scrollport (y=138–416 at minimum). The row fills the current grid: nominal x=290, width 448 or 848 after borders, padding and stable gutter. With Video at y=138 the row starts at y=309 or 293. Text begins at (+41,+11), with 394 or 794 px available. Expect heights 78 or 62. Let system font metrics and the gutter determine wrapping. Never truncate either string.
+The 40 px title bar, 12 px layout padding, 224 px sidebar and 12 px gap put Settings at (248,52). Outer panel: 540×436 minimum, 540×536 default, 940×736 wide. Header 85 and footer 71 stay outside the scrollport (y=138–416 at minimum). The row fills the current grid: nominal x=290, width 448 or 848 after borders, padding and stable gutter. With Video at y=138 the row starts at y=309 or 293. Text begins at (+41,+11), with 394 or 794 px available. The measured heights are 94 or 78. Let system font metrics and the gutter determine wrapping. Never truncate either string.
 
-- Leave 16 px below the taller selector helper and 12 px before diagnostics. In `ffoumj` the 40 px test row grows to 144 at y=244. Keep focus and its outline visible, scrolling just enough. If the footer wraps, shrink the scrollport, not the field. Scroll to reach later controls.
+- Leave 16 px below the taller selector helper and 12 px before diagnostics. In `ffoumj` the 40 px test row grows to 144 at y=260. Keep focus and its outline visible, scrolling just enough. If the footer wraps, shrink the scrollport, not the field. Scroll to reach later controls.
 - `7csbyb`: Quality spans x=290–506, y=198–352 above the row at y=246. Escape dismisses before accessing covered controls. Exposed label still toggles once on outside click. Reuse unchanged [diagnostic references](gpu-capture-diagnostics.md): `5lq9yv` for Frame rate over the right side, `l2bv8x` / `p3xlyk` for long Specific window lists, supplement `scxyob` → `6y96f0` for Audio moving below the fold. These are geometry references only, not old copy. The z=200 portal follows its trigger or closes when clipped. It may temporarily cover footer actions. Close it before lock or dialog. Lock z=50 blocks the panel only. Leave dialog z=300 blocks all background actions.
 - The warning anchors to the player, not the window. Home without a file uses a 538×320 media area at minimum. With Events, only 250 px remain. Maintain 12 px top and side insets and grow downward. Preserve the splitter and adjacent Events. No extra banner on Settings, Compare or any view without `VideoPlayer`. Returning to the player during the same recording shows the current status. Playback is hidden during recording. Do not replace recording errors, playback errors or higher-priority alerts with fallback text.
 
@@ -88,11 +92,13 @@ Reuse `src/components/playback/VideoPlayer.tsx` warning `kmn2s8` when `isRecordi
 
 ## Decisions
 
-The user required the exact label, one saved preference, local trial only, existing diagnostics and player presentation. The approved helper distinguishes direct window capture on both vendors from NVIDIA sampling and names the saved rate to avoid implying higher output FPS. The warning describes the active recorder rather than exposing deployment details. No promise of performance or audio quality. No open design decision.
+The user required the exact label, one saved preference, local trial only, existing diagnostics and player presentation. The current helper distinguishes direct window capture on both vendors from NVIDIA sampling and names the saved rate to avoid implying higher output FPS. The warning describes the active recorder rather than exposing deployment details. No promise of performance or audio quality. No open design decision.
 
 ## Verification
 
-User approved in Mazok. Stamp 21: 0 failures, 0 warnings, 0 waivers at 800, 1200 and in the kit, light and dark. Inspected cards and all frames. Checked minimum row, wrapped result and 226 px status layout. No exceptions.
+The three linked crops show `SettingsToggleField` and `GpuCaptureDiagnostics` with the production stylesheet in Windows headless Chrome 159 at 1×. The 448 px dark and 848 px light rows leave a 12 px gap before the 40 px test controls. At 448 px with keyboard focus and a simulated standard result, the group measures 250 px including the 144 px diagnostic result. These are isolated component measurements, not full-window WebView captures or approval of the revised helper.
+
+Original shorter helper only: Mazok stamp 21: 0 failures, 0 warnings, 0 waivers at 800, 1200 and in the kit, light and dark. Inspected cards and all frames. Checked minimum row, wrapped result and 226 px status layout. No exceptions.
 
 The user approved the collision supplement separately. Stamp 19: 0 failures, 0 warnings, 0 waivers at 538, 800 and in the kit, light and dark. Inspected both cards, the four crops and the comparison board. The dismiss glyph represents the existing button, not a new target-size check.
 

@@ -16,7 +16,10 @@ The [isolated GPU test](03-recording.md) uses one create-new temporary file in t
 cache, not the library. It pipes the probe and capture in turn to that handle. FFmpeg
 logs stay in memory. It never applies a library stamp or publishes clips. Before writing
 media the [workspace owner](../../src-tauri/src/recording/session/diagnostics/workspace.rs)
-flushes a 32-byte ownership marker in a Windows alternate stream. The marker binds the
+reserves the file with Windows delete-on-close. Closing the handle, including on process
+exit, removes an incomplete reservation. Once the 32-byte alternate-stream marker is
+flushed, the owner clears delete-on-close and reopens without delete access for FFmpeg
+compatibility. It checks the signature again before writing. The marker binds the
 file and cache directory identities and creation times without storing paths or report
 data. Storage without the required identity and stream support cannot run the test.
 

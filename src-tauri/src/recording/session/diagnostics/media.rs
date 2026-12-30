@@ -18,12 +18,12 @@ const MIN_PLAYBACK_MS: u64 = 3500;
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Checks {
-    pub probe_ms: u64,
-    pub capture_ms: u64,
-    pub decode_ms: Option<u64>,
-    pub encoded_frames: Option<usize>,
-    pub minimized_ms: Option<u64>,
-    pub restored_ms: Option<u64>,
+    pub(super) probe_ms: u64,
+    pub(super) capture_ms: u64,
+    pub(super) decode_ms: Option<u64>,
+    pub(super) encoded_frames: Option<usize>,
+    pub(super) minimized_ms: Option<u64>,
+    pub(super) restored_ms: Option<u64>,
     playback: Option<bool>,
     min_playback_ms: Option<u64>,
     color_signaling: Option<bool>,

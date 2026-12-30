@@ -189,11 +189,12 @@ impl SegmentConfig<'_> {
         format!("gfxcapture=hwnd={hwnd}:max_framerate={rate}:capture_cursor={cursor}:capture_border=0:output_fmt=bgra:width={width}:height={height}:resize_mode=scale_aspect{download}")
     }
 
-    pub fn append_fixture(&self, command: &mut Command, hwnd: usize) -> String {
+    pub(super) fn append_fixture(&self, command: &mut Command, hwnd: usize) -> String {
         self.append_graph(command, &self.window_graph(hwnd, false), true)
     }
 
-    pub fn uses_nvenc_window_timing(&self, with_audio: bool) -> bool {
+    pub(super) fn uses_nvenc_window_timing(&self, with_audio: bool) -> bool {
+        // Native NVENC timing corrects A/V sync independently of the GPU preference.
         with_audio
             && self.video_encoder == "h264_nvenc"
             && !self.clocked
@@ -236,11 +237,7 @@ impl SegmentConfig<'_> {
         );
     }
 
-    pub fn append_fixture_output(&self, command: &mut Command) {
-        self.append_mp4(command, None, true);
-    }
-
-    pub fn append_mp4(&self, command: &mut Command, path: Option<&Path>, with_audio: bool) {
+    pub(super) fn append_mp4(&self, command: &mut Command, path: Option<&Path>, with_audio: bool) {
         let ultra = self.video_quality == "ultra";
         command.args(["-c:v", self.video_encoder]);
         match self.video_encoder {
@@ -334,7 +331,7 @@ mod tests {
                 config.transport = transport;
                 let mut command = config.command(false);
                 let filter = config.append_fixture(&mut command, 42);
-                config.append_fixture_output(&mut command);
+                config.append_mp4(&mut command, None, true);
                 assert!(filter.starts_with(&format!("fps={rate}:round=down,")));
                 assert!(command.get_args().any(|arg| arg
                     .to_string_lossy()
@@ -384,6 +381,26 @@ mod tests {
             video_encoder: "h264_nvenc",
             capture_width: 640,
             capture_height: 360,
+        }
+    }
+
+    #[test]
+    fn standard_nvenc_timing_does_not_require_enhanced_capture() {
+        let mut config = clocked_window();
+        config.clocked = false;
+        config.wgc_4x = false;
+        config.transport = super::Transport::Baseline;
+        config.audio_capture_mode = Some("test-pulses");
+        for rate in [30, 60] {
+            config.output_frame_rate = rate;
+            let mut command = config.command(false);
+            let graph = config.window_graph(42, true);
+            let filter = config.append_graph(&mut command, &graph, true);
+            config.append_output(&mut command);
+            assert!(filter.starts_with(&format!("fps={rate}:round=down,")));
+            assert!(command
+                .get_args()
+                .any(|arg| arg.to_string_lossy().ends_with("+delay_moov")));
         }
     }
 

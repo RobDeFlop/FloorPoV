@@ -2,6 +2,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -69,30 +70,54 @@ impl Workspace {
         fs::create_dir_all(cache)?;
         let directory = pin_cache(cache)?;
         let path = cache.join(MEDIA);
+        let reservation = Self::reserve(&path)?;
+        let expected = signature(&directory, &reservation)?;
+        let mut marker = File::create_new(cache.join(MARKER))?;
+        marker.write_all(&expected)?;
+        marker.sync_all()?;
+        drop(marker);
+
+        // Only a durable marker can take over cleanup from the kernel.
+        let disposition = FILE_DISPOSITION_INFO_EX {
+            Flags: FILE_DISPOSITION_FLAG_ON_CLOSE,
+        };
+        // SAFETY: the live reservation and disposition remain valid for this synchronous call.
+        if unsafe {
+            SetFileInformationByHandle(
+                reservation.as_raw_handle(),
+                FileDispositionInfoEx,
+                std::ptr::from_ref(&disposition).cast(),
+                std::mem::size_of_val(&disposition) as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // FFmpeg readers don't share DELETE. Reopen without it and pin the same identity
+        // before allowing any writes, even if the path changed between opens.
+        drop(reservation);
         let media = OpenOptions::new()
             .write(true)
-            .create_new(true)
             .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&path)?;
-        // Flush the identity-bound ownership marker before any synthetic bytes.
-        // No recovery manifest, strings from the client or paths are persisted.
-        let stamp = || -> io::Result<()> {
-            let expected = signature(&directory, &media)?;
-            let mut marker = File::create_new(cache.join(MARKER))?;
-            marker.write_all(&expected)?;
-            marker.sync_all()
-        };
-        if let Err(error) = stamp() {
-            let identity = storage::recording_file_identity(&media)?;
-            drop(media);
-            storage::discard_empty_recording(&path, identity)?;
-            return Err(error);
+        if signature(&directory, &media)? != expected {
+            return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(Self {
             path,
             media,
             _cache: directory,
         })
+    }
+
+    fn reserve(path: &Path) -> io::Result<File> {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+            .open(path)
     }
 
     pub(super) fn output(&self) -> Result<File, Failure> {
@@ -188,6 +213,24 @@ pub(super) async fn retry(state: SharedRecordingState, cache: PathBuf) {
 mod tests {
     use super::*;
     use crate::recording::tests::RecordingTestFolder;
+
+    #[test]
+    fn interrupted_reservation_never_leaves_an_unstamped_file() {
+        let folder = RecordingTestFolder::new();
+        let cache = folder.path();
+        let target = cache.join(MEDIA);
+        for partial in [false, true] {
+            let reservation = Workspace::reserve(&target).unwrap();
+            if partial {
+                fs::write(cache.join(MARKER), b"partial").unwrap();
+            }
+            drop(reservation);
+            assert!(!target.try_exists().unwrap());
+            assert_eq!(remove(cache).unwrap(), Cleanup::Clear);
+        }
+        drop(Workspace::create(cache).unwrap());
+        assert_eq!(remove(cache).unwrap(), Cleanup::Clear);
+    }
 
     #[test]
     fn restart_retries_only_the_stamped_file_without_a_path_or_report_manifest() {

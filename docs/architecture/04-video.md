@@ -39,6 +39,8 @@ its containing frame interval (`fps=30:round=down` or `fps=60:round=down`). It d
 [fragmented MP4 header](09-storage.md) so FFmpeg can account for reordered video and AAC
 priming. This applies to Direct and standard capture, including pre-media fallback to
 standard with NVENC. It excludes black segments, probes, Direct 2× and the clocked writer.
+This [native timing correction](../spikes/005-standard-nvenc-timing.md) predates the
+saved preference integration. It does not select Direct, the clocked writer or 4×.
 See the [clock estimate](05-audio.md) and the [30 FPS](../spikes/001-nvenc-window-timing.md)
 and [60 FPS](../spikes/002-nvenc-60-fps.md) trials.
 

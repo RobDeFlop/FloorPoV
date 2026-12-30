@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { act, createElement } from "react";
-import { createTestDom } from "../../../tests/react-dom";
+import { createTestDom, settingsBootstrap } from "../../../tests/react-dom";
 import { MarkerProvider } from "../../contexts/MarkerContext";
 import { RecordingProvider, useRecording } from "../../contexts/RecordingContext";
 import { SettingsProvider } from "../../contexts/SettingsContext";
@@ -29,18 +29,12 @@ beforeEach(async () => {
   screenshot = Promise.withResolvers<string>();
   mockIPC((command, args) => {
     switch (command) {
-      case "get_default_output_folder": return "recordings";
-      case "plugin:store|load": return 1;
-      case "plugin:store|get": return (args as { key: string }).key === "recording-settings"
-        ? [{ outputFolder: "recordings" }, true] : [true, true];
-      case "set_marker_hotkey":
-      case "allow_recordings_folder": return;
       case "get_playback_tray_generation": throw new Error("Unavailable");
       case "save_playback_screenshot": return screenshot.promise;
       case "start_recording":
         sessionId = (args as { sessionId: string }).sessionId;
         return { output_path: "next.mp4", elapsed_ms: 0, width: 640, height: 360 };
-      default: throw new Error(`Unexpected command: ${command}`);
+      default: return settingsBootstrap(command, args);
     }
   }, { shouldMockEvents: true });
   await act(async () => fixture.root.render(createElement(VideoProvider, null,

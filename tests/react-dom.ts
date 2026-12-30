@@ -3,6 +3,19 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 
+export function settingsBootstrap(command: string, args: unknown, settings: object = {}) {
+  switch (command) {
+    case "get_default_output_folder": return "recordings";
+    case "plugin:store|load": return 1;
+    case "plugin:store|get": return (args as { key: string }).key === "recording-settings"
+      ? [{ outputFolder: "recordings", ...settings }, true]
+      : [true, true];
+    case "set_marker_hotkey":
+    case "allow_recordings_folder": return;
+    default: throw new Error(`Unexpected command: ${command}`);
+  }
+}
+
 export function createTestDom({ isTauri = false } = {}) {
   const dom = new Window();
   const globals = {

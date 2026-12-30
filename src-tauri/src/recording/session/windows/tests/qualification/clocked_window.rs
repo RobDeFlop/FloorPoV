@@ -366,12 +366,18 @@ enum Scenario {
     Cuts { resize: bool },
 }
 
+fn init_tracing() {
+    if let Err(error) = tracing_subscriber::fmt().with_ansi(false).try_init() {
+        tracing::debug!(%error, "Using the existing test subscriber");
+    }
+}
+
 fn capture(transport: Transport, rate: u32, scenario: Scenario) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SetWindowPos, ShowWindowAsync, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_MINIMIZE,
         SW_RESTORE,
     };
-    let _subscriber = tracing_subscriber::fmt().with_ansi(false).try_init();
+    init_tracing();
     let seconds = match scenario {
         Scenario::Run(seconds) => seconds,
         Scenario::Cuts { .. } => 90,
@@ -580,7 +586,7 @@ cases! {
 #[test]
 #[ignore = "clocked pin, synthetic PCM and interactive NVIDIA SDR"]
 fn immediate_visible_stop() {
-    let _subscriber = tracing_subscriber::fmt().with_ansi(false).try_init();
+    init_tracing();
     let folder = RecordingTestFolder::new();
     let target = fixture_target(folder.path(), true, 60, true);
     let binary = qualification_binary();

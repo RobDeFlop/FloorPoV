@@ -174,10 +174,23 @@ function setOperationOwner(owner: symbol | null): void {
   for (const listener of admissionListeners) listener();
 }
 
-export function GpuCaptureDiagnostics(props: Props) {
+export function GpuCaptureDiagnostics({
+  expanded, saving, recordingBusy, modalOpen, videoEncoderPreference, videoQuality, frameRate,
+}: Props) {
   // AnimatePresence can reuse Settings during its exit. End this visit before
   // the next paint, even if the outer Settings component never unmounts.
-  return useIsPresent() ? <DiagnosticVisit {...props} /> : null;
+  if (!useIsPresent()) return null;
+  return (
+    <DiagnosticVisit
+      expanded={expanded}
+      saving={saving}
+      recordingBusy={recordingBusy}
+      modalOpen={modalOpen}
+      videoEncoderPreference={videoEncoderPreference}
+      videoQuality={videoQuality}
+      frameRate={frameRate}
+    />
+  );
 }
 
 function DiagnosticVisit({

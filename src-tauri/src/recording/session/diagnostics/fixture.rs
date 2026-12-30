@@ -19,8 +19,8 @@ use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::{
-    cancelled, unique_id, CapturePath, Failure, Report, SegmentConfig, Stop, Transport, HEIGHT,
-    WIDTH,
+    cancelled, unique_id, CapturePath, EncoderEvidence, Failure, Report, SegmentConfig, Stop,
+    Transport, HEIGHT, WIDTH,
 };
 use crate::recording::mp4;
 
@@ -41,7 +41,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
 pub(super) struct Target(HWND);
 
 impl Target {
-    pub fn open() -> Result<Self, Failure> {
+    pub(super) fn open() -> Result<Self, Failure> {
         // SAFETY: the class, title and procedure live for the process lifetime. No
         // owner, child controls, user data or external handles enter this window.
         unsafe {
@@ -79,7 +79,7 @@ impl Target {
         }
     }
 
-    pub fn hwnd(&self) -> usize {
+    pub(super) fn hwnd(&self) -> usize {
         self.0 as usize
     }
 
@@ -376,7 +376,7 @@ pub(super) fn record(
         "-flush_packets",
         "1",
     ]);
-    config.append_fixture_output(&mut command);
+    config.append_mp4(&mut command, None, true);
     command
         .stdin(Stdio::piped())
         .stdout(output)
@@ -429,13 +429,16 @@ fn writer_outcome(
         let failure = Failure::classify(logs);
         if !matches!(failure, Failure::Encoder | Failure::Size) {
             report.path = CapturePath::Unknown;
-            report.encoder = "unknown";
+            report.encoder = EncoderEvidence::Unknown;
         }
         return Err(failure);
     }
     // Once launched, a lost log or interrupted writer cannot establish absence.
     (report.path, report.encoder) = evidence(logs, frames, hwnd, transport, encoder);
-    if !result? || report.path == CapturePath::Unknown || report.encoder == "unknown" {
+    if !result?
+        || report.path == CapturePath::Unknown
+        || !matches!(report.encoder, EncoderEvidence::Confirmed(_))
+    {
         return Err(Failure::Unknown);
     }
     Ok(())
@@ -449,9 +452,9 @@ fn evidence(
     hwnd: usize,
     transport: Transport,
     encoder: &str,
-) -> (CapturePath, &'static str) {
+) -> (CapturePath, EncoderEvidence) {
     if frames == 0 {
-        return (CapturePath::Unknown, "unknown");
+        return (CapturePath::Unknown, EncoderEvidence::Unknown);
     }
     let source = format!("Input #0, lavfi, from 'gfxcapture=hwnd={hwnd}:");
     let graph = logs
@@ -474,7 +477,7 @@ fn evidence(
     let actual = crate::recording::ffmpeg::ENCODERS
         .into_iter()
         .find(|name| *name == encoder && logs.contains(&format!("-> h264 ({name})")))
-        .unwrap_or("unknown");
+        .map_or(EncoderEvidence::Unknown, EncoderEvidence::Confirmed);
     (path, actual)
 }
 
@@ -486,14 +489,19 @@ mod tests {
     fn interrupted_writer_retains_only_positive_evidence() {
         let standard = "Input #0, lavfi, from 'gfxcapture=hwnd=42:capture_cursor=0:hwdownload,format=bgra'\nVideo: wrapped_avframe, bgra\nframe=1";
         for (logs, path, encoder, rate) in [
-            ("", CapturePath::Unknown, "unknown", None),
+            ("", CapturePath::Unknown, EncoderEvidence::Unknown, None),
             (
                 "-> h264 (h264_amf)\nframe=1",
                 CapturePath::Unknown,
-                "h264_amf",
+                EncoderEvidence::Confirmed("h264_amf"),
                 Some(30),
             ),
-            (standard, CapturePath::Standard, "unknown", None),
+            (
+                standard,
+                CapturePath::Standard,
+                EncoderEvidence::Unknown,
+                None,
+            ),
         ] {
             let mut report = Report::new(super::super::Options::parse("auto", "high", 30).unwrap());
             assert_eq!(
@@ -524,18 +532,33 @@ mod tests {
                 "Error while opening encoder",
                 false,
                 Failure::Encoder,
-                "none",
+                EncoderEvidence::None,
             ),
-            ("Device lost", false, Failure::Device, "unknown"),
+            (
+                "Device lost",
+                false,
+                Failure::Device,
+                EncoderEvidence::Unknown,
+            ),
             (
                 "Error while opening encoder",
                 false,
                 Failure::Encoder,
-                "unknown",
+                EncoderEvidence::Unknown,
             ),
-            ("Device lost", true, Failure::Unknown, "unknown"),
-            ("Device lost\nframe=1", false, Failure::Unknown, "unknown"),
-            ("", false, Failure::Unknown, "unknown"),
+            (
+                "Device lost",
+                true,
+                Failure::Unknown,
+                EncoderEvidence::Unknown,
+            ),
+            (
+                "Device lost\nframe=1",
+                false,
+                Failure::Unknown,
+                EncoderEvidence::Unknown,
+            ),
+            ("", false, Failure::Unknown, EncoderEvidence::Unknown),
         ] {
             assert_eq!(
                 writer_outcome(
@@ -558,7 +581,10 @@ mod tests {
         let log = "Input #0, lavfi, from 'gfxcapture=hwnd=42:max_framerate=30:capture_cursor=0:capture_border=0,hwdownload,format=bgra'\nVideo: wrapped_avframe, bgra\n(native) -> h264 (h264_amf)";
         assert_eq!(
             evidence(log, 1, 42, Transport::Baseline, "h264_amf"),
-            (CapturePath::Standard, "h264_amf")
+            (
+                CapturePath::Standard,
+                EncoderEvidence::Confirmed("h264_amf")
+            )
         );
         assert_eq!(
             evidence(log, 1, 42, Transport::Direct, "h264_amf").0,
@@ -570,11 +596,11 @@ mod tests {
         );
         assert_eq!(
             evidence(log, 0, 42, Transport::Baseline, "h264_amf"),
-            (CapturePath::Unknown, "unknown")
+            (CapturePath::Unknown, EncoderEvidence::Unknown)
         );
         assert_eq!(
             evidence(log, 1, 42, Transport::Baseline, "libx264").1,
-            "unknown"
+            EncoderEvidence::Unknown
         );
     }
 }

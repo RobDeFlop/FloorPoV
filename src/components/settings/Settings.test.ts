@@ -3,7 +3,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { PresenceContext } from "motion/react";
 import { act, createElement, useState } from "react";
-import { createTestDom } from "../../../tests/react-dom";
+import { createTestDom, settingsBootstrap } from "../../../tests/react-dom";
 import { MarkerProvider } from "../../contexts/MarkerContext";
 import { RecordingProvider, useRecording } from "../../contexts/RecordingContext";
 import { SettingsProvider, useSettings } from "../../contexts/SettingsContext";
@@ -63,11 +63,6 @@ async function mountSettings(
   const sessionIds: string[] = [];
   mockIPC((command, args) => {
     switch (command) {
-      case "get_default_output_folder": return "recordings";
-      case "plugin:store|load": return 1;
-      case "plugin:store|get": return (args as { key: string }).key === "recording-settings"
-        ? [{ outputFolder: "recordings", ...stored }, true]
-        : [true, true];
       case "plugin:store|set":
         writes.push((args as { value: RecordingSettings }).value);
         return;
@@ -83,8 +78,6 @@ async function mountSettings(
       case "recording_session_pending": return recordingPending?.();
       case "release_gpu_capture_report": return;
       case "export_gpu_capture_report": return "failed";
-      case "set_marker_hotkey":
-      case "allow_recordings_folder": return;
       case "get_folder_size": return 0;
       case "list_capture_windows": return windowTitles.map((title, index) => ({
         hwnd: String(index + 1), title, process_name: null,
@@ -99,7 +92,7 @@ async function mountSettings(
         sessionIds.push((args as { sessionId: string }).sessionId);
         return pendingStart ?? { output_path: "clip.mp4", elapsed_ms: 0, width: 640, height: 360 };
       }
-      default: throw new Error(`Unexpected command: ${command}`);
+      default: return settingsBootstrap(command, args, stored);
     }
   }, { shouldMockEvents: true });
   await act(async () => root.render(createElement(VideoProvider, null,

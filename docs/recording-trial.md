@@ -91,7 +91,17 @@ Check `Window capture eligibility`, `Starting recording segment` and `Retrying b
 
 A failed join, forced stop or interruption can leave original files in a `.<recording>_segments_*` folder beside the recording. Keep that folder if the app reports a partial save. A partial result is not a `recording-finalized` success and does not qualify for automatic short-pull deletion.
 
-The AMD eligibility and fallback tests use controlled inputs. No AMD card was available for hardware validation. The NVIDIA measurements below describe the earlier trial, not an AMD result.
+AMD eligibility and fallback have controlled tests only. Real AMD validation is pending.
+On a single AMD GPU with SDR outputs and bundled FFmpeg, run this from `src-tauri` on
+an interactive Windows desktop:
+
+```sh
+cargo test --locked --lib diagnostics::tests::owned_window_capture -- --ignored --nocapture
+```
+
+Record both reports. Require `vendor: amd`, Direct and `h264_amf` at 30 and 60 FPS.
+Check playback, color, distinct frames, restore and both sync offsets at each rate.
+A standard fallback or an NVIDIA pass does not qualify AMD.
 
 ## Qualification report
 

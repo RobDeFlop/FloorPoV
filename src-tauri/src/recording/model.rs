@@ -164,7 +164,7 @@ pub(super) struct SegmentConfig<'a> {
     pub ffmpeg_binary_path: &'a std::path::Path,
     pub runtime_capture_mode: RuntimeCaptureMode,
     pub clocked: bool,
-    pub wgc_4x: bool,
+    pub(super) wgc_4x: bool,
     pub output_path: &'a std::path::Path,
     pub video_quality: &'a str,
     pub transport: Transport,

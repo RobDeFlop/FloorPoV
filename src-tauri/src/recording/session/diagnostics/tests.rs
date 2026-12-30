@@ -17,6 +17,12 @@ fn owned_window_capture() {
         println!("{}", serde_json::to_string(&report).unwrap());
         assert_eq!(report.reason, Reason::Passed);
         assert_eq!(report.path, CapturePath::Direct);
+        let expected = match report.vendor {
+            "amd" => "h264_amf",
+            "nvidia" => "h264_nvenc",
+            vendor => panic!("unexpected Direct adapter: {vendor}"),
+        };
+        assert_eq!(report.encoder, EncoderEvidence::Confirmed(expected));
     }
 }
 
@@ -47,7 +53,7 @@ fn failed_attempts_trace_only_the_step_category_and_retry_policy() {
             assert_eq!(failed_attempt("probe", cause, &finding), None);
         }
         finding.path = CapturePath::Unknown;
-        finding.encoder = "private device";
+        finding.encoder = EncoderEvidence::Unknown;
         let audio = Failure::classify("error opening audio: private pipe");
         assert_eq!(
             failed_attempt("capture", audio, &finding),
@@ -78,7 +84,7 @@ fn lost_worker_result_reports_unknown_instead_of_no_encoder() {
         state.finish("id".into(), report),
         Terminal::Report {
             path: CapturePath::Unknown,
-            encoder: "unknown",
+            encoder: EncoderEvidence::Unknown,
             frame_rate: None,
             reason: Reason::Unknown,
             ..
@@ -89,13 +95,38 @@ fn lost_worker_result_reports_unknown_instead_of_no_encoder() {
 #[test]
 fn only_confirmed_encoders_show_the_known_test_rate_even_without_a_path() {
     for (path, encoder, rate, expected) in [
-        (CapturePath::Unknown, "h264_amf", 30, Some(30)),
-        (CapturePath::Unknown, "h264_nvenc", 60, Some(60)),
-        (CapturePath::Unknown, "libx264", 30, Some(30)),
-        (CapturePath::Standard, "h264_qsv", 60, Some(60)),
-        (CapturePath::Direct, "unknown", 60, None),
-        (CapturePath::Standard, "none", 30, None),
-        (CapturePath::Standard, "libx264", 0, None),
+        (
+            CapturePath::Unknown,
+            EncoderEvidence::Confirmed("h264_amf"),
+            30,
+            Some(30),
+        ),
+        (
+            CapturePath::Unknown,
+            EncoderEvidence::Confirmed("h264_nvenc"),
+            60,
+            Some(60),
+        ),
+        (
+            CapturePath::Unknown,
+            EncoderEvidence::Confirmed("libx264"),
+            30,
+            Some(30),
+        ),
+        (
+            CapturePath::Standard,
+            EncoderEvidence::Confirmed("h264_qsv"),
+            60,
+            Some(60),
+        ),
+        (CapturePath::Direct, EncoderEvidence::Unknown, 60, None),
+        (CapturePath::Standard, EncoderEvidence::None, 30, None),
+        (
+            CapturePath::Standard,
+            EncoderEvidence::Confirmed("libx264"),
+            0,
+            None,
+        ),
     ] {
         let mut state = DiagnosticState::default();
         state.begin("run".into()).unwrap();
@@ -546,7 +577,7 @@ fn quit_blocks_new_runs_until_cleanup_and_expired_tests_do_not_open_a_target() {
         Reason::Timeout
     );
     assert_eq!(expired.path, CapturePath::None);
-    assert_eq!(expired.encoder, "none");
+    assert_eq!(expired.encoder, EncoderEvidence::None);
     let closing = state.clone();
     let quit =
         tauri::async_runtime::spawn(
@@ -618,7 +649,7 @@ fn owned_standard_window_reports_measured_sync_without_assuming_a_pass() {
     drop(workspace);
     assert_eq!(workspace::remove(folder.path()).unwrap(), Cleanup::Clear);
     assert_eq!(report.path, CapturePath::Standard);
-    assert_eq!(report.encoder, "libx264");
+    assert_eq!(report.encoder, EncoderEvidence::Confirmed("libx264"));
     // B-frame reordering can leave a real offset in the fragmented file. The
     // standard path must report that finding, not merely a successful decode.
     let [first, second] = report.checks.sync_offset_ms.expect("missing decoded cues");
@@ -706,9 +737,9 @@ fn owned_window_cleanup_after_cancel_and_deadline() {
         );
         // The owned writer launched. Stopping before progress cannot prove that
         // the encoder never ran, even if the child left no usable media.
-        assert_ne!(report.encoder, "none");
+        assert_ne!(report.encoder, EncoderEvidence::None);
         if report.checks.encoded_frames.unwrap_or(0) == 0 {
-            assert_eq!(report.encoder, "unknown");
+            assert_eq!(report.encoder, EncoderEvidence::Unknown);
             assert_eq!(report.path, CapturePath::Unknown);
         }
         drop(target);

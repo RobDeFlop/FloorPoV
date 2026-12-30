@@ -4,7 +4,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { EventTarget as DomEventTarget } from "happy-dom";
 import { MotionConfig, processFrame } from "motion/react";
 import { act, createElement, Profiler } from "react";
-import { createTestDom } from "../../tests/react-dom";
+import { createTestDom, settingsBootstrap } from "../../tests/react-dom";
 import { Sidebar } from "../components/app/Sidebar";
 import { GpuCaptureDiagnostics } from "../components/settings/GpuCaptureDiagnostics";
 import { KeyCode } from "../types/key-code";
@@ -74,18 +74,12 @@ async function mountSession({
   const deletions: string[] = [];
   mockIPC((command, args) => {
     switch (command) {
-      case "get_default_output_folder": return "recordings";
       case "plugin:app|version": return "0.2.4";
       case "get_wcl_live_upload_state": return { isRunning: true, reportUrl: null };
       case "list_capture_windows": return listWindows?.() ?? [];
-      case "plugin:store|load": return 1;
-      case "plugin:store|get": return (args as { key: string }).key === "recording-settings"
-        ? [{ outputFolder: "recordings", enableDirectGpuCapture: true, ...settings }, true]
-        : [true, true];
       case "plugin:store|set":
       case "plugin:store|save":
-      case "set_marker_hotkey":
-      case "allow_recordings_folder": return;
+        return;
       case "start_combat_watch":
         watchCommands.push("start");
         watchFolders.push((args as { wowFolder: string }).wowFolder);
@@ -107,7 +101,7 @@ async function mountSession({
         return stop?.() ?? "clip.mp4";
       case "recording_session_pending": return pending ? pending() : true;
       case "delete_recording": deletions.push((args as { filePath: string }).filePath); return;
-      default: throw new Error(`Unexpected command: ${command}`);
+      default: return settingsBootstrap(command, args, { enableDirectGpuCapture: true, ...settings });
     }
   }, { shouldMockEvents: true });
   await act(async () => fixture.root.render(createElement(VideoProvider, null,
@@ -677,7 +671,9 @@ test("failed early and accepted cancellation leave the current recording stoppab
   let starting!: Promise<void>;
   await act(async () => { starting = recording.startRecording(); });
   await act(async () => recording.stopRecording());
+  await sessionEvent(sessionIds[0], "warning", fallback);
   await act(async () => { start.resolve(started); await starting; });
+  expect(recording.recordingWarning).toBe(fallback);
   expect(recording.lastError).toBe("Stop failed 2");
   expect(recording.isRecording).toBe(true);
   expect(testButton().disabled).toBe(true);
@@ -836,6 +832,25 @@ test("a folder switch waits for both old watch commands before sending another n
   expect(stopIds).toEqual([]);
   expect(watchFolders).toEqual(["original", "new"]);
   expect(watchCommands).toEqual(["start", "stop", "start", "bind"]);
+});
+
+test("a failed stop after watch setup fails keeps the live session warning", async () => {
+  const binding = Promise.withResolvers<void>();
+  const { sessionIds } = await mountSession({
+    settings: { wowFolder: "fixture", enableAutoRecording: false },
+    bindWatch: () => binding.promise,
+    stop: () => Promise.reject("Stop failed"),
+  });
+  let starting!: Promise<void>;
+  await act(async () => { starting = recording.startRecording(); });
+  await sessionEvent(sessionIds[0], "warning", fallback);
+  await act(async () => {
+    binding.reject("Watch failed");
+    await expect(starting).rejects.toBe("Watch failed");
+  });
+  expect(recording.isRecording).toBe(true);
+  expect(recording.lastError).toBe("Watch failed");
+  expect(recording.recordingWarning).toBe(fallback);
 });
 
 for (const cancel of [true, false]) {

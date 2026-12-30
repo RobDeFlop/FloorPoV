@@ -23,8 +23,11 @@ For an eligible saved request with an unavailable pin, the session keeps a visib
 warning. The [segment runner](../../src-tauri/src/recording/session/segment_runner.rs)
 emits one effective `recording-warning` after confirmed media: a minimized message on
 black, then the fallback again on restore. Without a fallback, visible media emits
-`recording-warning-cleared`. The status expires on cancellation, failure, stop or the
-next start. See the [player notice priority](08-playback.md).
+`recording-warning-cleared`. The status expires on a failed start, successful cancellation,
+Stop or the next start. While cancellation is pending, the webview keeps accepting
+status for that session. If Stop fails, the live recording retains its latest warning,
+including when combat watch setup failed. See the [regression tests](../../src/contexts/RecordingContext.test.ts)
+and [player notice priority](08-playback.md).
 
 The webview supplies a fresh `sessionId` with each `start_recording`. For callers that
 supply it, Rust emits [recording-session](../../src-tauri/src/recording/session/events.rs)

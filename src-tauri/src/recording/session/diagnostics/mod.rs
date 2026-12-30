@@ -92,6 +92,15 @@ pub(crate) enum CapturePath {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum EncoderEvidence {
+    None,
+    Unknown,
+    #[serde(untagged)]
+    Confirmed(&'static str),
+}
+
 /// The export allowlist. No IPC strings, window data, paths, timestamps or logs.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,7 +112,7 @@ struct Report {
     adapter_count: &'static str,
     sdr_eligible: Option<bool>,
     path: CapturePath,
-    encoder: &'static str,
+    encoder: EncoderEvidence,
     reason: Reason,
     duration_ms: u64,
     checks: media::Checks,
@@ -119,7 +128,7 @@ impl Report {
             adapter_count: "unknown",
             sdr_eligible: None,
             path: CapturePath::None,
-            encoder: "none",
+            encoder: EncoderEvidence::None,
             reason: Reason::Capture,
             duration_ms: 0,
             checks: Default::default(),
@@ -131,7 +140,7 @@ impl Report {
             tracing::warn!(step = "worker_join", "GPU test worker result unavailable");
             Ok(Self {
                 path: CapturePath::Unknown,
-                encoder: "unknown",
+                encoder: EncoderEvidence::Unknown,
                 reason: Reason::Unknown,
                 ..Self::new(options)
             })
@@ -150,7 +159,7 @@ pub(crate) enum Terminal {
     Report {
         report_id: String,
         path: CapturePath,
-        encoder: &'static str,
+        encoder: EncoderEvidence,
         frame_rate: Option<u32>,
         reason: Reason,
     },
@@ -228,7 +237,7 @@ impl DiagnosticState {
             report_id: report_id.clone(),
             path: report.path,
             encoder: report.encoder,
-            frame_rate: (ffmpeg::ENCODERS.contains(&report.encoder)
+            frame_rate: (matches!(report.encoder, EncoderEvidence::Confirmed(_))
                 && matches!(report.requested.frame_rate, 30 | 60))
             .then_some(report.requested.frame_rate),
             reason: report.reason,
@@ -420,7 +429,7 @@ fn failed_attempt(step: &'static str, cause: Failure, report: &Report) -> Option
     let reason = match cause {
         Failure::Timeout => Some(Reason::Timeout),
         Failure::Device | Failure::Encoder | Failure::Size => None,
-        _ if report.path == CapturePath::Unknown || report.encoder == "unknown" => {
+        _ if report.path == CapturePath::Unknown || report.encoder == EncoderEvidence::Unknown => {
             Some(Reason::Unknown)
         }
         _ => Some(Reason::Capture),
