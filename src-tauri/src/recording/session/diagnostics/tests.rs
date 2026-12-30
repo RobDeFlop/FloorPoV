@@ -274,6 +274,11 @@ fn export_schema_rejects_personal_inputs_and_omits_handles_and_paths() {
     }
 }
 
+fn report_root(folder: &crate::recording::tests::RecordingTestFolder) -> std::path::PathBuf {
+    // TEMP can be an alias, which export deliberately rejects as a redirected destination.
+    folder.path().canonicalize().unwrap()
+}
+
 fn approve(path: &Path) -> export::Destination {
     export::Destination::authorize(path, || Ok(true))
         .unwrap()
@@ -284,7 +289,7 @@ fn approve(path: &Path) -> export::Destination {
 fn swapped_parent_refuses_report_bytes_and_leaves_both_directories_empty() {
     use std::fs;
     let folder = crate::recording::tests::RecordingTestFolder::new();
-    let parent = folder.path().join("approved");
+    let parent = report_root(&folder).join("approved");
     let moved = folder.path().join("moved");
     fs::create_dir(&parent).unwrap();
     let destination = approve(&parent.join("test.json"));
@@ -306,7 +311,7 @@ fn parent_stays_pinned_until_publication_and_partial_cleanup() {
         io::{self, Write},
     };
     let folder = crate::recording::tests::RecordingTestFolder::new();
-    let parent = folder.path().join("approved");
+    let parent = report_root(&folder).join("approved");
     let moved = folder.path().join("moved");
     fs::create_dir(&parent).unwrap();
     let error = approve(&parent.join("test.json"))
@@ -325,7 +330,7 @@ fn parent_stays_pinned_until_publication_and_partial_cleanup() {
 fn a_competing_new_report_is_never_replaced_or_left_with_a_partial_neighbor() {
     use std::{fs, io::Write};
     let folder = crate::recording::tests::RecordingTestFolder::new();
-    let path = folder.path().join("test.json");
+    let path = report_root(&folder).join("test.json");
     let destination = export::Destination::authorize(&path, || panic!("new file"))
         .unwrap()
         .unwrap();
@@ -343,7 +348,7 @@ fn a_competing_new_report_is_never_replaced_or_left_with_a_partial_neighbor() {
 fn confirmation_is_bound_to_the_file_before_the_prompt_and_not_just_its_path() {
     use std::{fs, io::Write};
     let folder = crate::recording::tests::RecordingTestFolder::new();
-    let path = folder.path().join("test.json");
+    let path = report_root(&folder).join("test.json");
     fs::write(&path, b"original").unwrap();
     assert!(export::Destination::authorize(&path, || Ok(false))
         .unwrap()
@@ -374,7 +379,7 @@ fn confirmation_is_bound_to_the_file_before_the_prompt_and_not_just_its_path() {
 fn replacing_an_approved_file_before_publication_never_authorizes_the_new_file() {
     use std::{fs, io::Write};
     let folder = crate::recording::tests::RecordingTestFolder::new();
-    let path = folder.path().join("test.json");
+    let path = report_root(&folder).join("test.json");
     fs::write(&path, b"original").unwrap();
     let destination = approve(&path);
     let replacement = folder.path().join("replacement.json");
@@ -392,7 +397,7 @@ fn interrupted_new_write_removes_the_partial_file() {
         io::{self, Write},
     };
     let folder = crate::recording::tests::RecordingTestFolder::new();
-    let path = folder.path().join("test.json");
+    let path = report_root(&folder).join("test.json");
     let error = approve(&path)
         .write(|file| {
             file.write_all(b"partial")?;
@@ -408,7 +413,7 @@ fn unsupported_transactions_never_fall_back_to_replacing_an_approved_file() {
     use std::{fs, io};
     use windows_sys::Win32::Foundation::ERROR_NOT_SUPPORTED;
     let folder = crate::recording::tests::RecordingTestFolder::new();
-    let path = folder.path().join("test.json");
+    let path = report_root(&folder).join("test.json");
     fs::write(&path, b"original").unwrap();
     let error = approve(&path)
         .write_with_transaction(
@@ -432,7 +437,7 @@ fn supported_transactions_roll_back_partial_bytes_and_commit_complete_replacemen
         ERROR_TRANSACTIONAL_OPEN_NOT_ALLOWED, ERROR_VOLUME_NOT_SUPPORTED,
     };
     let folder = crate::recording::tests::RecordingTestFolder::new();
-    let path = folder.path().join("test.json");
+    let path = report_root(&folder).join("test.json");
     fs::write(&path, b"original").unwrap();
     // Probe the actual volume rather than assuming every temp directory supports TxF.
     if let Err(error) = export::open_transaction(&path) {
@@ -474,7 +479,7 @@ fn supported_transactions_roll_back_partial_bytes_and_commit_complete_replacemen
 fn denied_report_replacement_keeps_the_original_and_removes_partial_output() {
     use std::{fs, io::Write, os::windows::fs::OpenOptionsExt};
     let folder = crate::recording::tests::RecordingTestFolder::new();
-    let destination = folder.path().join("test.json");
+    let destination = report_root(&folder).join("test.json");
     approve(&destination)
         .write(|file| file.write_all(b"original"))
         .unwrap();
@@ -490,8 +495,8 @@ fn denied_report_replacement_keeps_the_original_and_removes_partial_output() {
     assert_eq!(fs::read(&destination).unwrap(), b"original");
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     for path in [
-        folder.path().join("bad.mp4"),
-        folder.path().join("test.json:other.json"),
+        destination.with_file_name("bad.mp4"),
+        destination.with_file_name("test.json:other.json"),
         std::path::PathBuf::from(r"\\remote\not-local\test.json"),
     ] {
         assert!(export::Destination::authorize(&path, || Ok(true)).is_err());
