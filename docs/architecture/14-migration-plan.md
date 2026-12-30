@@ -1,7 +1,8 @@
 # 14. Migration plan
 
-**Proposed sequence.** The [target decisions](12-decisions.md#target-decisions) specify the
-outcome, not this order or permission to start implementation. At `13ac99c` the app still has
+**Step 1 is [accepted](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement).
+Steps 2–6 remain proposals.** This plan does not authorize implementation.
+At `2d7754e` the app still has
 one [Cargo package](../../src-tauri/Cargo.toml). React still runs the automatic policy. The
 workspace commands and dependency check below are acceptance criteria, not current tooling.
 
@@ -12,22 +13,24 @@ recording directories. Never exercise deletion against a user's library.
 
 ## 1. Workspace and dependency check
 
-Create a virtual workspace at the repository root. Keep the desktop package and its version in
-`src-tauri/Cargo.toml`. Move `Cargo.lock` to the root and add each of the five libraries as it
-gains its first behavior. Keep the existing Clippy rules for every member.
+Create a virtual workspace at the repository root with only the desktop package.
+Keep the package and its version in `src-tauri/Cargo.toml`. Move `Cargo.lock` to the root.
+Add each library with its first behavior. Keep the existing Clippy rules for every member.
 
-Confirm the [initial allowlist](13-target-architecture.md#dependency-rules). Use one versioned
-list and one checker in every mode of the [local gate](../../scripts/gate.ps1) and in
-[GitHub Actions](../../.github/workflows/ci.yml). Inspect declared dependencies, not just the
-active build graph. For example, use `cargo metadata --locked --format-version 1` and match
-workspace members by package identity, including renamed, optional, target-specific, build and
-test dependencies. Report the consumer, provider and dependency kind. Fail on unreadable input.
+Use one versioned [allowlist](13-target-architecture.md#dependency-rules) and one checker in
+[GitHub Actions](../../.github/workflows/ci.yml) and every [local gate](../../scripts/gate.ps1)
+mode, including `-Frontend`. This requires Cargo even for frontend checks, but no Rust build.
+
+Read Cargo metadata and match workspace members by package identity. Check declarations,
+not just the active build graph. Include renamed, optional, target-specific, build and test
+dependencies. Reject unknown members and unreadable or ambiguous input. For an unlisted
+dependency, report the consumer, provider and dependency kind.
 
 Before moving application logic:
 
-- Run both entry points against fixtures. With the proposed list, `floorpov-wcl` depending on
-  `floorpov-combat-log` passes. `floorpov-recording` depending on `floorpov-capture` fails even
-  under an alias or a disabled feature. An unknown member needs a rule.
+- Run the same small Cargo workspace fixtures locally and in CI. Accept `floorpov-wcl` depending
+  on `floorpov-combat-log`. Reject `floorpov-recording` depending on `floorpov-capture` even
+  under an alias or a disabled feature. Verify unknown members and invalid metadata fail.
 - Check the root lockfile in [release validation](../../scripts/check-release.ts). Review the
   Rust cache paths in CI and [release packaging](../../.github/workflows/release.yml). Verify
   Tauri finds the desktop app and its bundle in the workspace build directory. Keep

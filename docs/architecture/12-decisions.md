@@ -48,10 +48,13 @@ the decisions fit together.
 | T-12 | Allow only explicitly documented internal dependencies. | Reuse requires a named consumer, provider and purpose. |
 | T-13 | Enforce the dependency rules in every local gate run and in GitHub Actions. | An unlisted dependency must fail both checks. |
 
+The [follow-up to ADR 0001](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
+confirms the [initial dependency list](13-target-architecture.md#dependency-rules) for T-12
+and the [shared check and fixture tests](14-migration-plan.md#1-workspace-and-dependency-check)
+for T-13. Establish both in the root workspace before moving application logic.
+
 ## Open design questions
 
-- Confirm the [initial dependency list](13-target-architecture.md#dependency-rules) before
-  implementing T-13. The enforcement requirement does not approve each proposed dependency.
 - How should the app preserve an outstanding save error across a full process restart?
   T-03 requires acknowledgement; a webview reload must never dismiss the error.
 

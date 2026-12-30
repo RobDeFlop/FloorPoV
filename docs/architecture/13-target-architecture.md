@@ -86,9 +86,10 @@ Allow only documented direct dependencies between workspace members. No library 
 the app. Keep recording policy independent of capture and log interpretation. Do not introduce
 a shared `core` crate just to pass data between them.
 
-**Proposed initial allowlist.** Confirm these exact edges before enabling the
-[automated check](14-migration-plan.md#1-workspace-and-dependency-check). The rule that local
-checks and GitHub Actions must reject unlisted dependencies is already decided.
+**[Approved initial allowlist](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement).**
+The [shared check](14-migration-plan.md#1-workspace-and-dependency-check) must reject unknown
+members and unlisted direct dependencies, including those disabled in the current build.
+The table allows dependencies as libraries join the workspace. It does not require them.
 
 | Consumer | Allowed workspace dependencies | Reason |
 | --- | --- | --- |
@@ -96,9 +97,9 @@ checks and GitHub Actions must reject unlisted dependencies is already decided.
 | `floorpov-wcl` | `floorpov-combat-log` | [Activity selection](../../src-tauri/src/wcl_upload/selection.rs) needs raw event names and timestamps. |
 | `floorpov-recording`, `floorpov-capture`, `floorpov-storage`, `floorpov-combat-log` | None | Each can work on inputs from the app. |
 
-The proposed dependency lets WCL read log headers. It does not let the parser call the
-uploader. Review how each consumer uses its dependencies: Cargo cannot limit a dependency
-to specific functions.
+WCL may read raw log event names and timestamps. The parser must not call the uploader.
+Review how each consumer uses its dependencies: Cargo cannot limit a dependency to
+specific functions.
 
 ## Proposed interfaces
 
