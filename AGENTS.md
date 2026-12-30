@@ -1,13 +1,11 @@
 # AGENTS.md - FloorPoV Contributor Guide
 
-## Project Overview
-
-FloorPoV is a Tauri 2 desktop application with a React 19 + TypeScript frontend and a Rust backend.
-
-This file defines active engineering rules for contributors and coding agents.
+Before exploring the codebase, follow the [domain rules](docs/agents/domain.md).
 For the current implementation, start at [the architecture index](docs/architecture/README.md).
-`docs/implementation-plan.md` records the original plan.
-For expanded naming examples, see `docs/coding-guidelines.md`.
+
+Before writing or reviewing code or documentation, read and follow the
+[coding guidelines](docs/coding-guidelines.md). For user-facing text in `src/`, `README.md`
+or documentation, also follow the [copy rules](docs/coding-guidelines.md#user-facing-copy).
 
 ## Git Branch Naming
 
@@ -111,129 +109,6 @@ Local NSIS reinstall is only when the updater pubkey or signing key changes, bec
 
 Keep `enableAutoUpdate` on. Never point the updater at the official FloorPoV releases.
 
-## Code Style
-
-Use plain English in names, comments, and documentation. Use technical terms when they add precision.
-
-### TypeScript and React
-
-- Use 2 spaces for indentation.
-- Use double quotes for strings.
-- Use semicolons.
-- Keep line length reasonable, target 100 chars when possible.
-- Don't create many small files. Implement functionality in existing files unless it is a new logical component.
-- Prefer clear, intent-revealing names over terse names.
-- Professional abbreviations are allowed when the context is obvious (for example `canvasCtx`, `idx`, `*_tx`, `*_rx`, `config`).
-- Avoid unclear abbreviations and vague placeholders (for example `fn`, `obj`, `arr`) when a precise name improves readability (for example `unsubscribe`, `recordingItem`, `eventList`).
-- In small, obvious closures, concise names like `e` for errors are acceptable.
-- Prefer explicit types for public function params and return values.
-- Use `interface` for object shapes, `type` for unions and aliases.
-- Avoid `any`, prefer `unknown` when needed.
-- Use functional components and hooks only.
-- Destructure props in component signatures.
-- Prefer early returns for conditional branches.
-- Use async/await over chained promises.
-
-Imports:
-
-- Order imports: external packages -> internal modules -> styles/assets.
-- Prefer named imports where natural.
-- Keep import style consistent within a file.
-
-Naming:
-
-- Components and types: PascalCase.
-- Functions and variables: camelCase.
-- Constants: UPPER_SNAKE_CASE.
-- Non-component files: kebab-case when practical.
-- Keep API/platform contract names unchanged unless you are doing a coordinated migration (for example `file_path`, `created_at`, `hwnd`).
-
-Tailwind:
-
-- Prefer utility classes over custom CSS.
-- Extract repeated utility sets into shared components or helpers.
-- Use responsive prefixes for mobile-first behavior.
-- Use arbitrary values only for one-off cases.
-
-### Rust
-
-- Run `cargo fmt` before committing Rust changes.
-- Follow standard Rust naming conventions.
-- Keep function names short and readable. Name tests for the behavior, without repeating the module or function name.
-- Prefer clear variable names and avoid unclear abbreviations.
-- Keep established systems abbreviations when they are standard for the domain (for example channel names like `*_tx` / `*_rx`, platform types, or API terms).
-- Prefer `Result<T, E>` for fallible operations.
-- Avoid `.unwrap()` in production code.
-- Use `?` for propagation and return meaningful error messages.
-- Prefer Tokio async primitives and avoid blocking work on async threads.
-- Keep struct fields private by default; use `pub(crate)` for internal cross-module access and `pub` only for true API surface.
-- Do not silently discard errors (`let _ = ...`) unless dropping the result is explicitly intentional and documented.
-- Prefer `tracing` macros for backend logs over `println!`/`eprintln!`.
-- Keep start/stop commands idempotent where practical, and make state transitions explicit.
-
-Clippy enforcement:
-
-- Inherit the root `[workspace.lints.clippy]` rules in each member by setting `workspace = true`
-  under `[lints]`:
-  - `dbg_macro = "forbid"`
-  - `todo = "forbid"`
-  - `unimplemented = "forbid"`
-
-### Tauri Patterns
-
-- Mark command handlers with `#[tauri::command]`.
-- Keep command handlers thin, delegate heavy logic to modules/services.
-- Call commands from frontend via `invoke()` from `@tauri-apps/api/core`.
-- Emit stable event names and keep payload shapes typed on the frontend.
-
-## Reliability Rules (State and Async)
-
-- Guard async UI actions against double clicks with a busy state.
-- Do optimistic UI updates only when rollback/error behavior is defined.
-- Treat event-driven state as eventually consistent, avoid race-prone assumptions.
-- In start/stop flows, ensure each phase can be retried safely.
-- Log failures with enough context to debug command/event ordering.
-- Prefer idempotent stop operations when practical.
-
-## Error Handling
-
-- Use try/catch for async operations.
-- Show user-friendly errors in UI flows.
-- Keep detailed logs for development diagnostics.
-- Avoid swallowing errors unless there is a clear fallback path.
-
-## Comments and Documentation Style
-
-- Explain why, not what.
-- Write comments as durable documentation, not changelog notes.
-- Avoid organizational comments and section dividers in code.
-- Remove obsolete comments during refactors.
-- If a block needs heavy commentary to be understood, refactor it.
-- Add a short module-level `//!` doc comment to Rust files when it helps clarify module purpose.
-
-Writing style for docs and comments:
-
-- Use short, direct sentences.
-- Use active voice.
-- Prefer concrete language over vague claims.
-- Avoid cliches, metaphors, and hype terms.
-
-When adding or changing user-facing text in `src/`, `README.md`, or user-facing documentation, read and follow the standalone copy rules in `docs/coding-guidelines.md#user-facing-copy`.
-
-## Project Structure
-
-```text
-FloorPoV/
-|- src/                    # React frontend
-|- src-tauri/              # Rust backend
-|- docs/                   # Project documentation
-|  |- implementation-plan.md
-|- package.json
-|- tsconfig.json
-|- vite.config.ts
-`- AGENTS.md
-```
-
 ## Architecture changes
 
 Before changing a subsystem, read its page in `docs/architecture/` and the relevant entries in
@@ -243,8 +118,7 @@ decisions before choosing a direction. Proposals and open questions are not appr
 For recording control, crate ownership or Cargo dependencies, follow the
 [target decisions](docs/architecture/12-decisions.md#target-decisions) and
 [dependency rules](docs/architecture/13-target-architecture.md#dependency-rules).
-Keep one active recording controller. Steps 2–6 of the [migration plan](docs/architecture/14-migration-plan.md)
-remain proposals, not permission to migrate.
+Keep one active recording controller.
 
 Before adding a workspace dependency, verify that its direction and purpose are approved.
 If not, stop and request a decision. Update the [allowlist](scripts/check-workspace.ts) and
@@ -268,7 +142,3 @@ For issue operations, including maps and child tickets, follow `docs/agents/issu
 ### Triage labels
 
 When triaging issues, use the role mapping in `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Before exploring the codebase, follow the single-context rules in `docs/agents/domain.md`.

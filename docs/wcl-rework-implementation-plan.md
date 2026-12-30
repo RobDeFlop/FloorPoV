@@ -1,5 +1,9 @@
 # WarcraftLogs Rework Implementation Plan
 
+> Historical plan. See [Warcraft Logs](architecture/10-warcraft-logs.md) for current session
+> handling and [Quality and release](architecture/11-quality-and-release.md) for frontend tests
+> with `bun test`.
+
 ## Goal
 
 Rework the WarcraftLogs integration so a user can sign in once, restart FloorPoV, and upload
