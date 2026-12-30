@@ -1,0 +1,129 @@
+# 13. Target architecture
+
+**Target, not current behavior.** [T-01 through T-13](12-decisions.md#target-decisions)
+record the owner's decisions. The [system map](01-system.md) describes the running app.
+The [migration plan](14-migration-plan.md) proposes how to get from one to the other.
+
+## Recording control
+
+Today [RecordingContext](../../src/contexts/RecordingContext.tsx) listens for triggers, manages
+timers and issues commands. [Rust](../../src-tauri/src/recording/session/mod.rs) admits one
+recording at a time and reports the save result. The target moves automatic decisions into Rust
+as well. With auto-recording enabled and no outstanding error, the next eligible pull must start,
+stop and save even if the webview reloads or crashes.
+
+React sends user commands and displays native state. Losing the renderer is neither Stop nor Quit.
+The native app must still be running. This does not require a Windows service or promise recovery
+after a native process crash.
+
+### A new key starts while the last video is saving
+
+1. The user stops recording A. Rust fixes the first cutoff. Repeated Stop requests cannot move it.
+   The user has not disabled auto-recording.
+2. The live watcher sees key B. It keeps B's context without adding events or roster changes to A.
+   The policy remembers the eligible start. A UI timeout cannot release the recorder.
+3. If A saves successfully, start B once when the recorder is available and B is still eligible.
+   Do not wait for another trigger or a webview acknowledgement. Disabling auto-recording or
+   quitting must prevent this start. Without a new eligible start, stay idle.
+4. If A fails to save, pause automatic starts instead. This includes an incomplete but playable
+   video and a metadata failure. Keep recovery material. Neither a notification nor a reload
+   counts as acknowledgement.
+
+Keep the [existing raid rules](07-auto-recording.md): a repull during the five-second grace
+period continues the same video. A stable manual recording ignores ordinary automatic triggers.
+Manual Stop bypasses short-pull discard. A stop reply, a completed save and a stopped session
+remain [different signals](03-recording.md).
+
+### After a save error
+
+While waiting for acknowledgement, continue identifying activities but block pending and new
+automatic starts. Keep the error visible on reconnect. Acknowledgement does not turn a failed
+save into a successful one, authorize deletion or change the auto-recording preference.
+
+If a Mythic+ key is still active and eligible, offer the choice **when acknowledging the error**:
+
+| Choice | Result |
+| --- | --- |
+| Record the rest of this key | Start one automatic Mythic+ recording now. On the matching end, stop after the usual five seconds unless the user stops earlier. |
+| Skip this key | Drop its pending start. Wait for the next eligible trigger. |
+
+Acknowledgement alone must not start a recording. Recheck the activity before acting. An answer
+for a key that ended cannot start its replacement. A Warcraft Logs upload failure is not a
+recording save error.
+
+## Workspace and ownership
+
+The target is a virtual Cargo workspace with one lockfile. The app keeps its own manifest.
+The current code links below are starting points for extraction, not files to move wholesale.
+
+```text
+Cargo.toml
+Cargo.lock
+crates/
+  floorpov-recording/
+  floorpov-combat-log/
+  floorpov-wcl/
+  floorpov-capture/
+  floorpov-storage/
+src/                     React frontend
+src-tauri/
+  Cargo.toml             desktop package
+  src/                   Tauri adapters and session coordination
+```
+
+| Target owner | Responsibility | Current code |
+| --- | --- | --- |
+| `floorpov-recording` | Recording state machine, automatic rules, deadlines, pending starts, error acknowledgement and short-pull decisions. No Tauri, FFmpeg or Windows dependencies. | [Policy](../../src/utils/auto-record-policy.ts), [recording context](../../src/contexts/RecordingContext.tsx) |
+| `floorpov-combat-log` | Interpret complete lines, track activity context, classify events and calculate log-time differences. No file watcher or recording commands. | [Parser](../../src-tauri/src/combat_log/parse.rs), [context](../../src-tauri/src/combat_log/metadata.rs) |
+| `floorpov-wcl` | Authentication state, fight selection, API requests, file uploads, live reports and final drain. | [Upload](../../src-tauri/src/wcl_upload/core.rs), [authentication](../../src-tauri/src/wcl_upload/auth_service.rs) |
+| `floorpov-capture` | Window and display capture, FFmpeg, encoder probes, WASAPI, segments and GPU diagnostics. Audio and video share a media timeline and stop cutoff. | [Video](04-video.md), [audio](05-audio.md) |
+| `floorpov-storage` | The full recording library: discovery, metadata, notes, MP4 and sidecar operations, quotas, ownership and deletion rules. | [Library](../../src-tauri/src/settings.rs), [metadata](../../src-tauri/src/recording/metadata.rs), [ownership](../../src-tauri/src/recording/storage.rs) |
+| Desktop app | Tauri commands, resource lookup, settings, log watching, native session coordination, playback permissions, event delivery and quit. | [Startup](../../src-tauri/src/lib.rs), [watcher](../../src-tauri/src/combat_log/watch.rs), [session](03-recording.md) |
+
+## Dependency rules
+
+Allow only documented direct dependencies between workspace members. No library may depend on
+the app. Keep recording policy independent of capture and log interpretation. Do not introduce
+a shared `core` crate just to pass data between them.
+
+**Proposed initial allowlist.** Confirm these exact edges before enabling the
+[automated check](14-migration-plan.md#1-workspace-and-dependency-check). The rule that local
+checks and GitHub Actions must reject unlisted dependencies is already decided.
+
+| Consumer | Allowed workspace dependencies | Reason |
+| --- | --- | --- |
+| `FloorPoV` in `src-tauri/` | All five libraries above | Coordinate work and translate between interfaces. |
+| `floorpov-wcl` | `floorpov-combat-log` | [Activity selection](../../src-tauri/src/wcl_upload/selection.rs) needs raw event names and timestamps. |
+| `floorpov-recording`, `floorpov-capture`, `floorpov-storage`, `floorpov-combat-log` | None | Each can work on inputs from the app. |
+
+The proposed dependency lets WCL read log headers. It does not let the parser call the
+uploader. Review how each consumer uses its dependencies: Cargo cannot limit a dependency
+to specific functions.
+
+## Proposed interfaces
+
+These interfaces illustrate one way to implement the decisions. They do not define new IPC
+commands or change the [sidecar format](09-storage.md).
+
+- **Policy and time.** Feed one native controller ordered inputs and monotonic time. The policy
+  returns actions and deadlines. The app wakes it at a deadline and reports the result of each
+  action. Only the native session can admit a start. Load validated saved settings without
+  React; apply committed updates, never form drafts. Keep the native start receiver alive even
+  if the UI disconnects. In [`media_started`](../../src-tauri/src/recording/session/mod.rs),
+  a dropped Rust receiver can cancel startup. That alone does not establish what a webview
+  reload does.
+- **Reconnect.** Subscribe before requesting a snapshot. Include a revision, session identity,
+  phase, origin, mode, elapsed time, pending action, watcher health and outstanding save error.
+  Ignore older updates. A reconnect must not replay Start or reset a deadline.
+- **Log and video time.** Give live, import and debug readers separate parser state. Only the
+  live watcher feeds policy. The app handles partial lines, rotation, media alignment and live
+  event caps. Raw header inspection must not advance parser state. An outdoor zone change can
+  end a key locally while remaining a raw zone change for WCL.
+- **Capture and publication.** The app passes a validated request, output reservation and
+  cancellation to capture. Capture reports the media origin and usable segments. The session
+  flushes markers before a rename and combines video and metadata results. Storage checks the
+  final file identity before acting on a short-pull request. A provisional path is insufficient.
+- **Uploads.** Keep the [restricted Node parser](10-warcraft-logs.md) for WCL reports. The app
+  supplies resources and file access, and translates progress and outcomes to Tauri events.
+  Stopping local capture does not stop a live report. An explicit upload stop attempts a final
+  drain and closure; the stop reply does not confirm delivery.

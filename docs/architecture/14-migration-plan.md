@@ -1,0 +1,124 @@
+# 14. Migration plan
+
+**Proposed sequence.** The [target decisions](12-decisions.md#target-decisions) specify the
+outcome, not this order or permission to start implementation. At `13ac99c` the app still has
+one [Cargo package](../../src-tauri/Cargo.toml). React still runs the automatic policy. The
+workspace commands and dependency check below are acceptance criteria, not current tooling.
+
+Keep the app runnable at each step. Move one responsibility at a time and update its current
+architecture page with the code and tests. Preserve existing settings, IPC contracts, MP4s and
+sidecars unless a separate change explicitly migrates them. Use synthetic logs and disposable
+recording directories. Never exercise deletion against a user's library.
+
+## 1. Workspace and dependency check
+
+Create a virtual workspace at the repository root. Keep the desktop package and its version in
+`src-tauri/Cargo.toml`. Move `Cargo.lock` to the root and add each of the five libraries as it
+gains its first behavior. Keep the existing Clippy rules for every member.
+
+Confirm the [initial allowlist](13-target-architecture.md#dependency-rules). Use one versioned
+list and one checker in every mode of the [local gate](../../scripts/gate.ps1) and in
+[GitHub Actions](../../.github/workflows/ci.yml). Inspect declared dependencies, not just the
+active build graph. For example, use `cargo metadata --locked --format-version 1` and match
+workspace members by package identity, including renamed, optional, target-specific, build and
+test dependencies. Report the consumer, provider and dependency kind. Fail on unreadable input.
+
+Before moving application logic:
+
+- Run both entry points against fixtures. With the proposed list, `floorpov-wcl` depending on
+  `floorpov-combat-log` passes. `floorpov-recording` depending on `floorpov-capture` fails even
+  under an alias or a disabled feature. An unknown member needs a rule.
+- Check the root lockfile in [release validation](../../scripts/check-release.ts). Review the
+  Rust cache paths in CI and [release packaging](../../.github/workflows/release.yml). Verify
+  Tauri finds the desktop app and its bundle in the workspace build directory. Keep
+  [hardware qualification](../../scripts/qualify-recording.ps1) scoped to the app: it expects
+  one test executable.
+- Run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
+  and `cargo test --workspace --locked` from the root. Run `bun run release:check` and verify
+  the [frontend checks](11-quality-and-release.md). As members land, run each library's tests
+  separately with `cargo test --locked -p <package>` and repeat the workspace checks.
+
+## 2. Recording decisions without a second controller
+
+Build `floorpov-recording` against a controlled clock and simulated session outcomes. Keep React
+as the sole issuer of automatic commands until the switch in step 6. The new policy may return
+actions in tests; it must not start, stop or delete anything in the running app yet.
+
+Port the [policy cases](../../src/utils/auto-record-policy.test.ts) and add sequences for the
+[new behavior](13-target-architecture.md#recording-control). Assert the actions and their count:
+
+| Sequence | Required result |
+| --- | --- |
+| Raid repull during grace; previous deadline fires | Continue one video. The stale deadline does nothing. |
+| Stop A manually, start key B, delay A's save past the UI timeout | No early start. After success, start B once if eligible. No restart without a new trigger, after disabling automation or during quit. |
+| Video, partial or metadata save error with B pending | Pause before considering B. No new trigger, timeout or reconnect clears the error. |
+| Acknowledge and skip B, then see key C | Do not replay B. Evaluate C normally. |
+| Choose to join B twice | Start once as automatic Mythic+. Stop once five seconds after B ends. An earlier manual stop cancels that deadline. |
+| End or replace B before confirming | The stale confirmation starts nothing. |
+
+Run `cargo test --locked -p floorpov-recording` without Tauri, FFmpeg or WoW. Verify its
+[dependency rules](13-target-architecture.md#dependency-rules) with `cargo tree --locked -p floorpov-recording`.
+
+## 3. Log interpretation and uploads
+
+Extract `floorpov-combat-log` behind the existing readers. Keep file discovery, split UTF-8
+lines and rotation I/O outside it. Give the app a way to inspect activity context without
+mutating parser fields. Compare raw headers, triggers, debug rows and saved events on the same
+input. A dungeon floor change must not end a key. Import and debug must never trigger capture.
+
+Check the [clock and cutoff tests](../../src-tauri/src/combat_log/tests.rs). The live midnight
+case expects 2.0 s and 4.5 s. Add a case where an encounter starts before probing: inherit its
+context without adding probe time. Keep [live event limits and import behavior](06-combat-log.md)
+separate. Verify that B cannot add events to A after A's cutoff.
+
+Move `floorpov-wcl` in a separate change. Keep [resource lookup](../../src-tauri/src/wcl_upload/filesystem.rs)
+and Tauri event delivery in the app. Preserve the [restricted Node process](10-warcraft-logs.md).
+Use controlled inputs to test stale login restores, selection after file replacement, stop during
+startup, rotation, final drain and [closure after a send failure](../../src-tauri/src/wcl_upload/core.rs).
+Confirm upload errors never pause recording and recording stops never close live reports.
+
+## 4. Recording library
+
+Move the [library and quota operations](../../src-tauri/src/settings.rs) and
+[metadata writes](../../src-tauri/src/recording/metadata.rs) to `floorpov-storage`. Replace the
+current calls between settings and recording with app coordination. Keep folder access in Tauri.
+
+- Read legacy recordings and list videos with missing or unreadable sidecars. Preserve notes,
+  manual markers and imports through concurrent edits and a metadata-based rename.
+- Reserve output before cleanup. A failed reservation must leave other files untouched. Test
+  explicit deletion, quota cleanup and short-pull discard separately. Preserve the
+  [ownership checks](09-storage.md) for renamed, replaced and unrelated files.
+- Require a complete save and the correct final file for discard. Manual stops and partial saves
+  cannot authorize it. Keep source segments after partial recovery or failed publication.
+
+## 5. Capture and diagnostics
+
+Adapt the existing [Recorder interface](../../src-tauri/src/recording/session/mod.rs) so
+`floorpov-capture` receives capture options, a target and cancellation rather than the app's
+`Session`. Keep resource lookup, session admission and quit coordination in the app. Verify that a stale
+window requires reselection, unavailable game audio cannot fall back to desktop audio, and
+minimize, restore and stop use the same timeline. Keep hardware selection and fallback behavior
+consistent with [video capture](04-video.md).
+
+Test GPU diagnostics separately from real capture. Use an owned synthetic window and generated
+audio. Check that real recording can preempt the diagnostic worker without waiting for temporary
+file deletion. A passing fixture says nothing about gameplay or device audio. Record Windows
+capture, playback and [audio sync](05-audio.md) observations in a [trial report](../spikes/README.md).
+
+## 6. Switch control to Rust
+
+Connect the native controller to applied settings, the watcher, WoW process checks and session
+completion. In the same change, retire React's automatic timers, pending starts and discard calls.
+Keep manual commands and status display. If the switch fails validation, revert the switch as a
+unit. Never run two controllers with permission to act.
+
+Before shipping, repeat the sequences from step 2 through the desktop adapter. With no UI
+listener, start an eligible pull, stop it and verify the saved video and metadata. Drop listeners
+at startup, during grace and while saving. Verify on Windows that losing the renderer does not
+cancel an accepted start, lose the next eligible pull or acknowledge a save error. A simulated
+listener disconnect alone does not establish renderer behavior. Reconnect without duplicating a
+watcher, timer or command. Check [quit during a save](02-desktop.md) and a failed save separately.
+
+Report results, skipped checks and remaining [evidence gaps](12-decisions.md#needs-evidence).
+Update the [system map](01-system.md) and [automatic policy](07-auto-recording.md) in the
+same change that switches control.

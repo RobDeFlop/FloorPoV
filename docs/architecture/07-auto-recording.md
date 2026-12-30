@@ -34,7 +34,8 @@ start check. That check requires auto-recording enabled and an idle UI; Rust can
 reject the start. Start completion does not drain the slot.
 
 A manual stop clears the slot before awaiting the backend, so a new non-raid start
-during that wait can repopulate it. See [open questions](12-decisions.md).
+during that wait can repopulate it. [T-02](12-decisions.md#target-decisions) resolves Q-01
+for the target: reconsider the start on native save completion, not a UI timeout.
 
 For an automatic raid stop, the context compares elapsed wall time with the configured
 minimum. A manual stop bypasses discard. The delete attempt requires a finalized event

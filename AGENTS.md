@@ -23,6 +23,28 @@ Use a conventional branch type prefix that describes the change:
 
 Do not use the `agent/` prefix for new branches in this repository.
 
+## Agent workflow
+
+For project changes, only the lead agent writes to Git and GitHub.
+Follow any narrower instructions from the user. Read-only tasks and local research stop
+without a branch, commit or PR. Save research notes in the ignored `research/` directory.
+
+1. Reuse the task branch or create a branch from the latest `origin/main` before editing.
+   Use a separate worktree if this checkout belongs to another task. Never include unrelated
+   edits, staged files or commits.
+2. Split large tasks into independently testable changes. State the split, then complete
+   each change in turn. Run the relevant checks, inspect the staged diff and commit each
+   finished change without waiting for a prompt. Keep tests and docs with the behavior.
+3. Push each verified commit to the task branch on `origin`. Never force-push or push to
+   `main`. Reuse the branch's PR or open one against `main`. If more changes are planned,
+   open a draft and mark it ready after the last change passes CI. Follow the
+   [PR guidelines](CONTRIBUTING.md#branches-and-pull-requests).
+4. Watch the PR checks for the latest commit. Fix failures caused by the task, rerun the
+   relevant checks and push a follow-up commit. Report blocked checks or unrelated failures
+   instead of bypassing them. Report the PR link, commits and final check results.
+
+Squash-merge only with explicit user approval. A merge does not authorize a release.
+
 ## Commit Messages
 
 Use [Conventional Commits](https://www.conventionalcommits.org/) for every commit. The required format is:
@@ -79,7 +101,8 @@ cargo test --lib
 
 ## Shipping app updates
 
-After squash-merging an app PR into `main`, ship it through GitHub Releases so the installed app can update itself. Skip docs-only PRs.
+After squash-merging an app PR into `main`, get explicit user approval before tagging,
+starting the Release workflow or publishing the update. Skip docs-only PRs.
 
 1. Include a version bump in that PR (or a follow-up `chore/release-*` PR) in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`.
 2. After merge, tag `v<version>` from `main` or run `gh workflow run Release -f tag_name=v<version>`.
@@ -216,6 +239,16 @@ FloorPoV/
 Before changing a subsystem, read its page in `docs/architecture/` and the relevant entries in
 `docs/architecture/12-decisions.md`. Flag conflicts between the request, code and accepted
 decisions before choosing a direction. Proposals and open questions are not approval.
+
+For recording control, crate ownership or Cargo dependencies, follow the
+[target decisions](docs/architecture/12-decisions.md#target-decisions) and
+[dependency rules](docs/architecture/13-target-architecture.md#dependency-rules).
+Keep one active recording controller. Treat the [migration plan](docs/architecture/14-migration-plan.md)
+as a proposal, not a description of the current build or permission to migrate.
+
+Before adding a workspace dependency, verify that its direction and purpose are approved.
+If not, stop and request a decision. Review manifest changes manually until the shared
+local and CI check exists. Once it does, update its allowlist and tests with any approved change.
 
 When a change affects a documented boundary, state transition, persisted format or failure
 path, update the page in the same change. Link the owning code or test. Record significant
