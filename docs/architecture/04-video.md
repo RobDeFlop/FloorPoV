@@ -42,24 +42,40 @@ standard with NVENC. It excludes black segments, probes, Direct 2× and the cloc
 See the [clock estimate](05-audio.md) and the [30 FPS](../spikes/001-nvenc-window-timing.md)
 and [60 FPS](../spikes/002-nvenc-60-fps.md) trials.
 
-Two independent [trials](../recording-trial.md) default to off. With Direct enabled at
-30 or 60 FPS the default recorder can skip the frame download for a visible, non-minimized
+[Enhanced GPU recording](../recording-trial.md) defaults to off. At 30 or 60 FPS it
+requests Direct, which can skip the frame download for a visible, non-minimized
 window on one verified NVIDIA/NVENC or AMD/AMF adapter. The driver and window output must
 be known and all attached outputs must report SDR. Auto tries the matching encoder first.
 An explicit mismatch, unknown or mixed hardware, display capture and a minimized start
-stay on standard capture. `FLOORPOV_WGC` overrides the saved preference. AMD Direct does
-not extend to Direct 2× or the clocked trial.
+stay on standard capture. AMD Direct stays on the default recorder at the selected rate.
+
+With no trial overrides, [Writer::select](../../src-tauri/src/recording/session/windows.rs)
+also selects the clocked writer and 4× input for eligible NVIDIA windows using NVENC,
+including Auto. The worker verifies the [local pin](../ffmpeg.md). Both saved and explicit
+starts exclude only the pin check from the 15-second preparation budget. A failed check
+also leaves the remaining time intact. The worker checks cancellation before probing.
+If the pin is unavailable for a saved request, the worker
+keeps the previous writer, bundled FFmpeg and original Direct request at the selected
+rate and reports the [fallback](03-recording.md). Ineligibility alone is not a pin failure.
+The selected audio mode, including off, does not affect eligibility.
 
 The [generated probe](../../src-tauri/src/recording/session/probe.rs) requires an actual
 encode and decode. Direct also checks a known color conversion, decoded 4:2:0 and color
 signaling. A pre-media device or encoder failure can retry standard capture with the same
-encoder. Only Auto can then change encoders. Once media starts the recorder cannot switch
-transport or encoder to hide a failure. See [eligibility](../../src-tauri/src/recording/window_capture.rs)
+encoder. Only Auto can then change encoders. If Auto leaves NVENC before media, the
+saved option returns to the bundled recorder without 4×. A device recheck can also end
+clocked eligibility before media. In either case `verify_clocked_candidates` defers the
+replacement probe until the [audio worker](05-audio.md) has exited. A same-writer retry
+keeps preroll. Once media starts the recorder cannot
+switch writer, transport or encoder to hide a failure. See [eligibility](../../src-tauri/src/recording/window_capture.rs)
 and [fallback tests](../../src-tauri/src/recording/session/windows/tests.rs).
 
-`FLOORPOV_RECORDER=clocked` selects a [separate writer](../../src-tauri/src/recording/session/windows/clocked.rs)
-for windows. It requires its own pinned FFmpeg and cuts video and audio at the first Stop
-timestamp. Neither trial establishes a gameplay performance gain.
+Setting **any** of `FLOORPOV_WGC`, `FLOORPOV_RECORDER` or `FLOORPOV_WGC_4X`, even
+to an empty or invalid value, suppresses the saved clocked and 4× request. Only
+`FLOORPOV_WGC` overrides the saved transport. `FLOORPOV_RECORDER=clocked` explicitly
+selects the [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs)
+for windows. A bad pin blocks that explicit start. The clocked writer cuts video and
+audio at the first Stop timestamp. Neither trial establishes a gameplay performance gain.
 
 `FLOORPOV_WGC_4X=1` additionally requests a higher [input cap](../../src-tauri/src/recording/model.rs)
 for clocked NVENC windows on one verified NVIDIA SDR adapter. A visible, eligible start

@@ -173,6 +173,22 @@ fn source_elapsed(value: &str, rate: f64) -> Option<Duration> {
     Duration::try_from_secs_f64((position + 1.0) / rate).ok()
 }
 
+fn media_status(
+    mode: RuntimeCaptureMode,
+    clocked: bool,
+    visible_warning: Option<&str>,
+) -> Event<'_> {
+    if mode == RuntimeCaptureMode::Black {
+        Event::Warning(if clocked {
+            CLOCKED_MINIMIZED_WARNING
+        } else {
+            WINDOW_CAPTURE_MINIMIZED_WARNING
+        })
+    } else {
+        visible_warning.map_or(Event::ClearWarning, Event::Warning)
+    }
+}
+
 pub(super) fn run_segment(
     config: &SegmentConfig,
     input: &CaptureInput,
@@ -362,15 +378,7 @@ pub(super) fn run_segment(
                         });
                     } else {
                         origin = Some(start);
-                        (session.emit)(if mode == RuntimeCaptureMode::Black {
-                            Event::Warning(if config.clocked {
-                                CLOCKED_MINIMIZED_WARNING
-                            } else {
-                                WINDOW_CAPTURE_MINIMIZED_WARNING
-                            })
-                        } else {
-                            Event::ClearWarning
-                        });
+                        (session.emit)(media_status(mode, config.clocked, session.visible_warning));
                     }
                 } else if Instant::now() >= deadline {
                     transition = Some(Transition::Failure(if ready {
@@ -512,6 +520,33 @@ fn wait_for_stop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minimized_status_replaces_the_visible_warning_until_restore() {
+        use RuntimeCaptureMode::{Black, Window};
+        let fallback = Some("previous recorder");
+        for clocked in [false, true] {
+            let minimized = if clocked {
+                CLOCKED_MINIMIZED_WARNING
+            } else {
+                WINDOW_CAPTURE_MINIMIZED_WARNING
+            };
+            for mode in [Window, Black, Window] {
+                let expected = if mode == Black {
+                    minimized
+                } else {
+                    "previous recorder"
+                };
+                assert!(
+                    matches!(media_status(mode, clocked, fallback), Event::Warning(text) if text == expected)
+                );
+            }
+        }
+        assert!(matches!(
+            media_status(Window, false, None),
+            Event::ClearWarning
+        ));
+    }
 
     #[test]
     fn source_clock_uses_one_60_fps_tick_after_the_input_time() {

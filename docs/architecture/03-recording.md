@@ -18,6 +18,27 @@ succeed before the command returns `output_path`, `width`, `height` and `elapsed
 The media clock excludes probing. Rust attaches an available [combat log watch](06-combat-log.md)
 at the media origin. The frontend can also bind the watch after startup.
 
+The worker selects and verifies the [window writer](04-video.md) before reserving storage.
+For an eligible saved request with an unavailable pin, the session keeps a visible-window
+warning. The [segment runner](../../src-tauri/src/recording/session/segment_runner.rs)
+emits one effective `recording-warning` after confirmed media: a minimized message on
+black, then the fallback again on restore. Without a fallback, visible media emits
+`recording-warning-cleared`. The status expires on cancellation, failure, stop or the
+next start. See the [player notice priority](08-playback.md).
+
+The webview supplies a fresh `sessionId` with each `start_recording`. For callers that
+supply it, Rust emits [recording-session](../../src-tauri/src/recording/session/events.rs)
+first, with `sessionId`, `kind` and a `message` for payload-bearing events. The original
+events and their payloads remain available. Once the webview receives scoped events, it
+ignores the unscoped status, save, finalization and stop copies. Storage cleanup still uses
+`storage-cleanup`.
+
+[RecordingContext](../../src/contexts/RecordingContext.tsx) accepts `warning`, `clearWarning`,
+`finalized` and `stopped` only for the current attempt. A stale finalization cannot authorize
+short-pull deletion. `saveWarning` can arrive after `stopped`, even across an automatic
+restart. It stays separate from live status and appears when idle, below `lastError` in
+priority. A new independent start clears it. See the [restart and cancellation tests](../../src/components/settings/Settings.test.ts).
+
 ## Recording priority over a GPU test
 
 The [test owner](../../src-tauri/src/recording/session/diagnostics/mod.rs) checks the same

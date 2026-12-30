@@ -23,9 +23,34 @@ the previous result. This short test does not measure game performance or live a
 
 ## Run or reset the trial
 
-In **Settings > Recording > Video**, check **Direct GPU capture (experimental)** and click **Save changes**. The checkbox is off by default. No settings migration is needed.
+In **Settings > Recording > Video**, check **Enhanced GPU recording (experimental)** and click **Save changes**. The checkbox is off by default. No settings migration is needed.
 
-When `FLOORPOV_WGC` is unset, FloorPoV uses the saved setting at the next manual or automatic recording start. If checked, FloorPoV requests Direct at the selected 30 or 60 fps for eligible windows. Otherwise it uses baseline capture. The checkbox does not enable Direct 2× or the clocked recorder.
+At the next manual or automatic start, the saved setting requests Direct for eligible
+windows on NVIDIA or AMD. With no trial overrides, a visible window on one verified
+NVIDIA GPU with SDR outputs also uses the clocked recorder with NVENC or Auto selecting
+NVENC. It samples at up to 120 fps for 30 fps output or 240 fps for 60 fps output.
+It keeps the saved audio choice, including off. AMD with AMF keeps the previous recorder
+and the selected input rate. The GPU test does not check the clocked recorder or 4×.
+
+The clocked recorder needs a verified copy of `ffmpeg.exe` in
+`%LOCALAPPDATA%\FloorPoV\recording-trial`. FloorPoV does not download it. If the file
+is missing, unreadable or fails verification, an otherwise eligible start keeps the
+previous recorder and Direct request at the saved rate. When visible recording starts,
+the player says “Enhanced recording is unavailable. Using the previous recorder.”
+The minimized warning takes priority until you restore the window. An unsupported
+configuration alone does not trigger this message.
+
+A Direct failure before media can retry standard capture with NVENC and keep 4× on the
+same eligible adapter. If Auto switches encoders, the saved option uses the previous
+recorder without 4×. FloorPoV never changes an explicit encoder or switches recorders
+after media starts.
+
+### Developer overrides
+
+Setting any of `FLOORPOV_RECORDER`, `FLOORPOV_WGC` or `FLOORPOV_WGC_4X`, even to an
+empty or invalid value, disables the checkbox’s automatic clocked and 4× selection.
+Only `FLOORPOV_WGC` overrides the saved Direct request. Remove all three variables to
+restore the full saved behavior.
 
 To test the clocked recorder separately, quit FloorPoV, including its tray process. From the repository root in Windows PowerShell, run:
 
@@ -36,7 +61,7 @@ $env:FLOORPOV_WGC = 'baseline'       # independently choose 'direct' or 'direct2
 bun run tauri dev
 ```
 
-`FLOORPOV_RECORDER=clocked` selects the new writer only for window capture. Other values, including an unset variable, use the default recorder. Display capture and normal file tools keep the bundled FFmpeg 8.1. The trial uses the separate `build/ffmpeg-clocked.json` pin. The download checks the archive and executable hashes. Each clocked start verifies the executable again and holds it open through publication. A missing or mismatched file blocks that start instead of silently switching recorders. The optional executable can stay in `%LOCALAPPDATA%\FloorPoV\recording-trial` or be removed while FloorPoV is closed.
+`FLOORPOV_RECORDER=clocked` selects the new writer only for window capture. With overrides present, other values or an unset recorder variable use the default recorder. Display capture and normal file tools keep the bundled FFmpeg 8.1. The trial uses the separate `build/ffmpeg-clocked.json` pin. The download checks the archive and executable hashes. Each clocked start verifies the executable again and holds it open through publication. A missing, unreadable or mismatched file blocks that explicit start instead of silently switching recorders. The optional executable can stay in `%LOCALAPPDATA%\FloorPoV\recording-trial` or be removed while FloorPoV is closed.
 
 For the optional higher sampling cap, also set `$env:FLOORPOV_WGC_4X = '1'` before
 launching. Use `direct` or `baseline` with the clocked writer and NVENC. Start with a
@@ -45,13 +70,13 @@ visible window on one verified NVIDIA GPU with SDR outputs. The cap rises to 120
 more distinct frames. `direct2x` excludes this option. Check `input_rate` and
 `output_rate` for each window segment. See [the synthetic results and short test](spikes/003-clocked-wgc.md).
 
-To reset both trials, clear **Direct GPU capture (experimental)** and click **Save changes**. If you set environment overrides, quit FloorPoV completely, then run this in the same PowerShell session before relaunching:
+To reset both trials, clear **Enhanced GPU recording (experimental)** and click **Save changes**. If you set environment overrides, quit FloorPoV completely, then run this in the same PowerShell session before relaunching:
 
 ```powershell
 Remove-Item Env:FLOORPOV_RECORDER, Env:FLOORPOV_WGC, Env:FLOORPOV_WGC_4X -ErrorAction SilentlyContinue
 ```
 
-To test a capture mode with the default writer, set only `FLOORPOV_WGC`. Any explicit value overrides the checkbox, even an empty or invalid value. Removing `FLOORPOV_WGC` restores the saved preference.
+To test a capture mode with the default writer, set only `FLOORPOV_WGC`. The table shows transport and input caps without clocked 4×.
 
 | `FLOORPOV_WGC` | Eligible window input | Saved rate |
 | --- | --- | --- |

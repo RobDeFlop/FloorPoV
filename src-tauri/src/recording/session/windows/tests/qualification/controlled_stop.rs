@@ -194,7 +194,7 @@ fn inject_fault(root: &Path, failure: Fault) {
         move |event| match event {
             Event::Finalized(_) => events.send("published").unwrap(),
             Event::Warning(CLOCKED_MINIMIZED_WARNING) => events.send("minimized").unwrap(),
-            Event::Warning(_) => events.send("warning").unwrap(),
+            Event::Warning(_) | Event::SaveWarning(_) => events.send("warning").unwrap(),
             Event::Stopped => events.send("stopped").unwrap(),
             _ => {}
         },

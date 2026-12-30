@@ -91,6 +91,7 @@ pub async fn start_recording(
     settings: crate::settings::RecordingSettings,
     output_folder: String,
     max_storage_bytes: u64,
+    session_id: Option<String>,
 ) -> Result<model::RecordingStartedPayload, String> {
     session::start_windows_recording(
         app_handle,
@@ -98,6 +99,7 @@ pub async fn start_recording(
         settings,
         output_folder,
         max_storage_bytes,
+        session_id,
     )
     .await
 }

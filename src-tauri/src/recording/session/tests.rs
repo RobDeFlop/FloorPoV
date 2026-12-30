@@ -229,7 +229,7 @@ fn revocation_keeps_the_prepared_segment_and_warns_instead_of_reporting_full_suc
         Script::Revoke,
         PathBuf::new(),
         move |event| match event {
-            Event::Warning(message) => tx.send(message.to_owned()).unwrap(),
+            Event::SaveWarning(message) => tx.send(message.to_owned()).unwrap(),
             Event::Finalized(_) => panic!("revoked session was reported complete"),
             _ => {}
         },

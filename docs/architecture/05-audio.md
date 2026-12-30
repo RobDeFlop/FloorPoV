@@ -34,7 +34,11 @@ stream and one AAC track at 192 kb/s. Without audio it uses `-an`.
 
 The opt-in [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs)
 keeps a separate AAC stream across window and black segments. It aligns both tracks to
-the same stop time. Interrupted sessions can leave untrimmed tracks in the workspace.
+the same stop time. Before media, `finish_attempt` disconnects the pending video origin
+and joins the preroll worker before probing a replacement writer. A failed join blocks
+that retry. The previous recorder reopens the same source, not a second simultaneous
+capture. The five-second audio wait does not extend to replacement probing. Interrupted
+sessions can leave untrimmed tracks in the workspace.
 The [clocked fixture](../../src-tauri/src/recording/session/windows/tests/qualification/clocked_window.rs)
 checks decoded 48 kHz sample intervals without filling silence and compares each generated
 pulse to its expected in-recording length, including on black. This is separate from the

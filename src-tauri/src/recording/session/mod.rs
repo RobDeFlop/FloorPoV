@@ -80,11 +80,17 @@ trait Recorder: Send + 'static {
         stop: &Stop,
     ) -> Result<Ready<Self::Plan>, StartError>;
     fn record(&self, plan: &mut Self::Plan, session: &mut Session) -> Result<(), String>;
+    fn publication_tool(_plan: &Self::Plan) -> Option<&Path> {
+        None
+    }
 }
 
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", content = "message", rename_all = "camelCase")]
 enum Event<'a> {
     Cleanup(crate::settings::CleanupResult),
     Warning(&'a str),
+    SaveWarning(&'a str),
     ClearWarning,
     Finalized(&'a str),
     Stopped,
@@ -105,6 +111,7 @@ struct Session {
     durations: Vec<Duration>,
     retain_parts: bool,
     audio_start: Option<AudioStart>,
+    visible_warning: Option<&'static str>,
 }
 
 impl Session {
@@ -244,7 +251,7 @@ impl Session {
             return Err(RecordingSaveError::Video(reason));
         }
         let joined_all_parts = segments::publish_segments(
-            file_tool,
+            R::publication_tool(&plan).unwrap_or(file_tool),
             &self.workspace,
             &self.paths,
             &self.durations,
@@ -314,6 +321,7 @@ async fn start<R: Recorder>(
             durations: Vec::new(),
             retain_parts: false,
             audio_start: None,
+            visible_warning: None,
         };
         let save = session.run(recorder, request, &file_tool);
         let mut gate = state.blocking_write();
@@ -345,7 +353,7 @@ async fn start<R: Recorder>(
                     RecordingSaveError::Metadata(_) => "The recording was saved, but some combat markers may be missing.",
                 };
                 tracing::error!(message, "Recording finalization incomplete");
-                (session.emit)(Event::Warning(message));
+                (session.emit)(Event::SaveWarning(message));
             }
         }
         completion.send_replace(Some(if !was_recording && session.paths.is_empty() {

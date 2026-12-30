@@ -2,6 +2,7 @@
 mod clocked;
 #[cfg(test)]
 mod tests;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -30,6 +31,8 @@ struct WindowsRecorder {
     settings: RecordingSettings,
     requested: Transport,
     clocked: bool,
+    sampling_override: Option<String>,
+    enhanced_binary: Option<Result<PathBuf, String>>,
     #[cfg(test)]
     fault: clocked::Injection,
 }
@@ -38,12 +41,21 @@ fn clocked_enabled(value: Option<&str>, source: &Source<Selection>) -> bool {
     value == Some("clocked") && matches!(source, Source::Window(_))
 }
 
+fn saved_enhancement(
+    enabled: bool,
+    source: &Source<Selection>,
+    overrides: [Option<&OsStr>; 3],
+) -> bool {
+    enabled && matches!(source, Source::Window(_)) && overrides.iter().all(Option::is_none)
+}
+
 pub(in crate::recording) async fn start_windows_recording(
     app: AppHandle,
     state: SharedRecordingState,
     settings: RecordingSettings,
     folder: String,
     max_bytes: u64,
+    session_id: Option<String>,
 ) -> StartResult {
     let source = match settings.capture_source.as_str() {
         "monitor" => Source::Display,
@@ -69,7 +81,16 @@ pub(in crate::recording) async fn start_windows_recording(
         (true, "wow") => Audio::Game,
         _ => return Err("Choose an audio source in Settings.".into()),
     };
-    let clocked = clocked_enabled(std::env::var("FLOORPOV_RECORDER").ok().as_deref(), &source);
+    let writer = std::env::var_os("FLOORPOV_RECORDER");
+    let transport = std::env::var_os("FLOORPOV_WGC");
+    let sampling = std::env::var_os("FLOORPOV_WGC_4X");
+    let clocked = clocked_enabled(writer.as_deref().and_then(OsStr::to_str), &source);
+    let enhanced_binary = saved_enhancement(
+        settings.enable_direct_gpu_capture,
+        &source,
+        [writer.as_deref(), transport.as_deref(), sampling.as_deref()],
+    )
+    .then(|| ffmpeg::clocked_binary_path(&app));
     let binary = if clocked {
         ffmpeg::clocked_binary_path(&app)?
     } else {
@@ -84,27 +105,33 @@ pub(in crate::recording) async fn start_windows_recording(
         max_bytes,
         unattended: settings.unattended,
     };
-    let requested = Transport::requested(
-        std::env::var_os("FLOORPOV_WGC").as_deref(),
-        settings.enable_direct_gpu_capture,
-    );
+    let requested = Transport::requested(transport.as_deref(), settings.enable_direct_gpu_capture);
     let recorder = WindowsRecorder {
         binary: binary.clone(),
         settings,
         requested,
         clocked,
+        sampling_override: sampling.and_then(|value| value.into_string().ok()),
+        enhanced_binary,
         #[cfg(test)]
         fault: Default::default(),
     };
     let emitter = app.clone();
-    let result = start(state, request, recorder, binary, move |event| match event {
-        Event::Warning(message) => events::emit_recording_warning(&emitter, message),
-        Event::ClearWarning => events::emit_recording_warning_cleared(&emitter),
-        Event::Finalized(path) => events::emit_recording_finalized(&emitter, path),
-        Event::Stopped => events::emit_recording_stopped(&emitter),
-        Event::Cleanup(cleanup) => {
-            if let Err(error) = emitter.emit("storage-cleanup", cleanup) {
-                tracing::warn!(%error, "Could not report storage cleanup");
+    let result = start(state, request, recorder, binary, move |event| {
+        if let Some(id) = &session_id {
+            events::emit_session_event(&emitter, id, &event);
+        }
+        match event {
+            Event::Warning(message) | Event::SaveWarning(message) => {
+                events::emit_recording_warning(&emitter, message)
+            }
+            Event::ClearWarning => events::emit_recording_warning_cleared(&emitter),
+            Event::Finalized(path) => events::emit_recording_finalized(&emitter, path),
+            Event::Stopped => events::emit_recording_stopped(&emitter),
+            Event::Cleanup(cleanup) => {
+                if let Err(error) = emitter.emit("storage-cleanup", cleanup) {
+                    tracing::warn!(%error, "Could not report storage cleanup");
+                }
             }
         }
     })
@@ -124,9 +151,86 @@ fn wgc_4x_enabled(
     value == Some("1") && clocked && requested != Transport::Direct2x && eligible_nvidia
 }
 
+const RECORDER_FALLBACK: &str = "Enhanced recording is unavailable. Using the previous recorder.";
+
+// Source selection and preflight still count against startup. Only hashing the local
+// executable is outside the budget, even if it fails and we keep the bundled writer.
+fn verify_pin(
+    deadline: &mut Instant,
+    now: impl Fn() -> Instant,
+    verify: impl FnOnce() -> Result<std::fs::File, String>,
+) -> Result<std::fs::File, String> {
+    let started = now();
+    let result = verify();
+    *deadline += now().duration_since(started);
+    result
+}
+
+enum Writer {
+    Previous,
+    PinUnavailable,
+    Clocked {
+        binary: PathBuf,
+        _lock: std::fs::File,
+        enhanced: bool,
+    },
+}
+
+impl Writer {
+    fn select(
+        recorder: &WindowsRecorder,
+        transport: Transport,
+        encoder: &str,
+        rate: u32,
+        verify: impl FnOnce(&Path) -> Result<std::fs::File, String>,
+    ) -> Result<Self, String> {
+        if recorder.clocked {
+            return Ok(Self::Clocked {
+                binary: recorder.binary.clone(),
+                _lock: verify(&recorder.binary)?,
+                enhanced: false,
+            });
+        }
+        // Effective Direct already requires a visible window on one verified SDR adapter.
+        let Some(pin) = &recorder.enhanced_binary else {
+            return Ok(Self::Previous);
+        };
+        if transport != Transport::Direct || encoder != "h264_nvenc" || !matches!(rate, 30 | 60) {
+            return Ok(Self::Previous);
+        }
+        match pin.clone().and_then(|binary| {
+            Ok(Self::Clocked {
+                _lock: verify(&binary)?,
+                binary,
+                enhanced: true,
+            })
+        }) {
+            Ok(writer) => Ok(writer),
+            Err(error) => {
+                tracing::warn!(%error, "Enhanced recorder unavailable before media start");
+                Ok(Self::PinUnavailable)
+            }
+        }
+    }
+
+    fn clocked_binary(&self) -> Option<&Path> {
+        match self {
+            Self::Clocked { binary, .. } => Some(binary),
+            _ => None,
+        }
+    }
+
+    fn enhanced(&self) -> bool {
+        matches!(self, Self::Clocked { enhanced: true, .. })
+    }
+
+    fn visible_warning(&self) -> Option<&'static str> {
+        matches!(self, Self::PinUnavailable).then_some(RECORDER_FALLBACK)
+    }
+}
+
 struct Plan {
-    _binary_lock: Option<std::fs::File>,
-    clocked: bool,
+    writer: Writer,
     wgc_4x: bool,
     input: CaptureInput,
     mode: RuntimeCaptureMode,
@@ -145,9 +249,9 @@ struct Plan {
 impl Plan {
     fn config<'a>(&'a self, recorder: &'a WindowsRecorder, path: &'a Path) -> SegmentConfig<'a> {
         SegmentConfig {
-            ffmpeg_binary_path: &recorder.binary,
+            ffmpeg_binary_path: self.writer.clocked_binary().unwrap_or(&recorder.binary),
             runtime_capture_mode: self.mode,
-            clocked: self.clocked,
+            clocked: self.writer.clocked_binary().is_some(),
             wgc_4x: self.wgc_4x,
             output_path: path,
             video_quality: &self.quality,
@@ -165,12 +269,18 @@ impl Plan {
     fn retry(&mut self, failure: Failure) -> Result<(), String> {
         probe::invalidate();
         if (failure == Failure::Device && self.transport != Transport::Baseline)
-            || (failure == Failure::Encoder && self.transport == Transport::Direct && !self.clocked)
+            || (failure == Failure::Encoder
+                && self.transport == Transport::Direct
+                && (self.writer.clocked_binary().is_none() || self.writer.enhanced()))
         {
             self.transport = Transport::Baseline;
         } else if matches!(failure, Failure::Encoder | Failure::Size | Failure::Device)
             && self.encoders.len() > 1
         {
+            if self.writer.enhanced() {
+                self.writer = Writer::Previous;
+                self.wgc_4x = false;
+            }
             self.encoders.remove(0);
             self.transport = Transport::Baseline;
         } else {
@@ -181,10 +291,32 @@ impl Plan {
     }
 
     fn verify(&mut self, recorder: &WindowsRecorder, stop: &Stop) -> Result<(), String> {
+        self.verify_candidates(recorder, stop, false)
+    }
+
+    fn verify_clocked_candidates(
+        &mut self,
+        recorder: &WindowsRecorder,
+        stop: &Stop,
+    ) -> Result<(), String> {
+        self.verify_candidates(recorder, stop, true)
+    }
+
+    fn verify_candidates(
+        &mut self,
+        recorder: &WindowsRecorder,
+        stop: &Stop,
+        clocked_only: bool,
+    ) -> Result<(), String> {
+        // A live preroll must be joined by record_clocked before even checking the
+        // replacement cache. A probe retry can also cross this boundary below.
+        if clocked_only && self.writer.clocked_binary().is_none() {
+            return Ok(());
+        }
         let auto = recorder.settings.video_encoder_preference == "auto";
         // A recent Auto winner avoids repeatedly probing absent hardware on consecutive pulls.
         for (index, encoder) in self.encoders.iter().enumerate() {
-            if index > 0 && self.transport != Transport::Baseline {
+            if index > 0 && (self.transport != Transport::Baseline || self.writer.enhanced()) {
                 break;
             }
             let mut candidate = self.config(recorder, Path::new(""));
@@ -211,7 +343,12 @@ impl Plan {
                 let config = self.config(recorder, &path);
                 match probe::verify(&config, self.adapter.as_ref(), auto, stop, self.deadline) {
                     Ok(()) => return Ok(()),
-                    Err(failure) => self.retry(failure)?,
+                    Err(failure) => {
+                        self.retry(failure)?;
+                        if clocked_only && self.writer.clocked_binary().is_none() {
+                            return Ok(());
+                        }
+                    }
                 }
             }
             Err(Failure::Encoder.message(self.width, self.height))
@@ -235,14 +372,7 @@ impl Recorder for WindowsRecorder {
         if cancelled(stop) {
             return Err(StartError::Cancelled);
         }
-        let binary_lock = self
-            .clocked
-            .then(|| ffmpeg::verify_clocked_binary(&self.binary))
-            .transpose()?;
-        let deadline = Instant::now() + Duration::from_secs(15);
-        if cancelled(stop) {
-            return Err(StartError::Cancelled);
-        }
+        let mut deadline = Instant::now() + Duration::from_secs(15);
         let input = match &request.source {
             Source::Display => CaptureInput::Monitor,
             Source::Window(None) => return Err(StartError::ActionRequired),
@@ -317,18 +447,26 @@ impl Recorder for WindowsRecorder {
             (self.requested, "eligible")
         };
         tracing::info!(requested = ?self.requested, ?transport, reason, adapter = adapter.as_ref().map_or("unknown-or-hybrid", Adapter::class), width, height, rate, "Window capture eligibility");
+        let writer = Writer::select(self, transport, encoders[0], rate, |path| {
+            verify_pin(&mut deadline, Instant::now, || {
+                ffmpeg::verify_clocked_binary(path)
+            })
+        })?;
+        if cancelled(stop) {
+            return Err(StartError::Cancelled);
+        }
         let mut plan = Plan {
-            _binary_lock: binary_lock,
-            clocked: self.clocked,
-            wgc_4x: wgc_4x_enabled(
-                std::env::var("FLOORPOV_WGC_4X").ok().as_deref(),
-                self.clocked,
-                self.requested,
-                eligible
-                    && adapter
-                        .as_ref()
-                        .is_some_and(|device| device.vendor == 0x10de),
-            ),
+            wgc_4x: writer.enhanced()
+                || wgc_4x_enabled(
+                    self.sampling_override.as_deref(),
+                    self.clocked,
+                    self.requested,
+                    eligible
+                        && adapter
+                            .as_ref()
+                            .is_some_and(|device| device.vendor == 0x10de),
+                ),
+            writer,
             input,
             mode,
             adapter,
@@ -357,24 +495,40 @@ impl Recorder for WindowsRecorder {
         })
     }
 
+    fn publication_tool(plan: &Plan) -> Option<&Path> {
+        plan.writer.clocked_binary()
+    }
+
     fn record(&self, plan: &mut Plan, session: &mut Session) -> Result<(), String> {
-        if self.clocked {
+        if let Some(binary) = plan.writer.clocked_binary() {
             tracing::info!("Using the clocked window recorder");
-            return self.record_clocked(plan, session);
+            return self.record_clocked(binary.to_owned(), plan, session);
         }
+        self.record_previous(plan, session, 0)
+    }
+}
+
+impl WindowsRecorder {
+    fn record_previous(
+        &self,
+        plan: &mut Plan,
+        session: &mut Session,
+        index: usize,
+    ) -> Result<(), String> {
+        session.visible_warning = plan.writer.visible_warning();
         let mut drain = None;
-        let result = self.record_segments(plan, session, &mut drain);
+        let result = self.record_segments(plan, session, &mut drain, index);
         if drain.is_some_and(|window| (window.finish)().is_none()) {
             return Err("The window writer did not finish cleanly.".into());
         }
         result
     }
-}
 
-impl WindowsRecorder {
-    /// A device change is retryable only before committing to a stream format.
+    /// The caller verifies a changed plan after accounting for any active preroll.
     fn recheck_device(&self, plan: &mut Plan, session: &Session) -> Result<bool, String> {
-        let changed = plan.encoders[0] != "libx264" && plan.adapter != single_adapter();
+        let hardware = plan.encoders[0] != "libx264";
+        let adapter = if hardware { single_adapter() } else { None };
+        let changed = hardware && plan.adapter != adapter;
         let ineligible = plan.transport != Transport::Baseline
             && plan.mode == RuntimeCaptureMode::Window
             && !plan
@@ -392,6 +546,13 @@ impl WindowsRecorder {
                     .is_some_and(|adapter| adapter.direct_eligible(&plan.input)))
         {
             plan.wgc_4x = false;
+            if plan.writer.enhanced() && session.started.is_some() {
+                probe::invalidate();
+                plan.writer = Writer::Previous;
+                plan.transport = Transport::Baseline;
+                plan.adapter = adapter;
+                return Ok(true);
+            }
         }
         if !changed && !ineligible {
             return Ok(false);
@@ -403,8 +564,7 @@ impl WindowsRecorder {
         if plan.transport != Transport::Baseline {
             plan.retry(Failure::Device)?;
         }
-        plan.adapter = single_adapter();
-        plan.verify(self, &session.stop)?;
+        plan.adapter = adapter;
         Ok(true)
     }
 
@@ -413,8 +573,8 @@ impl WindowsRecorder {
         plan: &mut Plan,
         session: &mut Session,
         drain: &mut Option<WindowDrain>,
+        mut index: usize,
     ) -> Result<(), String> {
-        let mut index = 0;
         let mut interrupted = false;
         while !session.stopping() {
             let starting = session.started.is_some();
@@ -443,6 +603,7 @@ impl WindowsRecorder {
                     .is_some_and(|window| (window.finish)().is_none());
             }
             if self.recheck_device(plan, session)? {
+                plan.verify(self, &session.stop)?;
                 continue;
             }
             if session.stopping() {

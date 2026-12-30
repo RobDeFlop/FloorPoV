@@ -42,15 +42,38 @@ interface RecordingContextType {
   stopRecording: () => Promise<void>;
 }
 
+interface RecordingAttempt {
+  id: string;
+  cancelled: boolean;
+  mode: AutoTriggerMode | null;
+}
+
+type RecordingSessionEvent = { sessionId: string } & (
+  | { kind: "warning" | "saveWarning" | "finalized"; message: string }
+  | { kind: "clearWarning" | "stopped" }
+  | { kind: "cleanup"; message: CleanupResult }
+);
+
+// Older recorders sent both save errors and transient statuses as untagged strings.
+const LEGACY_PLAYER_STATUSES = new Set([
+  "Enhanced recording is unavailable. Using the previous recorder.",
+  "Recording black video while the window is minimized.",
+  "Recording black video while the window is minimized. Restore it before stopping to avoid a partial save.",
+]);
+
 const RecordingContext = createContext<RecordingContextType | undefined>(undefined);
 
 export function RecordingProvider({ children }: { children: ReactNode }) {
   const [isRecording, setIsRecording] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
-  const pendingStart = useRef<{ cancelled: boolean; mode: AutoTriggerMode | null } | null>(null);
+  const pendingStart = useRef<RecordingAttempt | null>(null);
+  const session = useRef<RecordingAttempt | null>(null);
+  const scopedEvents = useRef(false);
+  const stopWaiters = useRef<Partial<Record<"stopped" | "finalized", () => void>>>({});
   const [lastError, setLastError] = useState<string | null>(null);
-  const [recordingWarning, setRecordingWarning] = useState<string | null>(null);
+  const [playerStatus, setPlayerStatus] = useState<string | null>(null);
+  const [saveWarning, setSaveWarning] = useState<string | null>(null);
   const [captureWidth, setCaptureWidth] = useState(0);
   const [captureHeight, setCaptureHeight] = useState(0);
   const [recordingPath, setRecordingPath] = useState<string | null>(null);
@@ -155,40 +178,14 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     return true;
   }, [settings.enableAutoRecording, settings.wowFolder]);
 
-  const waitForEvent = async (eventName: string, timeoutMs: number): Promise<boolean> => {
+  const waitForEvent = (kind: "stopped" | "finalized"): Promise<boolean> => {
+    const waiters = stopWaiters.current;
     return new Promise((resolve) => {
-      let settled = false;
-      let disposeListener: (() => void) | null = null;
-
-      const finish = (receivedEvent: boolean) => {
-        if (settled) {
-          return;
-        }
-
-        settled = true;
-        clearTimeout(timeoutId);
-
-        if (disposeListener) {
-          disposeListener();
-        }
-
-        resolve(receivedEvent);
+      const timeout = window.setTimeout(() => resolve(false), RECORDING_EVENT_TIMEOUT_MS);
+      waiters[kind] = () => {
+        window.clearTimeout(timeout);
+        resolve(true);
       };
-
-      const timeoutId = window.setTimeout(() => {
-        finish(false);
-      }, timeoutMs);
-
-      listen(eventName, () => {
-        finish(true);
-      }).then((unlisten) => {
-        if (settled) {
-          unlisten();
-          return;
-        }
-
-        disposeListener = unlisten;
-      });
     });
   };
 
@@ -257,8 +254,11 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   }, [isRecording, settings]);
 
   useEffect(() => {
-    const unlistenRecordingStopped = listen("recording-stopped", () => {
+    const stopped = () => {
+      stopWaiters.current.stopped?.();
+      session.current = null;
       clearPendingAutoStop();
+      setPlayerStatus(null);
       setIsFinalizing(false);
       setIsRecording(false);
       isRecordingRef.current = false;
@@ -266,14 +266,46 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       setRecordingOrigin(null);
       setActiveAutoTriggerMode(null);
       if (pendingStart.current) pendingStart.current.cancelled = true;
+    };
+
+    const status = (message: string | null) => {
+      const current = session.current;
+      if (!current || current.cancelled) return;
+      if (pendingStart.current || (isRecordingRef.current && !operationInFlightRef.current)) {
+        setPlayerStatus(message);
+      }
+    };
+
+    const unlistenSession = listen<RecordingSessionEvent>("recording-session", ({ payload }) => {
+      // Rust sends this before its legacy copy. Keep ignoring those copies across restarts.
+      scopedEvents.current = true;
+      if (payload.kind === "saveWarning") {
+        // Publication can report an error after stopped has already started the next pull.
+        setSaveWarning(payload.message);
+        return;
+      }
+      if (payload.sessionId !== session.current?.id) return;
+      switch (payload.kind) {
+        case "warning": status(payload.message); break;
+        case "clearWarning": status(null); break;
+        case "finalized": stopWaiters.current.finalized?.(); break;
+        case "stopped": stopped(); break;
+      }
     });
 
-    const unlistenRecordingWarning = listen<string>("recording-warning", (event) => {
-      setRecordingWarning(event.payload);
+    const unlistenRecordingStopped = listen("recording-stopped", () => {
+      if (!scopedEvents.current) stopped();
     });
-
+    const unlistenRecordingFinalized = listen("recording-finalized", () => {
+      if (!scopedEvents.current && session.current) stopWaiters.current.finalized?.();
+    });
+    const unlistenRecordingWarning = listen<string>("recording-warning", ({ payload }) => {
+      if (scopedEvents.current) return;
+      if (LEGACY_PLAYER_STATUSES.has(payload)) status(payload);
+      else setSaveWarning(payload);
+    });
     const unlistenRecordingWarningCleared = listen("recording-warning-cleared", () => {
-      setRecordingWarning(null);
+      if (!scopedEvents.current) status(null);
     });
 
     const unlistenCleanup = listen<CleanupResult>("storage-cleanup", (event) => {
@@ -358,6 +390,8 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     });
 
     return () => {
+      unlistenSession.then((unsubscribe) => unsubscribe());
+      unlistenRecordingFinalized.then((unsubscribe) => unsubscribe());
       unlistenRecordingStopped.then((unsubscribe) => unsubscribe());
       unlistenRecordingWarning.then((unsubscribe) => unsubscribe());
       unlistenRecordingWarningCleared.then((unsubscribe) => unsubscribe());
@@ -403,17 +437,24 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const startRecordingInternal = useCallback(
-    async (origin: RecordingOrigin, autoTriggerMode: AutoTriggerMode | null = null) => {
+    async (
+      origin: RecordingOrigin,
+      autoTriggerMode: AutoTriggerMode | null = null,
+      queuedRestart = false,
+    ) => {
       if (operationInFlightRef.current || isRecordingRef.current) {
         return;
       }
 
+      const attempt = { id: crypto.randomUUID(), cancelled: false, mode: autoTriggerMode };
       operationInFlightRef.current = true;
-      const attempt = { cancelled: false, mode: autoTriggerMode };
+      session.current = attempt;
       pendingStart.current = attempt;
       setIsStarting(true);
       setLastError(null);
-      setRecordingWarning(null);
+      setPlayerStatus(null);
+      // A queued restart can run on either side of the previous save warning.
+      if (!queuedRestart) setSaveWarning(null);
       let recordingStarted = false;
 
       try {
@@ -435,6 +476,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         };
 
         const result = await invoke<RecordingStartedPayload>("start_recording", {
+          sessionId: attempt.id,
           settings: recordingSettings,
           outputFolder: settings.outputFolder,
           maxStorageBytes: settings.maxStorageGB * 1024 * 1024 * 1024,
@@ -474,11 +516,15 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
           setRecordingOrigin(null);
           setActiveAutoTriggerMode(null);
         }
-        setRecordingWarning(null);
+        session.current = null;
+        setPlayerStatus(null);
         console.error("Failed to start recording:", error);
         setLastError(getErrorMessage(error));
         if (origin === "manual") throw error;
       } finally {
+        if (attempt.cancelled) {
+          setPlayerStatus(null);
+        }
         pendingStart.current = null;
         setIsStarting(false);
         operationInFlightRef.current = false;
@@ -512,7 +558,9 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         clearPendingAutoStop();
         try {
           await invoke("stop_recording");
+          if (session.current === attempt) setPlayerStatus(null);
         } catch (error) {
+          if (session.current !== attempt) return;
           attempt.cancelled = false;
           setLastError(getErrorMessage(error));
         }
@@ -550,10 +598,12 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        const waitForFinalize = waitForEvent("recording-finalized", RECORDING_EVENT_TIMEOUT_MS);
-        const waitForStopped = waitForEvent("recording-stopped", RECORDING_EVENT_TIMEOUT_MS);
+        stopWaiters.current = {};
+        const waitForFinalize = waitForEvent("finalized");
+        const waitForStopped = waitForEvent("stopped");
 
         await invoke("stop_recording");
+        setPlayerStatus(null);
 
         const finalizedReceived = await Promise.race([
           waitForFinalize,
@@ -602,13 +652,14 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         setLastError(getErrorMessage(error));
         throw error;
       } finally {
+        stopWaiters.current = {};
         operationInFlightRef.current = false;
       }
 
       const queuedAutoStartMode = pendingAutoStartModeRef.current;
       pendingAutoStartModeRef.current = null;
       if (queuedAutoStartMode && settings.enableAutoRecording && !isRecordingRef.current) {
-        void startRecordingInternal("auto", queuedAutoStartMode);
+        void startRecordingInternal("auto", queuedAutoStartMode, true);
       }
     },
     [
@@ -755,7 +806,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         isStarting,
         isFinalizing,
         lastError,
-        recordingWarning,
+        recordingWarning: isRecording ? playerStatus : isStarting ? null : saveWarning,
         captureWidth,
         captureHeight,
         recordingPath,

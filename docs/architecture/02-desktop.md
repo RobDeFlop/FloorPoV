@@ -29,9 +29,14 @@ A retry can therefore matter even with the same path. See
 [save tests](../../src/services/save-recording-settings.test.ts) and
 [hotkey replacement tests](../../src-tauri/src/hotkey.rs).
 
+[Enhanced GPU recording](../design/specs/enhanced-gpu-recording.md) keeps the saved
+`enableDirectGpuCapture` boolean. Missing means off. A saved true applies to the next
+manual or automatic start, not the current draft. The [video policy](04-video.md)
+selects the transport, recorder and input cap without changing the saved frame rate.
+
 [Test GPU capture](../../src/components/settings/GpuCaptureDiagnostics.tsx) snapshots the draft
 encoder preference, quality and rate. It does not save settings or consult the selected
-source. It works with Direct off. Collapsing Recording cancels pending work but keeps the
+source. It works with the checkbox off. Collapsing Recording cancels pending work but keeps the
 last completed result. Opening the leave dialog does not end a test. Starting another test
 or leaving Settings releases the previous report by handle, including late replies.
 The visit ends when the exit transition starts, even on a fast return. Only an admission

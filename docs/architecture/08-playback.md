@@ -32,6 +32,12 @@ video supplies the clock and each seek clamps to the individual duration. The re
 tolerance is 250 ms, separate from metadata rebasing. Dual seek keeps independent
 timelines instead of correcting one player against the other.
 
+During recording, [VideoPlayer](../../src/components/playback/VideoPlayer.tsx) renders only
+one upper notice: fullscreen error, screenshot error, [live status](03-recording.md), then
+screenshot success, in that order. A covered error remains dismissible once revealed.
+Success still expires after three seconds. A source change invalidates pending screenshot
+replies. Outside recording, playback keeps its own notices. See the [mounted player tests](../../src/components/playback/VideoPlayer.test.ts).
+
 ## Outputs
 
 - [Notes](../../src/utils/recording-notes.ts) use recording metadata. The

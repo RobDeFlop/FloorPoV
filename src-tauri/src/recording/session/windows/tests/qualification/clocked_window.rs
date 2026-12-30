@@ -194,17 +194,17 @@ fn read_paint(frame: &[u8; 1600]) -> (usize, usize, bool) {
 fn resize_grid_uses_the_green_margin_not_the_expected_generation() {
     for pitch in [4, 5] {
         let mut frame = [0; 1600];
-        for row in frame.chunks_exact_mut(80).take(8) {
+        for row in frame.as_chunks_mut::<80>().0.iter_mut().take(8) {
             row[14 * pitch..16 * pitch].fill(95);
             row[0..2 * pitch].fill(255);
             row[3 * pitch..4 * pitch].fill(255);
         }
-        for row in frame.chunks_exact_mut(80).skip(11) {
+        for row in frame.as_chunks_mut::<80>().0.iter_mut().skip(11) {
             row[12 * pitch..13 * pitch].fill(255);
         }
         frame[12 * 80 + 2] = 193;
         assert_eq!(read_paint(&frame), (2, 2 << 11, true));
-        for row in frame.chunks_exact_mut(80).take(8) {
+        for row in frame.as_chunks_mut::<80>().0.iter_mut().take(8) {
             row[56..60].fill(if pitch == 4 { 255 } else { 95 });
         }
         assert!(std::panic::catch_unwind(|| read_paint(&frame)).is_err());
@@ -232,10 +232,10 @@ fn resize_rejects_a_frozen_paint_even_in_the_current_generation() {
     {
         let mut frame = [0; 1600];
         if let Some(stamp) = stamp {
-            for row in frame.chunks_exact_mut(80).take(8) {
+            for row in frame.as_chunks_mut::<80>().0.iter_mut().take(8) {
                 row[..10].fill(255);
             }
-            for row in frame.chunks_exact_mut(80).skip(11) {
+            for row in frame.as_chunks_mut::<80>().0.iter_mut().skip(11) {
                 for bit in 0..16 {
                     if stamp & (1 << bit) != 0 {
                         row[bit * 5..bit * 5 + 5].fill(255);

@@ -1,4 +1,5 @@
 //! Opt-in window recorder. One monotonic cutoff controls continuous audio and paced black video.
+use super::super::AudioStart;
 use super::*;
 use crate::recording::{mp4, packets};
 use std::io::Write;
@@ -194,9 +195,20 @@ fn continuous_audio(
                 .map_err(|_| "No PCM arrived before recording")?;
             let start = clock_rx.recv().map_err(|_| "Missing audio clock")?;
             ready.send(()).map_err(|_| "Recording cancelled")?;
-            let origin = origin_rx
-                .recv_timeout(Duration::from_secs(5))
-                .map_err(|_| "Video clock unavailable for audio preroll")?;
+            let origin = match origin_rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(origin) => origin,
+                // A pre-media retry can release preroll without opening an AAC writer.
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    drop(stop_capture);
+                    drop(rx);
+                    return capture
+                        .join()
+                        .map_err(|_| "Audio capture stopped unexpectedly")?;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err("Video clock unavailable for audio preroll".into());
+                }
+            };
             if capture.is_finished() || origin < start {
                 return Err("The audio source was unavailable at video startup.".into());
             }
@@ -281,19 +293,44 @@ fn continuous_audio(
     Ok(worker)
 }
 
+enum ClockedVideo {
+    Complete(u64),
+    RetryPrevious { next_segment: usize },
+}
+
+fn finish_attempt(
+    start: &mut Option<AudioStart>,
+    worker: Option<JoinHandle<Result<(), String>>>,
+    video: Result<ClockedVideo, String>,
+    verify_previous: impl FnOnce() -> Result<(), String>,
+) -> Result<ClockedVideo, String> {
+    // Disconnect before joining: a pre-media retry has no video origin to send.
+    drop(start.take());
+    let sound = worker
+        .map(join)
+        .transpose()
+        .inspect_err(|reason| tracing::error!(%reason, "Continuous audio failed"));
+    let video = video?;
+    sound?;
+    if matches!(video, ClockedVideo::RetryPrevious { .. }) {
+        verify_previous()?;
+    }
+    Ok(video)
+}
+
 impl WindowsRecorder {
     pub(super) fn record_clocked(
         &self,
+        binary: PathBuf,
         plan: &mut Plan,
         session: &mut Session,
     ) -> Result<(), String> {
         let audio_path = session.workspace.join("continuous.m4a");
-        let audio = plan
-            .audio
-            .take()
+        let source = plan.audio.take();
+        let audio = source
             .map(|source| {
                 continuous_audio(
-                    self.binary.clone(),
+                    binary.clone(),
                     audio_path.clone(),
                     session,
                     source,
@@ -305,14 +342,10 @@ impl WindowsRecorder {
         let with_audio = audio.is_some();
         let mut parts = Vec::new();
         let result = self.clocked_video(plan, session, &mut parts);
-        session.state.blocking_write().is_stopping = true;
-        // A cancelled or failed start must wake the worker waiting for the first frame.
-        drop(session.audio_start.take());
-        let sound = audio
-            .map(join)
-            .transpose()
-            .inspect_err(|reason| tracing::error!(%reason, "Continuous audio failed"));
-        let recorded = result.inspect_err(|reason| {
+        if !matches!(result, Ok(ClockedVideo::RetryPrevious { .. })) {
+            session.state.blocking_write().is_stopping = true;
+        }
+        let result = result.inspect_err(|reason| {
             tracing::error!(%reason, "Clocked video interrupted");
             // Silent clips can use normal partial publication. Never publish silent
             // footage as recovery for a session that requested audio.
@@ -321,8 +354,17 @@ impl WindowsRecorder {
                     session.finished_segment(part.clone(), Duration::ZERO);
                 }
             }
+        });
+        let attempt = finish_attempt(&mut session.audio_start, audio, result, || {
+            plan.audio = source;
+            plan.verify(self, &session.stop)
         })?;
-        sound?;
+        let recorded = match attempt {
+            ClockedVideo::Complete(frames) => frames,
+            ClockedVideo::RetryPrevious { next_segment } => {
+                return self.record_previous(plan, session, next_segment);
+            }
+        };
         let (elapsed, release) = {
             let gate = session.state.blocking_read();
             let cutoff = gate.stop_requested_at().ok_or("Stop not requested")?;
@@ -341,7 +383,7 @@ impl WindowsRecorder {
         let joining = Instant::now();
         let video = session.workspace.join("video.mp4");
         if !segments::publish_segments(
-            &self.binary,
+            &binary,
             &session.workspace,
             &parts,
             &[],
@@ -353,7 +395,7 @@ impl WindowsRecorder {
         }
         let muxing = Instant::now();
         let output = finish_tracks(
-            &self.binary,
+            &binary,
             video,
             with_audio.then_some(audio_path),
             recorded,
@@ -361,7 +403,7 @@ impl WindowsRecorder {
         )?;
         let verifying = Instant::now();
         packets::verify_clocked(
-            &self.binary,
+            &binary,
             &output,
             frames,
             plan.rate,
@@ -382,12 +424,17 @@ impl WindowsRecorder {
         plan: &mut Plan,
         session: &mut Session,
         paths: &mut Vec<PathBuf>,
-    ) -> Result<u64, String> {
+    ) -> Result<ClockedVideo, String> {
         let mut count = 0;
         let mut index = 0;
         let mut closing = None;
         loop {
             let starting = session.started.is_some();
+            if starting && plan.writer.clocked_binary().is_none() {
+                return Ok(ClockedVideo::RetryPrevious {
+                    next_segment: index,
+                });
+            }
             if starting {
                 if Instant::now() >= plan.deadline || session.stopping() {
                     return Err("The recording did not start.".into());
@@ -399,9 +446,12 @@ impl WindowsRecorder {
                     WindowCaptureAvailability::Minimized => RuntimeCaptureMode::Black,
                     WindowCaptureAvailability::Available => RuntimeCaptureMode::Window,
                 };
-                if plan.mode == RuntimeCaptureMode::Black && plan.transport != Transport::Baseline {
+                if plan.mode == RuntimeCaptureMode::Black
+                    && plan.transport != Transport::Baseline
+                    && !plan.writer.enhanced()
+                {
                     plan.transport = Transport::Baseline;
-                    plan.verify(self, &session.stop)?;
+                    plan.verify_clocked_candidates(self, &session.stop)?;
                 }
             }
             let mut drain = None;
@@ -430,7 +480,10 @@ impl WindowsRecorder {
                 }
                 count += join(writer)?;
             }
-            let Some(window) = result? else { continue };
+            let Some(window) = result? else {
+                plan.verify_clocked_candidates(self, &session.stop)?;
+                continue;
+            };
             let frames = flushed
                 .unwrap_or(Some(window.frames))
                 .ok_or("Window writer did not flush")?;
@@ -443,7 +496,7 @@ impl WindowsRecorder {
                 {
                     if let Transition::Failure(failure) = window.transition {
                         plan.retry(failure)?;
-                        plan.verify(self, &session.stop)?;
+                        plan.verify_clocked_candidates(self, &session.stop)?;
                         continue;
                     }
                     if matches!(window.transition, Transition::Switch(_)) {
@@ -515,7 +568,7 @@ impl WindowsRecorder {
             plan.mode = RuntimeCaptureMode::Window;
             plan.deadline = Instant::now() + Duration::from_secs(5);
         }
-        Ok(count)
+        Ok(ClockedVideo::Complete(count))
     }
 
     fn black_command(&self, plan: &Plan, path: &Path) -> Command {
@@ -671,4 +724,53 @@ pub(super) fn finish_tracks(
         return Err("Clocked MP4 mux failed".into());
     }
     Ok(muxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacement_probe_waits_for_preroll_shutdown_and_propagates_failures() {
+        for capture_failed in [false, true] {
+            let (origin, waiting) = mpsc::channel::<Instant>();
+            let (released, check_release) = mpsc::channel();
+            let worker = thread::spawn(move || {
+                assert!(waiting.recv().is_err());
+                released.send(()).unwrap();
+                if capture_failed {
+                    Err("capture failed".into())
+                } else {
+                    Ok(())
+                }
+            });
+            let mut start: Option<AudioStart> = Some(Box::new(move |time| {
+                origin.send(time).map_err(|error| error.to_string())
+            }));
+            let mut probed = false;
+            let result = finish_attempt(
+                &mut start,
+                Some(worker),
+                Ok(ClockedVideo::RetryPrevious { next_segment: 1 }),
+                || {
+                    // A slow probe is safe only once no worker can time out waiting for video.
+                    assert_eq!(check_release.try_recv(), Ok(()));
+                    assert_eq!(
+                        check_release.try_recv(),
+                        Err(mpsc::TryRecvError::Disconnected)
+                    );
+                    probed = true;
+                    Err("probe failed".into())
+                },
+            );
+            assert!(start.is_none());
+            assert_eq!(probed, !capture_failed);
+            let expected = if capture_failed {
+                "capture failed"
+            } else {
+                "probe failed"
+            };
+            assert_eq!(result.err().as_deref(), Some(expected));
+        }
+    }
 }

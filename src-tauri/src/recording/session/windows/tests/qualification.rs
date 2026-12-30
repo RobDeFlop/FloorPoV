@@ -802,6 +802,7 @@ fn clocked_app_commands() {
             settings,
             request.folder.to_string_lossy().into_owned(),
             u64::MAX,
+            None,
         ))
         .unwrap();
         let origin = state.blocking_read().started_at.unwrap();
@@ -1037,7 +1038,7 @@ fn qualification_close_and_reopen() {
         recorder,
         binary.clone(),
         move |event| {
-            if let Event::Warning(message) = event {
+            if let Event::SaveWarning(message) = event {
                 tx.send(message.to_owned()).unwrap();
             }
             if let Event::Finalized(_) = event {

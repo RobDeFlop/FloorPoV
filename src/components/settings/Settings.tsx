@@ -788,8 +788,8 @@ export function Settings({
                   onChange={(checked) => {
                     setFormData({ ...formData, enableDirectGpuCapture: checked });
                   }}
-                  label="Direct GPU capture (experimental)"
-                  description="Try direct capture for windows on NVIDIA (NVENC) or AMD (AMF), including Auto. Otherwise, use standard capture."
+                  label="Enhanced GPU recording (experimental)"
+                  description="Try direct window capture on NVIDIA or AMD. On supported NVIDIA systems, sample windows at up to 4× the saved frame rate."
                   experimental
                 />
                 <GpuCaptureDiagnostics
