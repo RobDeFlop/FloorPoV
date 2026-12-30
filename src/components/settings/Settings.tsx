@@ -789,7 +789,7 @@ export function Settings({
                     setFormData({ ...formData, enableDirectGpuCapture: checked });
                   }}
                   label="Enhanced GPU recording (experimental)"
-                  description="Try direct window capture on NVIDIA or AMD. On supported NVIDIA systems, sample windows at up to 4× the saved frame rate."
+                  description="Try direct window capture on NVIDIA or AMD. On supported NVIDIA systems (single GPU, H.264 NVENC, DXGI-reported driver version, SDR on all active outputs), sample windows at up to 4× the saved frame rate."
                   experimental
                 />
                 <GpuCaptureDiagnostics

@@ -12,7 +12,7 @@ All `Behind /` items are existing context: shell, selectors, diagnostics, Audio,
 
 ## Screens and states
 
-Windows logical pixels including title bar. At 100% use Primary monitor, Auto, High (12 Mbps), 30 FPS, system audio off and Recording expanded unless noted. Coordinates start at client top left.
+Windows logical pixels including title bar. At 100% use Primary monitor, Auto, High (12 Mbps), 30 FPS, system audio off and Recording expanded unless noted. Coordinates start at client top left. The reference frames use the shorter helper. Let the NVIDIA requirements wrap and move the diagnostics and Audio sections down as needed.
 
 | Item and state | Frame or variant ID | Logical size | How to reproduce | Expected result |
 | --- | --- | --- | --- | --- |
@@ -71,7 +71,7 @@ In `VideoPlayer.tsx`, `showVideo` becomes false during recording, but `videoSrc`
 Exact copy:
 
 - Label: **Enhanced GPU recording (experimental)**
-- Helper: **Try direct window capture on NVIDIA or AMD. On supported NVIDIA systems, sample windows at up to 4× the saved frame rate.**
+- Helper: **Try direct window capture on NVIDIA or AMD. On supported NVIDIA systems (single GPU, H.264 NVENC, DXGI-reported driver version, SDR on all active outputs), sample windows at up to 4× the saved frame rate.**
 - Recording warning: **Enhanced recording is unavailable. Using the previous recorder.**
 
 In `src/components/settings/Settings.tsx` change the existing `SettingsToggleField` props only. Keep `settings-enable-direct-gpu-capture`, `experimental`, `col-span-full space-y-3` and sibling `GpuCaptureDiagnostics.tsx`. Keep `SettingsToggleField.tsx` native input, enclosing label and `flex items-start gap-3 px-3 py-2.5 rounded-sm`. `$amber` is the 1 px solid `border-amber-300/60`, `$field` is `bg-black/20`, `$ink` neutral-200 14/20, `$help` neutral-400 12/16 with `mt-1`. Square 16×16, `mt-0.5 shrink-0`. `$focus` is the existing 2 px emerald-300 outline with 2 px offset in `src/index.css`. Keep its light theme remaps and Windows system stack. Inter, check colors and icon glyphs are Mazok proxies.

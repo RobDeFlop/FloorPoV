@@ -159,7 +159,7 @@ test("enhanced GPU recording defaults off and a monitor with software encoding c
   const label = checkbox.closest("label")!;
   expect(label.querySelector(".text-sm")?.textContent).toBe("Enhanced GPU recording (experimental)");
   expect(label.querySelector(".text-xs")?.textContent).toBe(
-    "Try direct window capture on NVIDIA or AMD. On supported NVIDIA systems, sample windows at up to 4× the saved frame rate.",
+    "Try direct window capture on NVIDIA or AMD. On supported NVIDIA systems (single GPU, H.264 NVENC, DXGI-reported driver version, SDR on all active outputs), sample windows at up to 4× the saved frame rate.",
   );
   expect(label.classList.contains("border-amber-300/60")).toBe(true);
   expect(label.classList.contains("border-white/20")).toBe(false);
