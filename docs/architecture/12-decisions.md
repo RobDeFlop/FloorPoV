@@ -35,9 +35,9 @@ the decisions fit together.
 | ID | Choice | Consequence |
 | --- | --- | --- |
 | T-01 | Rust owns recording control while the native app runs. React sends intent and displays state. | A renderer reload or crash must not prevent an eligible start, stop or save. |
-| T-02 | Manual Stop ends one recording, not auto-recording. This resolves Q-01. | Remember a new eligible non-raid start during the save. After success, start it once if still eligible. Keep D-06. |
-| T-03 | Any recording save failure, including partial video or metadata failure, pauses automatic starts. | The user must explicitly acknowledge the error. A new trigger or a reload cannot clear it. |
-| T-04 | When acknowledging an error during an eligible Mythic+ key, let the user record the remainder or skip it. | Acknowledgement alone does not start capture. Skipping waits for the next eligible trigger. |
+| T-02 | Manual Stop ends one recording, not auto-recording. This resolves Q-01. | Remember a new eligible non-raid start during the save. After success or failure, start it once if still eligible. Keep D-06. |
+| T-03 | Save errors never block subsequent automatic starts. | Flag incomplete video or missing combat data on the recording. If no video was saved, group failed attempts in one notice that survives app restarts until dismissed. |
+| T-04 | If a Mythic+ key started during a save and is still eligible when the recorder becomes available, record the rest without prompting. | Do not wait for another trigger or for the user to dismiss a warning. Never replay an ended key. |
 | T-05 | Joining a running key this way starts an automatic recording. | The matching end uses the usual five-second grace period. No manual stop is required. |
 | T-06 | Put the state machine, automatic policy and save-error handling in `floorpov-recording`. | Test decisions independently of Tauri, FFmpeg and Windows. |
 | T-07 | Use a repository-root Cargo workspace and shared lockfile. Keep the app in `src-tauri/`. | Release checks and CI must follow the new workspace paths. |
@@ -53,10 +53,9 @@ confirms the [initial dependency list](13-target-architecture.md#dependency-rule
 and the [shared check and fixture tests](14-migration-plan.md#1-workspace-and-dependency-check)
 for T-13. Establish both in the root workspace before moving application logic.
 
-## Open design questions
-
-- How should the app preserve an outstanding save error across a full process restart?
-  T-03 requires acknowledgement; a webview reload must never dismiss the error.
+The [save-error revision](../adr/0001-recording-workspace.md#follow-up-keep-recording-after-save-errors)
+replaces the pause and confirmation rules in T-02 through T-05. See the
+[reporting rules](13-target-architecture.md#after-a-save-error).
 
 ## Needs evidence
 

@@ -9,7 +9,7 @@ The [migration plan](14-migration-plan.md) proposes how to get from one to the o
 Today [RecordingContext](../../src/contexts/RecordingContext.tsx) listens for triggers, manages
 timers and issues commands. [Rust](../../src-tauri/src/recording/session/mod.rs) admits one
 recording at a time and reports the save result. The target moves automatic decisions into Rust
-as well. With auto-recording enabled and no outstanding error, the next eligible pull must start,
+as well. With auto-recording enabled, the next eligible pull must start,
 stop and save even if the webview reloads or crashes.
 
 React sends user commands and displays native state. Losing the renderer is neither Stop nor Quit.
@@ -22,12 +22,11 @@ after a native process crash.
    The user has not disabled auto-recording.
 2. The live watcher sees key B. It keeps B's context without adding events or roster changes to A.
    The policy remembers the eligible start. A UI timeout cannot release the recorder.
-3. If A saves successfully, start B once when the recorder is available and B is still eligible.
-   Do not wait for another trigger or a webview acknowledgement. Disabling auto-recording or
-   quitting must prevent this start. Without a new eligible start, stay idle.
-4. If A fails to save, pause automatic starts instead. This includes an incomplete but playable
-   video and a metadata failure. Keep recovery material. Neither a notification nor a reload
-   counts as acknowledgement.
+3. Once A finishes saving, whether it succeeds or fails, start B once if the recorder is
+   available and B is still eligible. Do not ask whether to join B. If B has ended, the user
+   disabled auto-recording or the app is quitting, do not start B.
+4. Record the rest of B as an automatic Mythic+ recording. Stop five seconds after its
+   matching end unless the user stops earlier. Without a new eligible start, stay idle.
 
 Keep the [existing raid rules](07-auto-recording.md): a repull during the five-second grace
 period continues the same video. A stable manual recording ignores ordinary automatic triggers.
@@ -36,20 +35,23 @@ remain [different signals](03-recording.md).
 
 ### After a save error
 
-While waiting for acknowledgement, continue identifying activities but block pending and new
-automatic starts. Keep the error visible on reconnect. Acknowledgement does not turn a failed
-save into a successful one, authorize deletion or change the auto-recording preference.
+Report the failure without blocking new recordings. A later start must not erase the warning.
+Use the [native save result](../../src-tauri/src/recording/session/mod.rs), not a missing
+event or a UI timeout, to decide what to show.
 
-If a Mythic+ key is still active and eligible, offer the choice **when acknowledging the error**:
-
-| Choice | Result |
+| Outcome | What the user sees |
 | --- | --- |
-| Record the rest of this key | Start one automatic Mythic+ recording now. On the matching end, stop after the usual five seconds unless the user stops earlier. |
-| Skip this key | Drop its pending start. Wait for the next eligible trigger. |
+| Video saved only in part | A warning on the library entry that the recording is incomplete. A playable partial video is not necessarily corrupt. |
+| Video saved but combat metadata failed | A warning on the entry that combat events may be missing. Do not label the video damaged. |
+| No video saved | One notice in the main window listing every undismissed failed attempt, with its time, boss or activity and reason when known. |
 
-Acknowledgement alone must not start a recording. Recheck the activity before acting. An answer
-for a key that ended cannot start its replacement. A Warcraft Logs upload failure is not a
-recording save error.
+Keep warnings with their library entries across restarts. Keep the missing-video notice
+through webview reloads and full app restarts. Dismissing it clears all listed attempts.
+Dismissing a notice neither starts nor stops recording.
+
+A failed save still cannot authorize short-pull deletion. Preserve recovery material under
+[the existing rules](09-storage.md#publication-and-recovery). A Warcraft Logs upload failure
+is not a recording save error.
 
 ## Workspace and ownership
 
@@ -73,7 +75,7 @@ src-tauri/
 
 | Target owner | Responsibility | Current code |
 | --- | --- | --- |
-| `floorpov-recording` | Recording state machine, automatic rules, deadlines, pending starts, error acknowledgement and short-pull decisions. No Tauri, FFmpeg or Windows dependencies. | [Policy](../../src/utils/auto-record-policy.ts), [recording context](../../src/contexts/RecordingContext.tsx) |
+| `floorpov-recording` | Recording state machine, automatic rules, deadlines, pending starts, save outcomes and short-pull decisions. No Tauri, FFmpeg or Windows dependencies. | [Policy](../../src/utils/auto-record-policy.ts), [recording context](../../src/contexts/RecordingContext.tsx) |
 | `floorpov-combat-log` | Interpret complete lines, track activity context, classify events and calculate log-time differences. No file watcher or recording commands. | [Parser](../../src-tauri/src/combat_log/parse.rs), [context](../../src-tauri/src/combat_log/metadata.rs) |
 | `floorpov-wcl` | Authentication state, fight selection, API requests, file uploads, live reports and final drain. | [Upload](../../src-tauri/src/wcl_upload/core.rs), [authentication](../../src-tauri/src/wcl_upload/auth_service.rs) |
 | `floorpov-capture` | Window and display capture, FFmpeg, encoder probes, WASAPI, segments and GPU diagnostics. Audio and video share a media timeline and stop cutoff. | [Video](04-video.md), [audio](05-audio.md) |
@@ -114,7 +116,7 @@ commands or change the [sidecar format](09-storage.md).
   a dropped Rust receiver can cancel startup. That alone does not establish what a webview
   reload does.
 - **Reconnect.** Subscribe before requesting a snapshot. Include a revision, session identity,
-  phase, origin, mode, elapsed time, pending action, watcher health and outstanding save error.
+  phase, origin, mode, elapsed time, pending action, watcher health and undismissed save failures.
   Ignore older updates. A reconnect must not replay Start or reset a deadline.
 - **Log and video time.** Give live, import and debug readers separate parser state. Only the
   live watcher feeds policy. The app handles partial lines, rotation, media alignment and live

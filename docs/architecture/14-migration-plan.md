@@ -53,11 +53,11 @@ Port the [policy cases](../../src/utils/auto-record-policy.test.ts) and add sequ
 | Sequence | Required result |
 | --- | --- |
 | Raid repull during grace; previous deadline fires | Continue one video. The stale deadline does nothing. |
-| Stop A manually, start key B, delay A's save past the UI timeout | No early start. After success, start B once if eligible. No restart without a new trigger, after disabling automation or during quit. |
-| Video, partial or metadata save error with B pending | Pause before considering B. No new trigger, timeout or reconnect clears the error. |
-| Acknowledge and skip B, then see key C | Do not replay B. Evaluate C normally. |
-| Choose to join B twice | Start once as automatic Mythic+. Stop once five seconds after B ends. An earlier manual stop cancels that deadline. |
-| End or replace B before confirming | The stale confirmation starts nothing. |
+| Stop A manually, start key B, delay A's save past the UI timeout | No early start. Once the recorder is free, start B once if eligible, on success or failure. |
+| Video, partial or metadata save error with no pending start | Stay idle. Accept the next eligible trigger even if the warning is still visible. |
+| B ends, auto-recording is disabled or quit begins before A finishes | Do not start B. |
+| B started after a failed save, then ends | Stop once after five seconds. An earlier manual stop cancels that deadline. |
+| Dismiss a notice or reconnect during B | Do not start a second recording or interrupt B. |
 
 Run `cargo test --locked -p floorpov-recording` without Tauri, FFmpeg or WoW. Verify its
 [dependency rules](13-target-architecture.md#dependency-rules) with `cargo tree --locked -p floorpov-recording`.
@@ -118,9 +118,14 @@ unit. Never run two controllers with permission to act.
 Before shipping, repeat the sequences from step 2 through the desktop adapter. With no UI
 listener, start an eligible pull, stop it and verify the saved video and metadata. Drop listeners
 at startup, during grace and while saving. Verify on Windows that losing the renderer does not
-cancel an accepted start, lose the next eligible pull or acknowledge a save error. A simulated
+cancel an accepted start, lose the next eligible pull or dismiss a save notice. A simulated
 listener disconnect alone does not establish renderer behavior. Reconnect without duplicating a
 watcher, timer or command. Check [quit during a save](02-desktop.md) and a failed save separately.
+
+Verify the [save warnings](13-target-architecture.md#after-a-save-error) after a full app restart.
+Distinguish a partial video from a metadata failure on the correct library entry. Simulate three
+attempts with no saved video. Expect one notice listing all three, even after a later success.
+Dismiss it once and restart again. None of the three should reappear.
 
 Report results, skipped checks and remaining [evidence gaps](12-decisions.md#needs-evidence).
 Update the [system map](01-system.md) and [automatic policy](07-auto-recording.md) in the
