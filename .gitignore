@@ -16,6 +16,11 @@ dist
 dist-ssr
 *.local
 
+# Pi: only track shared project instructions
+/.pi/*
+!/.pi/agents/
+!/.pi/prompts/
+
 # Editor directories and files
 /.cursor/
 /.vscode/
