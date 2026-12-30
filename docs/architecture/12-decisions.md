@@ -61,6 +61,9 @@ For T-06 and T-11, the owner confirmed the [short-pull deletion rule](13-target-
 Keep the existing filenames. If storage cannot verify the saved file, keep it without
 an extra notification.
 
+For T-01 and T-10, the owner confirmed that [only the native controller ends a session](13-target-architecture.md#stop-during-a-writer-switch).
+Capture can switch writers, but Stop takes precedence over a pending switch.
+
 ## Needs evidence
 
 | Question | How to resolve it |

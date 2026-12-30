@@ -107,6 +107,12 @@ window requires reselection, unavailable game audio cannot fall back to desktop 
 minimize, restore and stop use the same timeline. Keep hardware selection and fallback behavior
 consistent with [video capture](04-video.md).
 
+Test [Stop during a writer switch](13-target-architecture.md#stop-during-a-writer-switch)
+with the [scripted recorder](../../src-tauri/src/recording/session/tests.rs). Without Stop,
+fallback must continue the same session. With Stop pending, deliver late media and repeat
+Stop. Verify that neither writer reactivates the session, the cutoff stays fixed and usable
+segments follow the recovery rules. Repeat the timing check with the Windows recorder.
+
 Test GPU diagnostics separately from real capture. Use an owned synthetic window and generated
 audio. Check that real recording can preempt the diagnostic worker without waiting for temporary
 file deletion. A passing fixture says nothing about gameplay or device audio. Record Windows

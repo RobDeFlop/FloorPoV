@@ -67,6 +67,18 @@ can replace the empty reservation with a different file.
 If either check fails or cannot run, leave the video and its metadata untouched. Log the
 reason without notifying the user. This does not suppress [save warnings](#after-a-save-error).
 
+### Stop during a writer switch
+
+Only the native recording controller may put the session into the stopping phase.
+Capture manages audio and video, switches writers and reports failures. A writer can
+finish its own work without ending the recording. Today the [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs)
+sets the session's stopping flag unless it retries with the previous writer.
+
+If the user presses Stop during fallback, cancel the switch. The first accepted Stop
+sets one cutoff for audio and video. Repeated requests cannot move it. Late media from
+either writer cannot restart the session. Preserve usable footage under the existing
+[recovery rules](09-storage.md#publication-and-recovery).
+
 ## Workspace and ownership
 
 The target is a virtual Cargo workspace with one lockfile. The app keeps its own manifest.
