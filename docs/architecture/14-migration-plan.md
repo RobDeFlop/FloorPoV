@@ -91,8 +91,12 @@ current calls between settings and recording with app coordination. Keep folder 
 - Reserve output before cleanup. A failed reservation must leave other files untouched. Test
   explicit deletion, quota cleanup and short-pull discard separately. Preserve the
   [ownership checks](09-storage.md) for renamed, replaced and unrelated files.
-- Require a complete save and the correct final file for discard. Manual stops and partial saves
-  cannot authorize it. Keep source segments after partial recovery or failed publication.
+- Test [short-pull deletion](13-target-architecture.md#short-raid-recordings) with a complete
+  automatic raid recording below the minimum. Verify deletion of the matching file. Replace
+  it before deletion with an unrelated MP4, then repeat with another FloorPoV recording.
+  Both replacements and their sidecars must survive without a deletion notification.
+  Manual stops and incomplete saves must never trigger discard. Keep source segments after
+  partial recovery or failed publication.
 
 ## 5. Capture and diagnostics
 

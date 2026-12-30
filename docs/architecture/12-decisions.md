@@ -57,6 +57,10 @@ The [save-error revision](../adr/0001-recording-workspace.md#follow-up-keep-reco
 replaces the pause and confirmation rules in T-02 through T-05. See the
 [reporting rules](13-target-architecture.md#after-a-save-error).
 
+For T-06 and T-11, the owner confirmed the [short-pull deletion rule](13-target-architecture.md#short-raid-recordings).
+Keep the existing filenames. If storage cannot verify the saved file, keep it without
+an extra notification.
+
 ## Needs evidence
 
 | Question | How to resolve it |

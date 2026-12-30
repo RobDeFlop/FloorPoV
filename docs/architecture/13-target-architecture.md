@@ -53,6 +53,20 @@ A failed save still cannot authorize short-pull deletion. Preserve recovery mate
 [the existing rules](09-storage.md#publication-and-recovery). A Warcraft Logs upload failure
 is not a recording save error.
 
+### Short raid recordings
+
+Keep the [existing filename and collision rules](../../src-tauri/src/recording/mod.rs).
+Only consider discarding a short automatic raid recording after an automatic stop and
+a complete save. The recording policy checks the duration against the configured minimum.
+
+Immediately before deletion, storage must verify that FloorPoV owns the file and that it
+is the exact MP4 published for this recording. A matching name or ownership stamp alone
+does not identify the recording. [Publication](../../src-tauri/src/recording/segments.rs)
+can replace the empty reservation with a different file.
+
+If either check fails or cannot run, leave the video and its metadata untouched. Log the
+reason without notifying the user. This does not suppress [save warnings](#after-a-save-error).
+
 ## Workspace and ownership
 
 The target is a virtual Cargo workspace with one lockfile. The app keeps its own manifest.
@@ -124,8 +138,8 @@ commands or change the [sidecar format](09-storage.md).
   end a key locally while remaining a raw zone change for WCL.
 - **Capture and publication.** The app passes a validated request, output reservation and
   cancellation to capture. Capture reports the media origin and usable segments. The session
-  flushes markers before a rename and combines video and metadata results. Storage checks the
-  final file identity before acting on a short-pull request. A provisional path is insufficient.
+  flushes markers before a rename and combines video and metadata results. Apply the
+  [short-pull deletion rule](#short-raid-recordings) only after a complete save.
 - **Uploads.** Keep the [restricted Node parser](10-warcraft-logs.md) for WCL reports. The app
   supplies resources and file access, and translates progress and outcomes to Tauri events.
   Stopping local capture does not stop a live report. An explicit upload stop attempts a final
