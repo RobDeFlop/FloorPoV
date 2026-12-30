@@ -1,0 +1,164 @@
+{"mazok":1}
+{"t":"file","name":"recording-stop-recovery","widths":[1200,800],"phase":"approved"}
+{"t":"brief","idea":"Show disabled Stopping… instead of false readiness during recovery of a cancelled recording start.","references":["src/components/app/Sidebar.tsx","src/index.css","src/contexts/RecordingContext.tsx"],"preferences":"Light and dark at 100%. Show sidebar crops from minimum 800×500, default 800×600 and wide 1200×800 clients including the title bar. Preserve retries, alert and status priorities.","direction":"Keep FloorPoV’s 224 px Windows sidebar. Segoe UI 14 medium over 12 regular, emerald or amber with amber loader; no new alert, layout or control.","platform":"desktop","inputs":["pointer","keyboard"],"screens":["Default sidebar","Wide sidebar","Minimum sidebar","Parts and states"],"inventory":["Recording action"]}
+{"t":"token","id":"alertEdge","kind":"color","value":"#fda4af4d","themes":{"light":"#be123c4d"},"description":"Alert edge."}
+{"t":"token","id":"alertFill","kind":"color","value":"#f43f5e1a","description":"Alert background."}
+{"t":"token","id":"amber","kind":"color","value":"#fcd34d","themes":{"light":"#b45309"},"description":"Progress."}
+{"t":"token","id":"dot","kind":"number","value":5,"description":"Dot radius.","role":"radius"}
+{"t":"token","id":"ease","kind":"easing","value":[0.22,1,0.36,1],"description":"MOTION_EASE."}
+{"t":"token","id":"edge","kind":"color","value":"#6ee7b733","themes":{"light":"#04785733"},"description":"Available edge."}
+{"t":"token","id":"error","kind":"color","value":"#fecdd3","themes":{"light":"#9f1239"},"description":"Existing alert."}
+{"t":"token","id":"fade","kind":"number","value":200,"description":"Status fade.","role":"duration"}
+{"t":"token","id":"fill","kind":"color","value":"#10b9811f","description":"Available surface."}
+{"t":"token","id":"focus","kind":"color","value":"#ffffff73","themes":{"light":"#11182773"},"description":"Keyboard ring."}
+{"t":"token","id":"green","kind":"color","value":"#6ee7b7","themes":{"light":"#047857"},"description":"Ready indicator."}
+{"t":"token","id":"halo","kind":"shadow","value":{"blur":0,"color":"#10b98124","inset":false,"spread":1,"x":0,"y":0},"description":"Available outline."}
+{"t":"token","id":"ink","kind":"color","value":"#d1d5db","themes":{"light":"#374151"},"description":"Navigation."}
+{"t":"token","id":"live","kind":"color","value":"#ffe4e6","themes":{"light":"#881337"},"description":"Recording label."}
+{"t":"token","id":"missing","kind":"color","value":"#fde68a","themes":{"light":"#92400e"},"description":"Missing window."}
+{"t":"token","id":"muted","kind":"color","value":"#9ca3af","themes":{"light":"#4b5563"},"description":"Details and footer."}
+{"t":"token","id":"over","kind":"color","value":"#10b9812e","description":"Available hover."}
+{"t":"token","id":"r","kind":"number","value":4,"description":"Small corners.","role":"radius"}
+{"t":"token","id":"rail","kind":"color","value":"#6b7280","description":"Scrollbar."}
+{"t":"token","id":"ready","kind":"color","value":"#a7f3d0","themes":{"light":"#065f46"},"description":"Available target."}
+{"t":"token","id":"redEdge","kind":"color","value":"#fda4af66","themes":{"light":"#be123c66"},"description":"Live edge."}
+{"t":"token","id":"redFill","kind":"color","value":"#f43f5e26","description":"Live background."}
+{"t":"token","id":"redHalo","kind":"shadow","value":{"blur":0,"color":"#fb718538","inset":false,"spread":1,"x":0,"y":0},"description":"Live outline."}
+{"t":"token","id":"ring","kind":"shadow","value":{"blur":0,"color":"#ffffff73","inset":false,"spread":2,"x":0,"y":0},"themes":{"light":{"blur":0,"color":"#11182773","inset":false,"spread":2,"x":0,"y":0}},"description":"Existing keyboard focus ring."}
+{"t":"token","id":"rose","kind":"color","value":"#fda4af","themes":{"light":"#be123c"},"description":"Recording dot."}
+{"t":"token","id":"rule","kind":"color","value":"#ffffff0d","themes":{"light":"#1118270d"},"description":"Dividers."}
+{"t":"token","id":"s10","kind":"number","value":10,"description":"Vertical padding.","role":"space"}
+{"t":"token","id":"s12","kind":"number","value":12,"description":"Sidebar padding.","role":"space"}
+{"t":"token","id":"s16","kind":"number","value":16,"description":"Horizontal padding.","role":"space"}
+{"t":"token","id":"s4","kind":"number","value":4,"description":"Detail gap.","role":"space"}
+{"t":"token","id":"s6","kind":"number","value":6,"description":"Navigation gap.","role":"space"}
+{"t":"token","id":"s8","kind":"number","value":8,"description":"Icon gap.","role":"space"}
+{"t":"token","id":"sm","kind":"number","value":14,"description":"Action label.","role":"size"}
+{"t":"token","id":"surface","kind":"color","value":"#0e0e10","themes":{"light":"#fcfcfd"},"description":"Composited sidebar."}
+{"t":"token","id":"ui","kind":"font","value":"Inter","description":"Windows system font proxy."}
+{"t":"token","id":"warn","kind":"color","value":"#f59e0b26","description":"Unavailable surface."}
+{"t":"token","id":"warnEdge","kind":"color","value":"#fcd34d66","themes":{"light":"#b4530966"},"description":"Unavailable edge."}
+{"t":"token","id":"warnHalo","kind":"shadow","value":{"blur":0,"color":"#fbbf2438","inset":false,"spread":1,"x":0,"y":0},"description":"Unavailable outline."}
+{"t":"token","id":"xs","kind":"number","value":12,"description":"Secondary text.","role":"size"}
+{"t":"section","id":"shared-components","name":"Shared components","order":"a1","role":"shared"}
+{"t":"section","id":"sidebar","name":"Sidebar","order":"a2"}
+{"t":"section","id":"ui-kit","name":"UI kit","order":"a0","role":"kit"}
+{"t":"page","id":"lo5k2v","section":"sidebar","name":"Screens","order":"a0"}
+{"t":"page","id":"jsvjcs","section":"sidebar","name":"Edge cases","order":"a1"}
+{"t":"page","id":"d2ph26","section":"sidebar","name":"Parts and states","order":"a2"}
+{"t":"set","id":"Behind / About","description":"Existing footer below the action or alert. Do not change the link or version.","kind":"display"}
+{"t":"set","id":"Behind / Navigation","description":"Existing navigation above capture. Preserve row heights; do not rebuild this context.","kind":"display"}
+{"t":"set","id":"Recording action","description":"Controls manual capture in the sidebar. Use disabled progress only for cancelled startup recovery, never to gate all finalization.","kind":"button","axes":[{"key":"state","role":"state","values":["default","hover","pressed","focus","disabled","loading"]}],"notes":["Stopping… is natively disabled. No press, keyboard focus or activation. Keep the existing disabled hover tint. No separate retry control, empty list, menu or panel.","Keep target color and optional detail. Starting… Cancel is actionable. A failed cancellation keeps live Stop available."],"motion":[{"from":"*","to":"default","props":["opacity"],"duration":"fade","easing":"ease"}]}
+{"t":"node","id":"0vk32s","section":"shared-components","parent":"2b9baq","order":"a0","kind":"frame","name":"Frame","style":{"align-items":"center","display":"flex","height":34,"justify-content":"space-between","padding":[0,"$s10"]}}
+{"t":"node","id":"2b9baq","section":"shared-components","order":"a1","kind":"component","name":"Behind / About","style":{"border-color":"$rule","border-style":"solid","border-width":[1,0,0,0],"color":"$muted","font-family":"$ui","font-size":"$xs","font-weight":400,"height":71,"line-height":"16px","padding":["$s12",0,0,0],"width":199},"set":"Behind / About"}
+{"t":"node","id":"2eg2gw","section":"shared-components","parent":"qx5uz9","order":"a0","kind":"text","name":"NAVIGATION","style":{"font-family":"$ui","font-size":"$xs","font-weight":600,"height":24,"letter-spacing":1.44,"line-height":"16px"},"text":"NAVIGATION"}
+{"t":"node","id":"6g24yv","section":"shared-components","parent":"qx5uz9","order":"a7","kind":"text","name":"♜　 PvP","style":{"padding":[0,"$s16"]},"text":"◇　PvP"}
+{"t":"node","id":"dldco2","section":"shared-components","parent":"qx5uz9","order":"a9","kind":"text","name":"INTEGRATIONS","style":{"font-family":"$ui","font-size":"$xs","font-weight":600,"height":24,"letter-spacing":1.44,"line-height":"16px"},"text":"INTEGRATIONS"}
+{"t":"node","id":"glebq9","section":"shared-components","parent":"qx5uz9","order":"a6","kind":"text","name":"◇　 Raid","style":{"margin":["$s6",0],"padding":[0,"$s16"]},"text":"○　Raid"}
+{"t":"node","id":"gnmnco","section":"shared-components","parent":"qx5uz9","order":"a3","kind":"frame","name":"Frame","style":{"border-color":"$rule","border-style":"solid","border-width":[1,0,0,0],"height":13}}
+{"t":"node","id":"hjtiap","section":"shared-components","parent":"qx5uz9","order":"a2","kind":"text","name":"☷　 Settings","style":{"margin":["$s6",0,"$s12",0],"padding":[0,"$s16"]},"text":"○　Settings"}
+{"t":"node","id":"iaej47","section":"shared-components","parent":"qx5uz9","order":"aA","kind":"text","name":"↑　 Upload","style":{"padding":[0,"$s16"]},"text":"↑　 Upload"}
+{"t":"node","id":"il3atc","section":"shared-components","parent":"qx5uz9","order":"a5","kind":"text","name":"⚔　 Mythic+","style":{"padding":[0,"$s16"]},"text":"×　Mythic+"}
+{"t":"node","id":"lnqy73","section":"shared-components","parent":"qx5uz9","order":"a8","kind":"frame","name":"Frame","style":{"border-color":"$rule","border-style":"solid","border-width":[1,0,0,0],"height":13}}
+{"t":"node","id":"lr0h4i","section":"shared-components","parent":"2b9baq","order":"a1","kind":"text","name":"0.2.8-beta","style":{"margin":["$s8",0,0,0],"text-align":"center"},"text":"0.2.8-beta"}
+{"t":"node","id":"psmi3q","section":"shared-components","parent":"qx5uz9","order":"a1","kind":"text","name":"◎　 Home","style":{"background":[{"color":"$fill"}],"border-radius":"$r","padding":[0,"$s16"]},"text":"○　Home"}
+{"t":"node","id":"qx5uz9","section":"shared-components","order":"a0","kind":"component","name":"Behind / Navigation","style":{"color":"$ink","font-family":"$ui","font-size":"$sm","font-weight":500,"height":380,"line-height":"38px","width":199},"set":"Behind / Navigation"}
+{"t":"node","id":"rbnufu","section":"shared-components","parent":"0vk32s","order":"a0","kind":"text","name":"⑂　GitHub","text":"↳　GitHub"}
+{"t":"node","id":"sheubi","section":"shared-components","parent":"0vk32s","order":"a1","kind":"text","name":"↗","text":"↗"}
+{"t":"node","id":"w8211f","section":"shared-components","parent":"qx5uz9","order":"a4","kind":"text","name":"GAME MODES","style":{"font-family":"$ui","font-size":"$xs","font-weight":600,"height":24,"letter-spacing":1.44,"line-height":"16px"},"text":"GAME MODES"}
+{"t":"node","id":"150ffv","section":"sidebar","parent":"oboga8","order":"a2","kind":"frame","name":"Frame"}
+{"t":"node","id":"1ajagi","section":"sidebar","parent":"40ms1m","order":"a1","kind":"instance","name":"Recovery","style":{"bottom":95,"left":12,"position":"absolute","width":199},"component":"gy5cwi"}
+{"t":"node","id":"1czwym","section":"sidebar","parent":"niswic","order":"a0","kind":"text","name":"Start pending","text":"Start pending"}
+{"t":"node","id":"232zae","section":"sidebar","parent":"d3mxds","order":"a1","kind":"text","name":"Could not start the","text":"Could not start the\ncombat watch."}
+{"t":"node","id":"2j37d2","section":"sidebar","parent":"nrtqh4","order":"a1","kind":"text","name":"Stop","text":"Stop"}
+{"t":"node","id":"2pew49","section":"sidebar","parent":"uyr7pj","order":"a1","kind":"instance","name":"Recovery","style":{"bottom":95,"left":12,"position":"absolute","width":199},"component":"gy5cwi","overrides":{"gy394z":{"style":{"display":"flex"},"text":"Watching combat log\n(D:\\WoW\\Logs\\WoW…)"}}}
+{"t":"node","id":"3mrf30","section":"sidebar","parent":"oboga8","order":"a7","kind":"frame","name":"Frame"}
+{"t":"node","id":"40ms1m","section":"sidebar","order":"a0","kind":"frame","name":"Default sidebar","style":{"background":[{"color":"$surface"}],"height":536,"position":"relative","width":224}}
+{"t":"node","id":"4l0ty9","section":"sidebar","parent":"kpyvlw","order":"a1","kind":"instance","name":"Recovery","component":"gy5cwi","overrides":{"gy394z":{"style":{"display":"flex"},"text":"Watching combat log\n(D:\\WoW\\Logs\\Wo…)"}}}
+{"t":"node","id":"4obczu","section":"sidebar","parent":"v55pt5","order":"a1","kind":"instance","name":"Recovery","style":{"background":[{"color":"$warn"}],"border-color":"$warnEdge","box-shadow":["$warnHalo"],"color":"$missing"},"component":"gy5cwi","overrides":{"gy394z":{"style":{"display":"flex"},"text":"Choose the recording\nwindow again in…"}}}
+{"t":"node","id":"6jjf7f","section":"sidebar","page":"jsvjcs","order":"a2","kind":"frame","name":"Minimum sidebar","style":{"background":[{"color":"$surface"}],"color":"$ink","font-family":"$ui","font-size":"$sm","font-weight":500,"height":436,"line-height":"20px","position":"relative","width":224}}
+{"t":"node","id":"71d54u","section":"sidebar","parent":"uyr7pj","order":"a0","kind":"instance","name":"Behind / Navigation","style":{"left":12,"position":"absolute","top":12},"component":"qx5uz9"}
+{"t":"node","id":"78q7eo","section":"sidebar","parent":"kqdl3h","order":"a0","kind":"text","name":"One line of detail","text":"One line of detail"}
+{"t":"node","id":"7xgvvb","section":"sidebar","parent":"kpyvlw","order":"a0","kind":"text","name":"Long detail","text":"Long detail"}
+{"t":"node","id":"8vfcvf","section":"sidebar","parent":"oboga8","order":"a3","kind":"frame","name":"Frame"}
+{"t":"node","id":"9dqe8o","section":"sidebar","parent":"40ms1m","order":"a0","kind":"instance","name":"Behind / Navigation","style":{"left":12,"position":"absolute","top":12},"component":"qx5uz9"}
+{"t":"node","id":"9nzzv5","section":"sidebar","parent":"niswic","order":"a1","kind":"instance","name":"Cancellable","component":"ibnsmv"}
+{"t":"node","id":"9rx11o","section":"sidebar","parent":"v55pt5","order":"a0","kind":"text","name":"Window closed during recovery","text":"Window closed during recovery"}
+{"t":"node","id":"9wefnm","section":"sidebar","parent":"jwl3du","order":"a0","kind":"text","name":"Stop still available","text":"Stop still available"}
+{"t":"node","id":"aw60m1","section":"sidebar","parent":"oboga8","order":"a6","kind":"frame","name":"Frame"}
+{"t":"node","id":"d3mxds","section":"sidebar","parent":"6jjf7f","order":"a4","kind":"frame","name":"Behind / Existing error","style":{"background":[{"color":"$alertFill"}],"border-color":"$alertEdge","border-radius":"$r","border-style":"solid","border-width":1,"color":"$error","display":"flex","font-family":"$ui","font-size":"$xs","font-weight":400,"gap":"$s6","height":58,"left":12,"line-height":"20px","padding":["$s8","$s10"],"position":"absolute","top":283,"width":191}}
+{"t":"node","id":"e8cj1f","section":"sidebar","parent":"h6ty54","order":"a1","kind":"instance","name":"Ready","style":{"background":[{"color":"$warn"}],"border-color":"$warnEdge","box-shadow":["$warnHalo"],"color":"$missing","opacity":0.5,"width":199},"component":"9m4y7q","overrides":{"bp3zec":{"style":{"background":[{"color":"$amber"}]}},"ex30j7":{"style":{"display":"flex"}},"s60uoz":{"text":"Window unavailable"}}}
+{"t":"node","id":"e98wva","section":"sidebar","parent":"d3mxds","order":"a0","kind":"text","name":"△","style":{"color":"$rose","width":14},"text":"△"}
+{"t":"node","id":"fcgw9r","section":"sidebar","parent":"g3hbw3","order":"a0","kind":"text","name":"DEVELOPER","style":{"font-family":"$ui","font-size":"$xs","font-weight":600,"height":24,"letter-spacing":1.44,"line-height":"16px"},"text":"DEVELOPER"}
+{"t":"node","id":"g3hbw3","section":"sidebar","parent":"6jjf7f","order":"a2","kind":"frame","name":"Behind / Developer","style":{"border-color":"$rule","border-style":"solid","border-width":[1,0,0,0],"left":12,"padding":["$s12",0,0,0],"position":"absolute","top":122,"width":191}}
+{"t":"node","id":"h6ty54","section":"sidebar","parent":"oboga8","order":"aB","kind":"frame","name":"Frame"}
+{"t":"node","id":"hntgv0","section":"sidebar","parent":"kqdl3h","order":"a1","kind":"instance","name":"Recovery","component":"gy5cwi","overrides":{"gy394z":{"style":{"display":"flex"}}}}
+{"t":"node","id":"iftfz5","section":"sidebar","parent":"xnezv1","order":"a0","kind":"text","name":"Hover","style":{"height":20,"line-height":"20px","margin":[0,0,"$s4",0]},"text":"Hover"}
+{"t":"node","id":"ir7bld","section":"sidebar","parent":"jwl3du","order":"a1","kind":"instance","name":"Ready","style":{"background":[{"color":"$redFill"}],"border-color":"$redEdge","box-shadow":["$redHalo"],"color":"$live"},"component":"9m4y7q","overrides":{"bp3zec":{"style":{"background":[{"color":"$rose"}],"border-radius":"$s6","height":12,"width":12}},"s60uoz":{"text":"Recording 11:24"}}}
+{"t":"node","id":"jrjhgt","section":"sidebar","parent":"xnezv1","order":"a1","kind":"instance","name":"Hover","component":"kgli0y"}
+{"t":"node","id":"jwl3du","section":"sidebar","parent":"oboga8","order":"a5","kind":"frame","name":"Frame"}
+{"t":"node","id":"kpyvlw","section":"sidebar","parent":"oboga8","order":"a9","kind":"frame","name":"Frame"}
+{"t":"node","id":"kqdl3h","section":"sidebar","parent":"oboga8","order":"a8","kind":"frame","name":"Frame"}
+{"t":"node","id":"l8lw32","section":"sidebar","parent":"8vfcvf","order":"a1","kind":"instance","name":"Keyboard focus","component":"r541zy"}
+{"t":"node","id":"lgofsv","section":"sidebar","parent":"3mrf30","order":"a1","kind":"instance","name":"Recovery","style":{"background":[{"color":"$over"}]},"component":"gy5cwi"}
+{"t":"node","id":"mzkgba","section":"sidebar","parent":"40ms1m","order":"a2","kind":"instance","name":"Behind / About","style":{"bottom":12,"left":12,"position":"absolute"},"component":"2b9baq"}
+{"t":"node","id":"niswic","section":"sidebar","parent":"oboga8","order":"a4","kind":"frame","name":"Frame"}
+{"t":"node","id":"nrtqh4","section":"sidebar","parent":"rb6azs","order":"a1","kind":"frame","name":"Frame","style":{"align-items":"center","background":[{"color":"$fill"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":1,"color":"$ready","display":"flex","font-family":"$ui","font-size":"$xs","font-weight":400,"height":34,"justify-content":"space-between","line-height":"16px","margin":["$s6",0,0,0],"padding":[0,"$s12"]}}
+{"t":"node","id":"nttmfg","section":"sidebar","parent":"rb6azs","order":"a0","kind":"text","name":"↑　 Upload","style":{"line-height":"38px","padding":[0,"$s16"]},"text":"↑　 Upload"}
+{"t":"node","id":"oboga8","section":"sidebar","page":"d2ph26","order":"a3","kind":"frame","name":"Action comparison","style":{"background":[{"color":"$surface"}],"color":"$ink","display":"grid","font-family":"$ui","font-size":"$xs","font-weight":400,"gap":"$s16","grid-template-columns":"191px 191px 191px","line-height":"24px","padding":"$s16","width":661}}
+{"t":"node","id":"ogihfn","section":"sidebar","parent":"6jjf7f","order":"a5","kind":"instance","name":"Behind / About","style":{"bottom":12,"left":12,"position":"absolute","width":191},"component":"2b9baq"}
+{"t":"node","id":"opv0uo","section":"sidebar","parent":"nrtqh4","order":"a0","kind":"text","name":"•  Live log active","text":"•  Live log active"}
+{"t":"node","id":"p0tk26","section":"sidebar","parent":"aw60m1","order":"a1","kind":"instance","name":"Recovery","component":"gy5cwi"}
+{"t":"node","id":"q816jl","section":"sidebar","parent":"g3hbw3","order":"a1","kind":"text","name":"◇　Debug","style":{"color":"$muted","line-height":"38px","padding":[0,"$s16"]},"text":"◇　Debug"}
+{"t":"node","id":"qc89zj","section":"sidebar","parent":"h6ty54","order":"a0","kind":"text","name":"Idle · window closed","text":"Idle · window closed"}
+{"t":"node","id":"rb6azs","section":"sidebar","parent":"6jjf7f","order":"a1","kind":"frame","name":"Behind / Integrations","style":{"left":12,"position":"absolute","top":20,"width":191}}
+{"t":"node","id":"t17ix3","section":"sidebar","parent":"aw60m1","order":"a0","kind":"text","name":"Waiting for native idle","text":"Waiting for native idle"}
+{"t":"node","id":"tb11ob","section":"sidebar","parent":"8vfcvf","order":"a0","kind":"text","name":"Keyboard focus","text":"Keyboard focus"}
+{"t":"node","id":"urh3ie","section":"sidebar","parent":"uyr7pj","order":"a2","kind":"instance","name":"Behind / About","style":{"bottom":12,"left":12,"position":"absolute"},"component":"2b9baq"}
+{"t":"node","id":"uyr7pj","section":"sidebar","order":"a1","kind":"frame","name":"Wide sidebar","style":{"background":[{"color":"$surface"}],"height":736,"position":"relative","width":224}}
+{"t":"node","id":"v55pt5","section":"sidebar","parent":"oboga8","order":"aA","kind":"frame","name":"Frame"}
+{"t":"node","id":"vx23qd","section":"sidebar","parent":"150ffv","order":"a1","kind":"instance","name":"Press","component":"xldxdz"}
+{"t":"node","id":"wfcc80","section":"sidebar","parent":"6jjf7f","order":"a3","kind":"instance","name":"Recovery with lost window","style":{"background":[{"color":"$warn"}],"border-color":"$warnEdge","box-shadow":["$warnHalo"],"color":"$missing","left":12,"position":"absolute","top":197},"component":"gy5cwi","overrides":{"gy394z":{"style":{"display":"flex"},"text":"Choose the recording\nwindow again in…"}}}
+{"t":"node","id":"x8yo11","section":"sidebar","parent":"6jjf7f","order":"a0","kind":"frame","name":"Behind / Scrollbar","style":{"background":[{"color":"$rail"}],"border-radius":"$r","bottom":0,"height":252,"position":"absolute","right":1,"width":8}}
+{"t":"node","id":"xi0dg2","section":"sidebar","parent":"oboga8","order":"a0","kind":"frame","name":"Frame"}
+{"t":"node","id":"xjezy3","section":"sidebar","parent":"3mrf30","order":"a0","kind":"text","name":"Pointer over disabled action","text":"Pointer over disabled action"}
+{"t":"node","id":"xnezv1","section":"sidebar","parent":"oboga8","order":"a1","kind":"frame","name":"Frame"}
+{"t":"node","id":"xv54qo","section":"sidebar","parent":"xi0dg2","order":"a0","kind":"text","name":"Default","text":"Default"}
+{"t":"node","id":"xzlizg","section":"sidebar","parent":"xi0dg2","order":"a1","kind":"instance","name":"Ready","component":"9m4y7q"}
+{"t":"node","id":"yzmkek","section":"sidebar","parent":"150ffv","order":"a0","kind":"text","name":"Pressed · before transform","text":"Pressed · before transform"}
+{"t":"node","id":"0b6dny","section":"ui-kit","parent":"sqdohp","order":"a0","kind":"frame","name":"Frame","style":{"background":[{"color":"$green"}],"border-radius":"$dot","height":10,"width":10}}
+{"t":"node","id":"0dcbei","section":"ui-kit","parent":"jf1x2p","order":"a0","kind":"image","name":"Image","style":{"color":"$amber","height":12,"width":12},"asset":"043021bb903919668804bdb6fee0342072e4ffea5f03fbd857774c440179ad3b","alt":""}
+{"t":"node","id":"8p63iz","section":"ui-kit","parent":"qg4jv6","order":"a0","kind":"frame","name":"Frame","style":{"background":[{"color":"$green"}],"border-radius":"$dot","height":10,"width":10}}
+{"t":"node","id":"8zv9th","section":"ui-kit","parent":"xldxdz","order":"a1","kind":"text","name":"Ready to record.","text":"Ready to record."}
+{"t":"node","id":"9azsu2","section":"ui-kit","parent":"9m4y7q","order":"a2","kind":"frame","name":"Copy"}
+{"t":"node","id":"9m4y7q","section":"ui-kit","order":"a0","kind":"component","name":"Ready","style":{"background":[{"color":"$fill"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":1,"box-shadow":["$halo"],"color":"$ready","display":"flex","font-family":"$ui","font-size":"$sm","font-weight":500,"gap":"$s8","line-height":"20px","padding":["$s10","$s16"],"width":191},"variant":{"state":"default"},"set":"Recording action"}
+{"t":"node","id":"bp3zec","section":"ui-kit","parent":"lfu876","order":"a0","kind":"frame","name":"Dot","style":{"background":[{"color":"$green"}],"border-radius":"$dot","height":10,"width":10}}
+{"t":"node","id":"ex30j7","section":"ui-kit","parent":"9azsu2","order":"a0","kind":"text","name":"Window detail","style":{"color":"$muted","display":"none","font-family":"$ui","font-size":"$xs","font-weight":400,"line-height":"16px","margin":["$s4",0,0,0]},"text":"Choose the recording\nwindow again in…"}
+{"t":"node","id":"gvv0ui","section":"ui-kit","parent":"gy5cwi","order":"a1","kind":"frame","name":"Frame","style":{"flex-grow":1}}
+{"t":"node","id":"gy394z","section":"ui-kit","parent":"gvv0ui","order":"a1","kind":"text","name":"Detail","style":{"color":"$muted","display":"none","font-family":"$ui","font-size":"$xs","font-weight":400,"line-height":"16px","margin":["$s4",0,0,0]},"text":"Watching combat log"}
+{"t":"node","id":"gy5cwi","section":"ui-kit","order":"a4","kind":"component","name":"Recovery","style":{"background":[{"color":"$fill"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":1,"box-shadow":["$halo"],"color":"$ready","display":"flex","font-family":"$ui","font-size":"$sm","font-weight":500,"gap":"$s8","line-height":"20px","opacity":0.5,"padding":["$s10","$s16"],"width":191},"variant":{"state":"disabled"},"set":"Recording action"}
+{"t":"node","id":"h5jtll","section":"ui-kit","parent":"uc75yx","order":"a0","kind":"frame","name":"Frame","style":{"background":[{"color":"$green"}],"border-radius":"$dot","height":10,"width":10}}
+{"t":"node","id":"ibnsmv","section":"ui-kit","order":"a5","kind":"component","name":"Cancellable","style":{"background":[{"color":"$fill"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":1,"box-shadow":["$halo"],"color":"$ready","display":"flex","font-family":"$ui","font-size":"$sm","font-weight":500,"gap":"$s8","line-height":"20px","padding":["$s10","$s16"],"width":191},"variant":{"state":"loading"},"set":"Recording action"}
+{"t":"node","id":"j6fsdd","section":"ui-kit","parent":"gy5cwi","order":"a0","kind":"frame","name":"Frame","style":{"align-items":"center","display":"flex","height":20,"justify-content":"center","width":16}}
+{"t":"node","id":"jf1x2p","section":"ui-kit","parent":"ibnsmv","order":"a0","kind":"frame","name":"Frame","style":{"align-items":"center","display":"flex","height":20,"justify-content":"center","width":16}}
+{"t":"node","id":"kgli0y","section":"ui-kit","order":"a1","kind":"component","name":"Hover","style":{"background":[{"color":"$over"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":1,"box-shadow":["$halo"],"color":"$ready","display":"flex","font-family":"$ui","font-size":"$sm","font-weight":500,"gap":"$s8","line-height":"20px","padding":["$s10","$s16"],"position":"relative","top":-1,"width":191},"variant":{"state":"hover"},"set":"Recording action"}
+{"t":"node","id":"lfu876","section":"ui-kit","parent":"9m4y7q","order":"a0","kind":"frame","name":"Frame","style":{"align-items":"center","display":"flex","height":20,"justify-content":"center","width":16}}
+{"t":"node","id":"qbtnax","section":"ui-kit","parent":"kgli0y","order":"a1","kind":"text","name":"Ready to record.","text":"Ready to record."}
+{"t":"node","id":"qg4jv6","section":"ui-kit","parent":"r541zy","order":"a0","kind":"frame","name":"Frame","style":{"align-items":"center","display":"flex","height":20,"justify-content":"center","width":16}}
+{"t":"node","id":"qpj4st","section":"ui-kit","parent":"ibnsmv","order":"a1","kind":"text","name":"Starting… Cancel","text":"Starting… Cancel"}
+{"t":"node","id":"r541zy","section":"ui-kit","order":"a3","kind":"component","name":"Keyboard focus","style":{"background":[{"color":"$fill"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":1,"box-shadow":["$ring"],"color":"$ready","display":"flex","font-family":"$ui","font-size":"$sm","font-weight":500,"gap":"$s8","line-height":"20px","padding":["$s10","$s16"],"width":191},"variant":{"state":"focus"},"set":"Recording action"}
+{"t":"node","id":"s60uoz","section":"ui-kit","parent":"9azsu2","order":"Zz","kind":"text","name":"Label","text":"Ready to record."}
+{"t":"node","id":"sau23w","section":"ui-kit","parent":"gvv0ui","order":"a0","kind":"text","name":"Label","text":"Stopping…"}
+{"t":"node","id":"sqdohp","section":"ui-kit","parent":"kgli0y","order":"a0","kind":"frame","name":"Frame","style":{"align-items":"center","display":"flex","height":20,"justify-content":"center","width":16}}
+{"t":"node","id":"uc75yx","section":"ui-kit","parent":"xldxdz","order":"a0","kind":"frame","name":"Frame","style":{"align-items":"center","display":"flex","height":20,"justify-content":"center","width":16}}
+{"t":"node","id":"x5btib","section":"ui-kit","parent":"j6fsdd","order":"a0","kind":"image","name":"Image","style":{"color":"$amber","height":12,"width":12},"asset":"043021bb903919668804bdb6fee0342072e4ffea5f03fbd857774c440179ad3b","alt":""}
+{"t":"node","id":"xldxdz","section":"ui-kit","order":"a2","kind":"component","name":"Press","style":{"background":[{"color":"$over"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":1,"box-shadow":["$halo"],"color":"$ready","display":"flex","font-family":"$ui","font-size":"$sm","font-weight":500,"gap":"$s8","line-height":"20px","padding":["$s10","$s16"],"width":191},"variant":{"state":"pressed"},"set":"Recording action"}
+{"t":"node","id":"xom0rp","section":"ui-kit","parent":"r541zy","order":"a1","kind":"text","name":"Ready to record.","text":"Ready to record."}
+{"t":"review","id":"36j2k5","action":"approved","by":"RobDeFlop","time":"2026-12-30T19:22:38Z"}
+#assets
+#asset 043021bb903919668804bdb6fee0342072e4ffea5f03fbd857774c440179ad3b image/svg+xml 251
+PHN2ZwogIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICB3aWR0aD0iMjQiCiAg
+aGVpZ2h0PSIyNCIKICB2aWV3Qm94PSIwIDAgMjQgMjQiCiAgZmlsbD0ibm9uZSIKICBzdHJva2U9
+ImN1cnJlbnRDb2xvciIKICBzdHJva2Utd2lkdGg9IjIiCiAgc3Ryb2tlLWxpbmVjYXA9InJvdW5k
+IgogIHN0cm9rZS1saW5lam9pbj0icm91bmQiCj4KICA8cGF0aCBkPSJNMjEgMTJhOSA5IDAgMSAx
+LTYuMjE5LTguNTYiIC8+Cjwvc3ZnPgo=

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { useSettings } from "./SettingsContext";
 import { useMarker } from "./MarkerContext";
@@ -26,6 +26,8 @@ import {
 interface RecordingContextType {
   isRecording: boolean;
   isStarting: boolean;
+  isFinalizing: boolean;
+  stopAction: "cancelStart" | "stopRecording" | null;
   lastError: string | null;
   recordingWarning: string | null;
   captureWidth: number;
@@ -41,14 +43,73 @@ interface RecordingContextType {
   stopRecording: () => Promise<void>;
 }
 
+interface RecordingAttempt {
+  id: string;
+  cancelled: boolean;
+  phase: "preparing" | "sent" | "accepted";
+  cancelPreparation?: () => void;
+  reconcile?: () => void;
+  mode: AutoTriggerMode | null;
+}
+
+interface CombatWatch {
+  folder: string;
+  started: Promise<void>;
+  stopping?: Promise<void>;
+}
+
+async function waitForRecordingReply<T>(reply: Promise<T>, timeoutMessage: string): Promise<T> {
+  let timeout: number | undefined;
+  try {
+    return await Promise.race([
+      reply,
+      new Promise<never>((_, reject) => {
+        timeout = window.setTimeout(
+          () => reject(new Error(timeoutMessage)), RECORDING_EVENT_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+function requestStop(attempt: RecordingAttempt): Promise<string> {
+  return waitForRecordingReply(
+    invoke<string>("stop_recording", { sessionId: attempt.id }),
+    "Could not confirm the stop request.",
+  );
+}
+
+type RecordingSessionEvent = { sessionId: string } & (
+  | { kind: "warning" | "saveWarning" | "finalized"; message: string }
+  | { kind: "clearWarning" | "stopped" }
+  | { kind: "cleanup"; message: CleanupResult }
+);
+
+// Older recorders sent both save errors and transient statuses as untagged strings.
+const LEGACY_PLAYER_STATUSES = new Set([
+  "Enhanced recording is unavailable. Using the previous recorder.",
+  "Recording black video while the window is minimized.",
+  "Recording black video while the window is minimized. Restore it before stopping to avoid a partial save.",
+]);
+
 const RecordingContext = createContext<RecordingContextType | undefined>(undefined);
 
 export function RecordingProvider({ children }: { children: ReactNode }) {
   const [isRecording, setIsRecording] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
-  const pendingStart = useRef<{ cancelled: boolean; mode: AutoTriggerMode | null } | null>(null);
+  const [isFinalizing, setIsFinalizing] = useState(false);
+  const [stopAction, setStopAction] = useState<RecordingContextType["stopAction"]>(null);
+  const pendingStart = useRef<RecordingAttempt | null>(null);
+  const session = useRef<RecordingAttempt | null>(null);
+  const [acceptedSessionId, setAcceptedSessionId] = useState<string | null>(null);
+  const scopedEvents = useRef(false);
+  const missedStop = useRef(false);
+  const stopWaiters = useRef<Partial<Record<"stopped" | "finalized", (received?: boolean) => void>>>({});
   const [lastError, setLastError] = useState<string | null>(null);
-  const [recordingWarning, setRecordingWarning] = useState<string | null>(null);
+  const [playerStatus, setPlayerStatus] = useState<string | null>(null);
+  const [saveWarning, setSaveWarning] = useState<string | null>(null);
   const [captureWidth, setCaptureWidth] = useState(0);
   const [captureHeight, setCaptureHeight] = useState(0);
   const [recordingPath, setRecordingPath] = useState<string | null>(null);
@@ -56,8 +117,9 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   const [recordingStartTime, setRecordingStartTime] = useState<number | null>(null);
   const [recordingOrigin, setRecordingOrigin] = useState<RecordingOrigin | null>(null);
   const [activeAutoTriggerMode, setActiveAutoTriggerMode] = useState<AutoTriggerMode | null>(null);
-  const [isCombatWatchRunning, setIsCombatWatchRunning] = useState(false);
-  const [combatWatchWowFolder, setCombatWatchWowFolder] = useState<string | null>(null);
+  // Native watch lifetime spans sessions, including an outstanding start or stop reply.
+  const combatWatch = useRef<CombatWatch | null>(null);
+  const [runningWatch, setRunningWatch] = useState<CombatWatch | null>(null);
   // Three priority-ordered slots for the sidebar App Status detail line.
   // Priority: windowGoneDetail (1, highest) > combatWatchDetail (2) > autoRecordingConfigDetail (3).
   // appStatusDetail is derived from these and passed to consumers.
@@ -103,7 +165,97 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     activeAutoTriggerModeRef.current = activeAutoTriggerMode;
   }, [activeAutoTriggerMode]);
 
-  const ensureCombatWatchRunning = useCallback(async () => {
+  const clearLiveRecording = useCallback(() => {
+    clearPendingAutoStop();
+    setPlayerStatus(null);
+    setIsRecording(false);
+    isRecordingRef.current = false;
+    setRecordingStartTime(null);
+    setRecordingOrigin(null);
+    recordingOriginRef.current = null;
+    setActiveAutoTriggerMode(null);
+    activeAutoTriggerModeRef.current = null;
+  }, [clearPendingAutoStop]);
+
+  const stopped = useCallback(() => {
+    stopWaiters.current.stopped?.();
+    if (session.current?.cancelled) setStopAction(null);
+    session.current = null;
+    setAcceptedSessionId(null);
+    clearLiveRecording();
+    setIsFinalizing(false);
+    if (pendingStart.current) {
+      pendingStart.current.cancelled = true;
+      pendingStart.current = null;
+      operationInFlightRef.current = false;
+      setIsStarting(false);
+    }
+  }, [clearLiveRecording]);
+
+  // Never query before native acceptance: an idle reply could precede startup.
+  // Explicit Stop owns its event wait; idle is not evidence of a complete save.
+  useEffect(() => {
+    const attempt = session.current;
+    if (!attempt || attempt.id !== acceptedSessionId || isStarting) return;
+    let obsolete = false;
+    let checking = false;
+    let retry: number | undefined;
+    const current = () => !obsolete && session.current === attempt;
+    async function reconcile() {
+      if (!current() || checking) return;
+      window.clearTimeout(retry);
+      if (!stopWaiters.current.stopped) {
+        checking = true;
+        try {
+          const pending = await waitForRecordingReply(
+            invoke<boolean>("recording_session_pending"), "Could not check recording completion.",
+          );
+          if (current() && !stopWaiters.current.stopped && pending === false) {
+            missedStop.current = true;
+            stopped();
+            return;
+          }
+        } catch {
+          if (current()) console.warn("Could not check recording completion.");
+        } finally {
+          checking = false;
+        }
+      }
+      if (current()) retry = window.setTimeout(reconcile, 1000);
+    }
+    attempt.reconcile = reconcile;
+    if (isFinalizing) void reconcile();
+    else retry = window.setTimeout(reconcile, 1000);
+    return () => {
+      obsolete = true;
+      attempt.reconcile = undefined;
+      window.clearTimeout(retry);
+    };
+  }, [acceptedSessionId, isFinalizing, isStarting, stopped]);
+
+  const stopCombatWatch = useCallback((watch: CombatWatch) => {
+    if (!watch.stopping) {
+      watch.stopping = (async () => {
+        try {
+          await watch.started;
+        } catch {
+          // A rejected start released its slot without installing a watch.
+          return;
+        }
+        try {
+          await invoke("stop_combat_watch");
+          combatWatch.current = null;
+          setRunningWatch(null);
+        } catch (error) {
+          watch.stopping = undefined;
+          throw error;
+        }
+      })();
+    }
+    return watch.stopping;
+  }, []);
+
+  const ensureCombatWatchRunning = useCallback(async (isCurrent: () => boolean) => {
     const wowFolder = settings.wowFolder.trim();
     if (!wowFolder) {
       if (settings.enableAutoRecording) {
@@ -115,6 +267,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     const wowFolderIsValid = await invoke<boolean>("validate_wow_folder", {
       path: wowFolder,
     });
+    if (!isCurrent()) return false;
     if (!wowFolderIsValid) {
       if (settings.enableAutoRecording) {
         setAutoRecordingConfigDetail("Auto recording: WoW folder is invalid.");
@@ -122,46 +275,38 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       return false;
     }
 
-    await invoke("start_combat_watch", { wowFolder });
-    setIsCombatWatchRunning(true);
-    setCombatWatchWowFolder(wowFolder);
-    return true;
+    const existing = combatWatch.current;
+    if (existing) {
+      try {
+        await existing.started;
+        return isCurrent() && !existing.stopping && existing.folder === wowFolder;
+      } catch {
+        // A failed start from an earlier owner cannot fail the new recording.
+        if (!isCurrent()) return false;
+      }
+    }
+    const watch: CombatWatch = {
+      folder: wowFolder, started: invoke<void>("start_combat_watch", { wowFolder }),
+    };
+    combatWatch.current = watch;
+    try {
+      await watch.started;
+      setRunningWatch(watch);
+    } catch (error) {
+      combatWatch.current = null;
+      throw error;
+    }
+    return isCurrent() && !watch.stopping;
   }, [settings.enableAutoRecording, settings.wowFolder]);
 
-  const waitForEvent = async (eventName: string, timeoutMs: number): Promise<boolean> => {
+  const waitForEvent = (kind: "stopped" | "finalized"): Promise<boolean> => {
+    const waiters = stopWaiters.current;
     return new Promise((resolve) => {
-      let settled = false;
-      let disposeListener: (() => void) | null = null;
-
-      const finish = (receivedEvent: boolean) => {
-        if (settled) {
-          return;
-        }
-
-        settled = true;
-        clearTimeout(timeoutId);
-
-        if (disposeListener) {
-          disposeListener();
-        }
-
-        resolve(receivedEvent);
+      const timeout = window.setTimeout(() => resolve(false), RECORDING_EVENT_TIMEOUT_MS);
+      waiters[kind] = (received = true) => {
+        window.clearTimeout(timeout);
+        resolve(received);
       };
-
-      const timeoutId = window.setTimeout(() => {
-        finish(false);
-      }, timeoutMs);
-
-      listen(eventName, () => {
-        finish(true);
-      }).then((unlisten) => {
-        if (settled) {
-          unlisten();
-          return;
-        }
-
-        disposeListener = unlisten;
-      });
     });
   };
 
@@ -184,29 +329,32 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     };
   }, [isRecording, recordingStartTime]);
 
-  // Poll the running window list every 3 seconds while idle to detect if the selected window
-  // has been closed. Paused during recording because the Rust backend handles that at 150 ms.
-  // A title match alone cannot authorize a different window.
+  // Rust monitors live capture. Startup cancellation shows the target even before Stop replies.
+  const pauseWindowChecks = isRecording && stopAction !== "cancelStart";
   useEffect(() => {
     const hwnd = settings.captureWindowHwnd;
     const title = settings.captureWindowTitle;
-    if (isRecording || settings.captureSource !== "window" || !hwnd) {
+    if (pauseWindowChecks || settings.captureSource !== "window" || !hwnd) {
       setWindowGoneDetail(null);
       setIsSelectedWindowAlive(true);
       return;
     }
 
     let cancelled = false;
+    let nextCheckId = 0;
+    let lastAppliedCheckId = 0;
 
     const checkWindowAlive = async () => {
+      if (cancelled) return;
+      const checkId = ++nextCheckId;
       try {
         const windows = await invoke<{ hwnd: string; title: string; identity: string }[]>("list_capture_windows");
-        if (cancelled) {
-          return;
-        }
+        // Slow replies still count unless a newer check already updated the target.
+        if (cancelled || checkId < lastAppliedCheckId) return;
 
         const exactMatch = windows.some((w) => w.hwnd === hwnd && w.title === title &&
           (!settings.captureWindowIdentity || w.identity === settings.captureWindowIdentity));
+        lastAppliedCheckId = checkId;
         if (exactMatch) {
           setIsSelectedWindowAlive(true);
           setWindowGoneDetail(null);
@@ -216,7 +364,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         setIsSelectedWindowAlive(false);
         setWindowGoneDetail("Choose the recording window again in Settings.");
       } catch (error) {
-        console.warn("Failed to check if selected window is still running:", error);
+        if (!cancelled) console.warn("Failed to check if selected window is still running:", error);
       }
     };
 
@@ -225,35 +373,78 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true;
-      clearInterval(intervalId);
+      window.clearInterval(intervalId);
     };
-  }, [isRecording, settings]);
+  }, [
+    pauseWindowChecks, settings.captureSource, settings.captureWindowHwnd,
+    settings.captureWindowTitle, settings.captureWindowIdentity,
+  ]);
 
   useEffect(() => {
-    const unlistenRecordingStopped = listen("recording-stopped", () => {
-      clearPendingAutoStop();
-      setIsRecording(false);
-      isRecordingRef.current = false;
-      setRecordingStartTime(null);
-      setRecordingOrigin(null);
-      setActiveAutoTriggerMode(null);
-      if (pendingStart.current) pendingStart.current.cancelled = true;
+    let disposed = false;
+    const subscriptions: UnlistenFn[] = [];
+    async function subscribe<T>(name: string, handler: EventCallback<T>): Promise<void> {
+      try {
+        const unsubscribe = await listen<T>(name, handler);
+        if (disposed) unsubscribe();
+        else subscriptions.push(unsubscribe);
+      } catch (error) {
+        console.error(`Failed to subscribe to ${name}:`, error);
+      }
+    }
+
+    const status = (message: string | null) => {
+      const current = session.current;
+      // Cancellation can fail. The same session still owns its latest status until Stop succeeds.
+      if (!current) return;
+      if (pendingStart.current || (isRecordingRef.current && !operationInFlightRef.current)) {
+        setPlayerStatus(message);
+      }
+    };
+
+    void subscribe<RecordingSessionEvent>("recording-session", ({ payload }) => {
+      // Rust sends this before its legacy copy. Keep ignoring those copies across restarts.
+      scopedEvents.current = true;
+      if (payload.kind === "saveWarning") {
+        // Publication can report an error after stopped has already started the next pull.
+        setSaveWarning(payload.message);
+        return;
+      }
+      if (payload.sessionId !== session.current?.id) return;
+      switch (payload.kind) {
+        case "warning": status(payload.message); break;
+        case "clearWarning": status(null); break;
+        case "finalized": stopWaiters.current.finalized?.(); break;
+        case "stopped": stopped(); break;
+      }
     });
 
-    const unlistenRecordingWarning = listen<string>("recording-warning", (event) => {
-      setRecordingWarning(event.payload);
+    void subscribe("recording-stopped", () => {
+      // After recovery even the first untagged terminal events may belong to an old pull.
+      if (scopedEvents.current || missedStop.current || session.current?.cancelled) {
+        session.current?.reconcile?.();
+      } else if (isRecordingRef.current || stopWaiters.current.stopped) stopped();
+    });
+    void subscribe("recording-finalized", () => {
+      if (!scopedEvents.current && !missedStop.current && session.current) {
+        stopWaiters.current.finalized?.();
+      }
+    });
+    void subscribe<string>("recording-warning", ({ payload }) => {
+      if (scopedEvents.current) return;
+      if (!LEGACY_PLAYER_STATUSES.has(payload)) setSaveWarning(payload);
+      else if (!missedStop.current) status(payload);
+    });
+    void subscribe("recording-warning-cleared", () => {
+      if (!scopedEvents.current && !missedStop.current) status(null);
     });
 
-    const unlistenRecordingWarningCleared = listen("recording-warning-cleared", () => {
-      setRecordingWarning(null);
-    });
-
-    const unlistenCleanup = listen<CleanupResult>("storage-cleanup", (event) => {
+    void subscribe<CleanupResult>("storage-cleanup", (event) => {
       const { deleted_count, freed_bytes } = event.payload;
       console.info(`Deleted ${deleted_count} old recording(s) (${(freed_bytes / (1024 ** 3)).toFixed(2)} GB) to stay within storage limit`);
     });
 
-    const unlistenCombatEvent = listen<CombatEvent>("combat-event", (event) => {
+    void subscribe<CombatEvent>("combat-event", (event) => {
       if (!isRecordingRef.current) {
         return;
       }
@@ -262,7 +453,8 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       addEvent(gameEvent);
     });
 
-    const unlistenCombatTrigger = listen<CombatTriggerEvent>("combat-trigger", (event) => {
+    void subscribe<CombatTriggerEvent>("combat-trigger", (event) => {
+      if (session.current?.cancelled) return;
       const trigger = event.payload;
       if (pendingStart.current) {
         if (trigger.triggerType === "end" && pendingStart.current.mode === trigger.mode) {
@@ -321,7 +513,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       }
     });
 
-    const unlistenCombatWatchStatus = listen<CombatWatchStatusEvent>("combat-watch-status", (event) => {
+    void subscribe<CombatWatchStatusEvent>("combat-watch-status", (event) => {
       const statusPayload = event.payload;
       const logSuffix = statusPayload.watchedLogPath
         ? ` (${statusPayload.watchedLogPath})`
@@ -330,15 +522,16 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     });
 
     return () => {
-      unlistenRecordingStopped.then((unsubscribe) => unsubscribe());
-      unlistenRecordingWarning.then((unsubscribe) => unsubscribe());
-      unlistenRecordingWarningCleared.then((unsubscribe) => unsubscribe());
-      unlistenCleanup.then((unsubscribe) => unsubscribe());
-      unlistenCombatEvent.then((unsubscribe) => unsubscribe());
-      unlistenCombatTrigger.then((unsubscribe) => unsubscribe());
-      unlistenCombatWatchStatus.then((unsubscribe) => unsubscribe());
+      disposed = true;
+      for (const unsubscribe of subscriptions) {
+        try {
+          unsubscribe();
+        } catch (error) {
+          console.warn("Failed to remove a recording listener:", error);
+        }
+      }
     };
-  }, [addEvent, clearPendingAutoStop, settings.enableAutoRecording]);
+  }, [addEvent, clearPendingAutoStop, settings.enableAutoRecording, stopped]);
 
   const loadPlaybackMetadata = useCallback(async (filePath: string) => {
     if (isRecordingRef.current || !isPlaybackFileSelected(filePath)) {
@@ -374,19 +567,47 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     setPlaybackMetadataEpoch((currentEpoch) => currentEpoch + 1);
   }, []);
 
+  const cancelAcceptedStart = useCallback(async (
+    attempt: RecordingAttempt, reason: "user" | "watchFailure",
+  ) => {
+    try {
+      await requestStop(attempt);
+      if (session.current !== attempt) return;
+      clearLiveRecording();
+      setIsFinalizing(true);
+    } catch (error) {
+      if (session.current !== attempt) return;
+      attempt.cancelled = false;
+      setStopAction(null);
+      if (reason === "user") setLastError(getErrorMessage(error));
+      else console.warn("Could not stop recording after combat watch setup failed:", error);
+    }
+  }, [clearLiveRecording]);
+
   const startRecordingInternal = useCallback(
-    async (origin: RecordingOrigin, autoTriggerMode: AutoTriggerMode | null = null) => {
-      if (operationInFlightRef.current || isRecordingRef.current) {
+    async (
+      origin: RecordingOrigin,
+      autoTriggerMode: AutoTriggerMode | null = null,
+      queuedRestart = false,
+    ) => {
+      const previous = session.current;
+      if (operationInFlightRef.current || isRecordingRef.current || previous?.cancelled) {
         return;
       }
 
+      const attempt: RecordingAttempt = {
+        id: crypto.randomUUID(), phase: "preparing", cancelled: false, mode: autoTriggerMode,
+      };
       operationInFlightRef.current = true;
-      const attempt = { cancelled: false, mode: autoTriggerMode };
+      // A failed Stop can retain a restart for its own retry, never for a new session.
+      pendingAutoStartModeRef.current = null;
+      session.current = attempt;
       pendingStart.current = attempt;
       setIsStarting(true);
       setLastError(null);
-      setRecordingWarning(null);
-      let recordingStarted = false;
+      setPlayerStatus(null);
+      // A queued restart can run on either side of the previous save warning.
+      if (!queuedRestart) setSaveWarning(null);
 
       try {
         const bitrateSettings = QUALITY_SETTINGS[settings.videoQuality];
@@ -406,22 +627,54 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
           enable_recording_diagnostics: settings.enableRecordingDiagnostics,
         };
 
+        // Rust attaches any existing watch at media start, without comparing folders.
+        const watch = combatWatch.current;
+        if (watch && (watch.stopping || watch.folder !== settings.wowFolder.trim())) {
+          const prepareWatch = async () => {
+            if (previous && (await invoke<boolean>("recording_session_pending")) !== false) {
+              throw new Error("Recording already in progress");
+            }
+            if (session.current === attempt && !attempt.cancelled) await stopCombatWatch(watch);
+          };
+          const cancelled = new Promise<void>((resolve) => { attempt.cancelPreparation = resolve; });
+          await waitForRecordingReply(
+            Promise.race([prepareWatch(), cancelled]), "Could not confirm the combat watch stopped.",
+          );
+          attempt.cancelPreparation = undefined;
+          if (session.current !== attempt || attempt.cancelled) return;
+        }
+        attempt.phase = "sent";
         const result = await invoke<RecordingStartedPayload>("start_recording", {
+          sessionId: attempt.id,
           settings: recordingSettings,
           outputFolder: settings.outputFolder,
           maxStorageBytes: settings.maxStorageGB * 1024 * 1024 * 1024,
         });
 
+        if (session.current !== attempt) return;
+        attempt.phase = "accepted";
+        setAcceptedSessionId(attempt.id);
         if (attempt.cancelled) {
-          // A stop can reach Rust before the start command has claimed its gate.
-          await invoke("stop_recording");
-          return;
+          setIsFinalizing(true);
+          setIsStarting(false);
+          try {
+            // A pre-acceptance Stop can miss the gate, even with a nonempty reply.
+            await requestStop(attempt);
+            if (session.current === attempt) setPlayerStatus(null);
+            return;
+          } catch (error) {
+            if (session.current !== attempt) return;
+            // Keep a live session stoppable if the cancellation signal failed.
+            attempt.cancelled = false;
+            setStopAction(null);
+            setLastError(getErrorMessage(error));
+          }
         }
         clearEvents();
-        recordingStarted = true;
         isRecordingRef.current = true;
         setIsStarting(false);
         setIsRecording(true);
+        setIsFinalizing(false);
         setRecordingOrigin(origin);
         setActiveAutoTriggerMode(origin === "auto" ? autoTriggerMode : null);
         setRecordingPath(result.output_path);
@@ -430,34 +683,46 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         setRecordingStartTime(Date.now() - result.elapsed_ms);
         setRecordingDuration(Math.floor(result.elapsed_ms / 1000));
 
-        const watchStarted = await ensureCombatWatchRunning();
-        if (watchStarted && !attempt.cancelled) {
+        const watchStarted = await ensureCombatWatchRunning(
+          () => session.current === attempt && !attempt.cancelled,
+        );
+        if (watchStarted && session.current === attempt && !attempt.cancelled) {
           await invoke("set_combat_watch_recording_output", {
             recordingOutputPath: result.output_path,
           });
         }
       } catch (error) {
+        if (session.current !== attempt) return;
         if (attempt.cancelled) return;
-        if (recordingStarted) {
-          await invoke("stop_recording").catch(() => undefined);
-          setIsRecording(false);
-          setRecordingStartTime(null);
-          setRecordingOrigin(null);
-          setActiveAutoTriggerMode(null);
-        }
-        setRecordingWarning(null);
         console.error("Failed to start recording:", error);
         setLastError(getErrorMessage(error));
+        if (attempt.phase === "accepted") {
+          // A watch setup failure after acceptance still requires publication.
+          attempt.cancelled = true;
+          setStopAction("cancelStart");
+          await cancelAcceptedStart(attempt, "watchFailure");
+        }
         if (origin === "manual") throw error;
       } finally {
-        pendingStart.current = null;
-        setIsStarting(false);
-        operationInFlightRef.current = false;
+        if (pendingStart.current === attempt) {
+          if (attempt.phase !== "accepted") {
+            setPlayerStatus(null);
+            session.current = previous;
+            setStopAction(null);
+            previous?.reconcile?.();
+          }
+          pendingStart.current = null;
+          setIsStarting(false);
+          operationInFlightRef.current = false;
+        }
       }
     },
     [
       clearEvents,
+      cancelAcceptedStart,
       ensureCombatWatchRunning,
+      stopCombatWatch,
+      settings.wowFolder,
       settings.captureSource,
       settings.captureWindowHwnd,
       settings.captureWindowTitle,
@@ -477,23 +742,33 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   const stopRecordingInternal = useCallback(
     async (isManualStop: boolean) => {
       const attempt = pendingStart.current;
-      if (attempt && !attempt.cancelled) {
+      if (attempt) {
+        if (attempt.cancelled) return;
         attempt.cancelled = true;
+        setStopAction("cancelStart");
         pendingAutoStartModeRef.current = null;
         clearPendingAutoStop();
-        try {
-          await invoke("stop_recording");
-        } catch (error) {
-          attempt.cancelled = false;
-          setLastError(getErrorMessage(error));
+        if (attempt.phase === "preparing") {
+          attempt.cancelPreparation?.();
+          return;
         }
-        return;
+        if (attempt.phase === "sent") {
+          // The start reply owns the outcome. Neither a late acknowledgement nor
+          // a failed early signal can undo cancellation after acceptance.
+          void requestStop(attempt).catch(() => {
+            if (session.current === attempt) console.warn("Could not cancel recording startup.");
+          });
+          return;
+        }
+        return cancelAcceptedStart(attempt, "user");
       }
-      if (operationInFlightRef.current) {
+      const current = session.current;
+      if (!current || operationInFlightRef.current || !isRecordingRef.current || current.cancelled) {
         return;
       }
 
       if (isManualStop) {
+        setStopAction("stopRecording");
         pendingAutoStartModeRef.current = null;
       }
 
@@ -521,10 +796,12 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        const waitForFinalize = waitForEvent("recording-finalized", RECORDING_EVENT_TIMEOUT_MS);
-        const waitForStopped = waitForEvent("recording-stopped", RECORDING_EVENT_TIMEOUT_MS);
+        stopWaiters.current = {};
+        const waitForFinalize = waitForEvent("finalized");
+        const waitForStopped = waitForEvent("stopped");
 
-        await invoke("stop_recording");
+        await requestStop(current);
+        setPlayerStatus(null);
 
         const finalizedReceived = await Promise.race([
           waitForFinalize,
@@ -549,39 +826,35 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         }
         if (!stoppedReceived) {
           console.warn("Timed out waiting for recording-stopped event");
+          missedStop.current = true;
+          setIsFinalizing(session.current !== null);
         }
-
-        setIsRecording(false);
-        isRecordingRef.current = false;
-        setRecordingStartTime(null);
-        setRecordingOrigin(null);
-        recordingOriginRef.current = null;
-        setActiveAutoTriggerMode(null);
-        activeAutoTriggerModeRef.current = null;
-
-        if (isManualStop && !settings.enableAutoRecording && isCombatWatchRunning) {
-          await invoke("stop_combat_watch").catch(() => undefined);
-          setIsCombatWatchRunning(false);
-          setCombatWatchWowFolder(null);
-        }
+        clearLiveRecording();
       } catch (error) {
+        setIsFinalizing(false);
         console.error("Failed to stop recording:", error);
         setLastError(getErrorMessage(error));
-        throw error;
+        if (isManualStop) throw error;
+        return;
       } finally {
+        if (isManualStop) setStopAction(null);
+        stopWaiters.current.stopped?.(false);
+        stopWaiters.current.finalized?.(false);
+        stopWaiters.current = {};
         operationInFlightRef.current = false;
       }
 
       const queuedAutoStartMode = pendingAutoStartModeRef.current;
       pendingAutoStartModeRef.current = null;
       if (queuedAutoStartMode && settings.enableAutoRecording && !isRecordingRef.current) {
-        void startRecordingInternal("auto", queuedAutoStartMode);
+        void startRecordingInternal("auto", queuedAutoStartMode, true);
       }
     },
     [
       activeAutoTriggerMode,
+      cancelAcceptedStart,
+      clearLiveRecording,
       clearPendingAutoStop,
-      isCombatWatchRunning,
       recordingPath,
       recordingStartTime,
       settings.enableAutoRecording,
@@ -653,60 +926,31 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   }, [isRecording, recordingOrigin, stopRecordingInternal]);
 
   useEffect(() => {
-    let isDisposed = false;
-
-    const syncCombatWatch = async () => {
-      const wowFolder = settings.wowFolder.trim();
-      const shouldKeepWatchRunning = settings.enableAutoRecording || isRecording;
-
-      if (!wowFolder || !shouldKeepWatchRunning) {
-        if (isCombatWatchRunning) {
-          await invoke("stop_combat_watch").catch(() => undefined);
-          if (!isDisposed) {
-            setIsCombatWatchRunning(false);
-            setCombatWatchWowFolder(null);
-          }
-        }
-        return;
+    // Startup owns binding. Until native completion, Rust still needs that watch
+    // to flush metadata and propagate any write failure to the save result.
+    if (isStarting || acceptedSessionId || session.current) return;
+    const wowFolder = settings.wowFolder.trim();
+    if (runningWatch) {
+      if (!settings.enableAutoRecording || runningWatch.folder !== wowFolder) {
+        void stopCombatWatch(runningWatch).catch(() => console.warn("Could not stop the combat watch."));
       }
-
-      if (isCombatWatchRunning && combatWatchWowFolder && combatWatchWowFolder !== wowFolder) {
-        await invoke("stop_combat_watch").catch(() => undefined);
-        if (!isDisposed) {
-          setIsCombatWatchRunning(false);
-          setCombatWatchWowFolder(null);
-        }
-      }
-
-      try {
-        const watchStarted = await ensureCombatWatchRunning();
-        if (!isDisposed) {
-          if (watchStarted) {
-            setIsCombatWatchRunning(true);
-            setCombatWatchWowFolder(wowFolder);
-          } else if (isCombatWatchRunning) {
-            await invoke("stop_combat_watch").catch(() => undefined);
-            setIsCombatWatchRunning(false);
-            setCombatWatchWowFolder(null);
-          }
-        }
-      } catch (error) {
+      return;
+    }
+    if (settings.enableAutoRecording && wowFolder) {
+      let obsolete = false;
+      void ensureCombatWatchRunning(() => !obsolete && !session.current).catch((error) => {
         console.warn("Failed to synchronize combat watch:", error);
-      }
-    };
-
-    void syncCombatWatch();
-
-    return () => {
-      isDisposed = true;
-    };
+      });
+      return () => { obsolete = true; };
+    }
   }, [
-    combatWatchWowFolder,
+    acceptedSessionId,
+    runningWatch,
     ensureCombatWatchRunning,
-    isCombatWatchRunning,
-    isRecording,
+    isStarting,
     settings.enableAutoRecording,
     settings.wowFolder,
+    stopCombatWatch,
   ]);
 
   useEffect(() => {
@@ -720,8 +964,10 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       value={{
         isRecording,
         isStarting,
+        isFinalizing,
+        stopAction,
         lastError,
-        recordingWarning,
+        recordingWarning: isRecording ? playerStatus : isStarting ? null : saveWarning,
         captureWidth,
         captureHeight,
         recordingPath,

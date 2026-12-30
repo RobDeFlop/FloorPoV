@@ -1,0 +1,62 @@
+{"mazok":1}
+{"t":"file","name":"enhanced-gpu-recording-supplement","widths":[800],"phase":"approved"}
+{"t":"brief","idea":"R1: show only the highest priority notice during active recording, retaining errors and live warning state.","references":["enhanced-gpu-recording.mazok hwu5mk, ocg1h9","VideoPlayer.tsx"],"preferences":"Crop the 800×500 minimum Home window to its 250×320 player and retained 288 px Events. Preserve existing dismiss and splitter.","direction":"Keep the Windows media surface dark in both themes. Inter proxies Segoe UI 12/16 and 12/20. Use existing red errors and amber warning only. No added controls or motion.","platform":"desktop","inputs":["pointer","keyboard"],"screens":["Home / narrow player collisions"],"inventory":["Player notice"]}
+{"t":"token","id":"amber","kind":"color","value":"#fef3c6","description":"Warning text."}
+{"t":"token","id":"edge","kind":"color","value":"#713e3e","description":"Screenshot border on tint."}
+{"t":"token","id":"error","kind":"color","value":"#ffe2e2","description":"Red 100 error text."}
+{"t":"token","id":"full","kind":"color","value":"#460809","description":"Fullscreen error."}
+{"t":"token","id":"ink","kind":"color","value":"#e5e5e5","themes":{"light":"#262626"},"description":"Events text."}
+{"t":"token","id":"line","kind":"color","value":"#70591b","description":"Warning border."}
+{"t":"token","id":"media","kind":"color","value":"#0b0b0b","themes":{"light":"#222222"},"description":"Player in both themes."}
+{"t":"token","id":"panel","kind":"color","value":"#171717","themes":{"dark":"#171717","light":"#fafafa"},"description":"Events surface."}
+{"t":"token","id":"ring","kind":"color","value":"#ffffff73","description":"Existing white 45% keyboard ring."}
+{"t":"token","id":"shot","kind":"color","value":"#2f1414","themes":{"light":"#432727"},"description":"Screenshot tint over media."}
+{"t":"token","id":"tint","kind":"color","value":"#2f2009","themes":{"light":"#42331d"},"description":"Amber tint over media."}
+{"t":"token","id":"ui","kind":"font","value":"Inter","description":"Windows system proxy."}
+{"t":"section","id":"edge-cases","name":"Edge cases","order":"a2"}
+{"t":"section","id":"shared-components","name":"Shared components","order":"a1","role":"shared"}
+{"t":"section","id":"ui-kit","name":"UI kit","order":"a0","role":"kit"}
+{"t":"page","id":"oemhwu","section":"edge-cases","name":"Edge cases","order":"a0"}
+{"t":"page","id":"pe8gtn","section":"edge-cases","name":"Parts and states","order":"a1"}
+{"t":"set","id":"Behind / Events","description":"Retain the existing Events column beside narrow playback. Do not change filters or rows.","kind":"display"}
+{"t":"set","id":"Player notice","description":"Show one upper player notice during recording. Do not mount the other candidates underneath it.","kind":"feedback","axes":[{"key":"source","role":"other","values":["fullscreen","screenshot","recording"]}],"notes":["Fullscreen error precedes screenshot error. Keep Dismiss screenshot error available when that error is visible.","Recompute the live status after dismissal: minimized before fallback. Success cannot displace either.","No interaction on the status itself. Dismiss is unchanged context, enabled whenever present. No loading, retry or empty placeholder."],"group":"feedback"}
+{"t":"node","id":"0x6isw","section":"edge-cases","parent":"c6zfh7","order":"a0","kind":"instance","name":"Live fallback","component":"8f4hky"}
+{"t":"node","id":"19egce","section":"edge-cases","parent":"dpvwp3","order":"a1","kind":"instance","name":"Recording","component":"8f4hky","overrides":{"6ck1hm":{"text":"Recording black video while the window is minimized."}}}
+{"t":"node","id":"33zibs","section":"edge-cases","parent":"wvrweh","order":"a0","kind":"text","name":"Screenshot error · focus","style":{"margin":[0,0,12,0]},"text":"Screenshot error · focus"}
+{"t":"node","id":"3v0zkd","section":"edge-cases","theme":"dark","order":"a0","kind":"frame","name":"Fullscreen error over screenshot and fallback","style":{"display":"flex","height":320,"width":538}}
+{"t":"node","id":"4eppe1","section":"edge-cases","parent":"hv7xbp","order":"a0","kind":"frame","name":"Behind / Player","style":{"background":[{"color":"$media"}],"padding":12,"width":250}}
+{"t":"node","id":"4zj8s6","section":"edge-cases","parent":"4eppe1","order":"a0","kind":"instance","name":"Minimized wins","component":"8f4hky","overrides":{"6ck1hm":{"text":"Recording black video while the window is minimized. Restore it before stopping to avoid a partial save."}}}
+{"t":"node","id":"5fqtdj","section":"edge-cases","parent":"nyuckh","order":"a0","kind":"instance","name":"Fullscreen wins","component":"22w3jt"}
+{"t":"node","id":"6cbrou","section":"edge-cases","parent":"dlxqtn","order":"a0","kind":"frame","name":"Behind / Player","style":{"background":[{"color":"$media"}],"padding":12,"width":250}}
+{"t":"node","id":"c6zfh7","section":"edge-cases","parent":"vnopzu","order":"a0","kind":"frame","name":"Behind / Player","style":{"background":[{"color":"$media"}],"padding":12,"width":250}}
+{"t":"node","id":"dlxqtn","section":"edge-cases","theme":"light","order":"a1","kind":"frame","name":"Screenshot error over fallback","style":{"display":"flex","height":320,"width":538}}
+{"t":"node","id":"dpvwp3","section":"edge-cases","parent":"quooti","order":"a2","kind":"frame","name":"Frame","style":{"width":226}}
+{"t":"node","id":"euxl8z","section":"edge-cases","parent":"wvrweh","order":"a1","kind":"instance","name":"Screenshot","component":"8dkk60","overrides":{"lvq0r3":{"style":{"border-radius":4,"stroke":{"color":"$ring","width":2,"align":"outer"}}},"qzq71g":{"text":"Choose an output folder in Settings before saving screenshots."}}}
+{"t":"node","id":"gxnbsn","section":"edge-cases","parent":"j1n59c","order":"a1","kind":"instance","name":"Fullscreen","component":"22w3jt"}
+{"t":"node","id":"hv7xbp","section":"edge-cases","theme":"dark","order":"a2","kind":"frame","name":"Dismiss while minimized","style":{"display":"flex","height":320,"width":538}}
+{"t":"node","id":"iiphae","section":"edge-cases","parent":"j1n59c","order":"a0","kind":"text","name":"Fullscreen error","style":{"margin":[0,0,12,0]},"text":"Fullscreen error"}
+{"t":"node","id":"j1n59c","section":"edge-cases","parent":"quooti","order":"a0","kind":"frame","name":"Frame","style":{"width":226}}
+{"t":"node","id":"k7urx4","section":"edge-cases","parent":"hv7xbp","order":"a1","kind":"instance","name":"Behind / Events","component":"xh8658"}
+{"t":"node","id":"nkdhms","section":"edge-cases","parent":"dlxqtn","order":"a1","kind":"instance","name":"Behind / Events","component":"xh8658"}
+{"t":"node","id":"nyuckh","section":"edge-cases","parent":"3v0zkd","order":"a0","kind":"frame","name":"Behind / Player","style":{"background":[{"color":"$media"}],"padding":12,"width":250}}
+{"t":"node","id":"q1aal5","section":"edge-cases","parent":"vnopzu","order":"a1","kind":"instance","name":"Behind / Events","component":"xh8658"}
+{"t":"node","id":"quooti","section":"edge-cases","page":"pe8gtn","theme":"dark","order":"a4","kind":"frame","name":"One visible notice","style":{"background":[{"color":"$media"}],"color":"$ink","display":"flex","font-family":"$ui","font-size":14,"font-weight":400,"gap":24,"line-height":"20px","padding":24,"width":800}}
+{"t":"node","id":"r1qd7r","section":"edge-cases","parent":"6cbrou","order":"a0","kind":"instance","name":"Screenshot wins","component":"8dkk60"}
+{"t":"node","id":"v7zf9u","section":"edge-cases","parent":"dpvwp3","order":"a0","kind":"text","name":"After dismissal · minimized","style":{"margin":[0,0,12,0]},"text":"After dismissal · minimized"}
+{"t":"node","id":"vnopzu","section":"edge-cases","theme":"light","order":"a3","kind":"frame","name":"Dismiss or restore • fallback over stale success","style":{"display":"flex","height":320,"width":538}}
+{"t":"node","id":"wvrweh","section":"edge-cases","parent":"quooti","order":"a1","kind":"frame","name":"Frame","style":{"width":226}}
+{"t":"node","id":"xu8d67","section":"edge-cases","parent":"3v0zkd","order":"a1","kind":"instance","name":"Behind / Events","component":"xh8658"}
+{"t":"node","id":"1gkwzx","section":"shared-components","parent":"xh8658","order":"a1","kind":"text","name":"Encounters　 Deaths　 Markers　 Not","style":{"margin":[8,0],"padding":[6,0]},"text":"Encounters　 Deaths　 Markers　 Notes"}
+{"t":"node","id":"edqr1e","section":"shared-components","parent":"xh8658","order":"a0","kind":"text","name":"☷　Events","style":{"font-family":"$ui","font-size":14,"font-weight":600,"line-height":"20px"},"text":"≡　Events"}
+{"t":"node","id":"nvin92","section":"shared-components","parent":"xh8658","order":"a2","kind":"text","name":"No events match the current filt","style":{"margin":[16,0]},"text":"No events match the current filters."}
+{"t":"node","id":"xh8658","section":"shared-components","order":"a0","kind":"component","name":"Behind / Events","style":{"background":[{"color":"$panel"}],"color":"$ink","font-family":"$ui","font-size":12,"height":320,"line-height":"16px","padding":[8,13],"width":288},"set":"Behind / Events"}
+{"t":"node","id":"22w3jt","section":"ui-kit","order":"a0","kind":"component","name":"Fullscreen","style":{"background":[{"color":"$full"}],"border-radius":4,"color":"$error","font-family":"$ui","font-size":12,"line-height":"16px","padding":[8,12],"width":226},"variant":{"source":"fullscreen"},"set":"Player notice"}
+{"t":"node","id":"6ck1hm","section":"ui-kit","parent":"8f4hky","order":"a1","kind":"text","name":"Message","style":{"width":176},"text":"Enhanced recording is unavailable. Using the previous recorder."}
+{"t":"node","id":"8dkk60","section":"ui-kit","order":"a1","kind":"component","name":"Screenshot","style":{"align-items":"start","background":[{"color":"$shot"}],"border-color":"$edge","border-radius":4,"border-style":"solid","border-width":1,"color":"$error","display":"flex","font-family":"$ui","font-size":12,"gap":8,"line-height":"20px","padding":[8,12],"width":226},"variant":{"source":"screenshot"},"set":"Player notice"}
+{"t":"node","id":"8f4hky","section":"ui-kit","order":"a2","kind":"component","name":"Recording","style":{"align-items":"start","background":[{"color":"$tint"}],"border-color":"$line","border-radius":4,"border-style":"solid","border-width":1,"color":"$amber","display":"flex","font-family":"$ui","font-size":12,"gap":8,"line-height":"20px","padding":[8,12],"width":226},"variant":{"source":"recording"},"set":"Player notice"}
+{"t":"node","id":"8q19e4","section":"ui-kit","parent":"8dkk60","order":"a0","kind":"text","name":"⚠","style":{"font-family":"$ui","font-size":15,"line-height":"16px","margin":[2,0,0,0],"width":16},"text":"⚠"}
+{"t":"node","id":"jcmudc","section":"ui-kit","parent":"8f4hky","order":"a0","kind":"text","name":"⚠","style":{"font-family":"$ui","font-size":15,"line-height":"16px","margin":[2,0,0,0],"width":16},"text":"⚠"}
+{"t":"node","id":"lvq0r3","section":"ui-kit","parent":"8dkk60","order":"a2","kind":"text","name":"Behind / Dismiss screenshot error","style":{"font-family":"$ui","font-size":16,"line-height":"18px","text-align":"center","width":18},"text":"×"}
+{"t":"node","id":"qzq71g","section":"ui-kit","parent":"8dkk60","order":"a1","kind":"text","name":"Message","style":{"width":150},"text":"Could not save the screenshot."}
+{"t":"node","id":"sja2j5","section":"ui-kit","parent":"22w3jt","order":"a0","kind":"text","name":"Could not enter fullscreen.","text":"Could not enter fullscreen."}
+{"t":"review","id":"rwftvv","action":"approved","by":"RobDeFlop","time":"2026-12-30T03:23:16Z"}

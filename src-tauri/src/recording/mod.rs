@@ -5,7 +5,7 @@ mod model;
 mod mp4;
 mod packets;
 mod segments;
-mod session;
+pub(crate) mod session;
 pub(crate) mod storage;
 mod window_capture;
 
@@ -91,6 +91,7 @@ pub async fn start_recording(
     settings: crate::settings::RecordingSettings,
     output_folder: String,
     max_storage_bytes: u64,
+    session_id: Option<String>,
 ) -> Result<model::RecordingStartedPayload, String> {
     session::start_windows_recording(
         app_handle,
@@ -98,6 +99,7 @@ pub async fn start_recording(
         settings,
         output_folder,
         max_storage_bytes,
+        session_id,
     )
     .await
 }
@@ -172,15 +174,27 @@ pub(crate) fn finish_library_recording(output_path: &str) -> String {
 }
 
 #[tauri::command]
-pub async fn stop_recording(
-    state: tauri::State<'_, model::SharedRecordingState>,
-) -> Result<String, String> {
-    Ok(request_stop(state.inner()).await)
+pub async fn recording_session_pending(
+    state: tauri::State<'_, SharedRecordingState>,
+) -> Result<bool, ()> {
+    Ok(state.read().await.completion.is_some())
 }
 
-async fn request_stop(state: &SharedRecordingState) -> String {
+#[tauri::command]
+pub async fn stop_recording(
+    state: tauri::State<'_, model::SharedRecordingState>,
+    session_id: Option<String>,
+) -> Result<String, String> {
+    Ok(request_stop(state.inner(), session_id.as_deref()).await)
+}
+
+async fn request_stop(state: &SharedRecordingState, session_id: Option<&str>) -> String {
     let (output_path, stop_tx) = {
         let mut recording_state = state.write().await;
+        // A delayed cancellation must not take the next session's cutoff or sender.
+        if session_id.is_some() && recording_state.session_id.as_deref() != session_id {
+            return String::new();
+        }
 
         // A pending start is cancellable before it has an output reservation.
         let output_path = recording_state
@@ -262,20 +276,37 @@ pub(crate) enum RecordingOnQuit {
 }
 
 pub(crate) async fn prepare_for_window_quit(state: &SharedRecordingState) -> RecordingOnQuit {
-    let mut state = state.write().await;
-    // Take the snapshot under the same lock as start_recording so a new session
-    // cannot start between observing an idle recorder and exiting the app.
-    state.starts_blocked_for_quit = true;
-    match state.completion.clone() {
-        None => RecordingOnQuit::Idle,
-        Some(completion) if state.is_stopping || !state.is_recording => {
-            if let Some(stop) = state.take_stop_signal() {
-                // Dropping the last sender also cancels a probe or pending retry.
-                drop(stop);
-            }
-            RecordingOnQuit::Saving(completion)
+    let mut gate = state.write().await;
+    gate.starts_blocked_for_quit = true;
+    // An export can outlive a whole recording. Retain the result even if the
+    // session clears its slot while the native picker still owns the window.
+    let completion = gate.completion.clone();
+    if gate.is_stopping || !gate.is_recording {
+        drop(gate.take_stop_signal());
+    }
+    if let Some(mut cleanup) = gate.diagnostics.prepare_for_quit() {
+        drop(gate);
+        if cleanup.wait_for(|done| *done).await.is_err() {
+            tracing::warn!("GPU test worker disconnected during shutdown");
         }
-        Some(completion) => RecordingOnQuit::Capturing(completion),
+        gate = state.write().await;
+    }
+    // Give the native owner one deletion attempt before shutdown. A sharing
+    // violation is recoverable on restart and must not keep the app open.
+    if let Some(first) = &gate.diagnostics.first_deletion {
+        let mut attempted = first.subscribe();
+        drop(gate);
+        if attempted.wait_for(|done| *done).await.is_err() {
+            tracing::warn!("GPU test cleanup disconnected during shutdown");
+        }
+        gate = state.write().await;
+    }
+    match completion {
+        None => RecordingOnQuit::Idle,
+        Some(completion) if gate.is_recording && !gate.is_stopping => {
+            RecordingOnQuit::Capturing(completion)
+        }
+        Some(completion) => RecordingOnQuit::Saving(completion),
     }
 }
 
@@ -530,13 +561,17 @@ pub(crate) mod tests {
         tauri::async_runtime::block_on(async {
             let state = SharedRecordingState::default();
             let (stop_tx, mut stop_rx) = mpsc::channel(1);
-            state.write().await.stop_tx = Some(stop_tx);
+            *state.write().await = RecordingState {
+                session_id: Some("pending".into()),
+                stop_tx: Some(stop_tx),
+                ..RecordingState::default()
+            };
             let before = Instant::now();
-            assert!(request_stop(&state).await.is_empty());
+            assert!(request_stop(&state, Some("pending")).await.is_empty());
             let cutoff = state.read().await.stop_requested_at().unwrap();
             assert!((before..=Instant::now()).contains(&cutoff));
             assert_eq!(stop_rx.try_recv(), Ok(()));
-            assert!(request_stop(&state).await.is_empty());
+            assert!(request_stop(&state, None).await.is_empty());
             assert_eq!(state.read().await.stop_requested_at(), Some(cutoff));
             assert_eq!(
                 stop_rx.try_recv(),

@@ -38,6 +38,24 @@ Events use log-clock differences when possible and recording-relative elapsed ti
 High-volume events have a live persistence cap; structural events bypass it. A dropped count
 means the saved list may be incomplete.
 
+[RecordingContext](../../src/contexts/RecordingContext.tsx) defers watch teardown and
+folder changes until [native completion](03-recording.md), including after startup
+cancellation, binding failure or a Stop timeout. `stop_combat_watch` removes the watch
+and only logs a write failure. Leaving it bound lets `finish_combat_watch_recording`
+retry the metadata write and return an error that prevents successful finalization.
+
+The context tracks `start_combat_watch` through its reply independently of the recording
+that requested it. A late success still needs idle teardown when auto-recording is off,
+even if the next recording fails to start. A successor can share a pending start for
+the same folder, but only the current, uncanceled session can bind its output. A failed
+older watch start does not prevent a fresh attempt.
+
+Rust reuses a running watch without checking its folder. Before sending `start_recording`,
+the context waits for any teardown and stops a conflicting watch, including a pending
+start. If the previous recording may still be publishing, it first requires confirmed
+native idle. Cancellation abandons the wait, not the underlying watch operation. A failed
+teardown retains the watch for retry. See the [watch ordering tests](../../src/contexts/RecordingContext.test.ts).
+
 ## Other writers
 
 - [Manual markers](../../src-tauri/src/recording/mod.rs) use elapsed time from the recorder's

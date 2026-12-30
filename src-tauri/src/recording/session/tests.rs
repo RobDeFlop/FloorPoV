@@ -7,7 +7,7 @@ use crate::recording::{
 use std::fs;
 use std::sync::{Arc, Mutex};
 
-enum Script {
+pub(super) enum Script {
     Picker,
     Cancel,
     Denied,
@@ -68,8 +68,9 @@ impl Recorder for Script {
     }
 }
 
-fn request(folder: &RecordingTestFolder) -> Request<()> {
+pub(super) fn request(folder: &RecordingTestFolder) -> Request<()> {
     Request {
+        session_id: None,
         source: Source::Window(None),
         audio: Audio::Game,
         rate: 30,
@@ -192,6 +193,39 @@ fn quit_cancels_pending_start_and_concurrent_start_cannot_claim_the_gate() {
 }
 
 #[test]
+fn delayed_stop_cannot_cancel_a_different_session_or_read_its_path() {
+    let folder = RecordingTestFolder::new();
+    let state = SharedRecordingState::default();
+    tauri::async_runtime::block_on(async {
+        let mut current = request(&folder);
+        current.session_id = Some("current".into());
+        let output = start(
+            state.clone(),
+            current,
+            Script::Capture,
+            PathBuf::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let mut completion = state.read().await.completion.clone().unwrap();
+        assert!(recording::request_stop(&state, Some("old"))
+            .await
+            .is_empty());
+        assert_eq!(state.read().await.stop_requested_at(), None);
+        assert_eq!(
+            recording::request_stop(&state, Some("current")).await,
+            output.output_path
+        );
+        tokio::time::timeout(Duration::from_secs(3), completion.wait_for(Option::is_some))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(state.read().await.session_id.is_none());
+    });
+}
+
+#[test]
 fn stopping_before_first_media_ignores_late_progress_and_releases_the_reservation() {
     let folder = RecordingTestFolder::new();
     let state = SharedRecordingState::default();
@@ -229,7 +263,7 @@ fn revocation_keeps_the_prepared_segment_and_warns_instead_of_reporting_full_suc
         Script::Revoke,
         PathBuf::new(),
         move |event| match event {
-            Event::Warning(message) => tx.send(message.to_owned()).unwrap(),
+            Event::SaveWarning(message) => tx.send(message.to_owned()).unwrap(),
             Event::Finalized(_) => panic!("revoked session was reported complete"),
             _ => {}
         },

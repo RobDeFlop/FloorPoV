@@ -1,5 +1,6 @@
 //! One start gate and media timeline for manual and unattended recordings.
 mod common;
+pub(crate) mod diagnostics;
 mod events;
 mod probe;
 mod segment_runner;
@@ -32,6 +33,7 @@ enum Audio {
 }
 
 struct Request<S> {
+    session_id: Option<String>,
     source: Source<S>,
     audio: Audio,
     rate: u32,
@@ -79,11 +81,17 @@ trait Recorder: Send + 'static {
         stop: &Stop,
     ) -> Result<Ready<Self::Plan>, StartError>;
     fn record(&self, plan: &mut Self::Plan, session: &mut Session) -> Result<(), String>;
+    fn publication_tool(_plan: &Self::Plan) -> Option<&Path> {
+        None
+    }
 }
 
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", content = "message", rename_all = "camelCase")]
 enum Event<'a> {
     Cleanup(crate::settings::CleanupResult),
     Warning(&'a str),
+    SaveWarning(&'a str),
     ClearWarning,
     Finalized(&'a str),
     Stopped,
@@ -104,6 +112,7 @@ struct Session {
     durations: Vec<Duration>,
     retain_parts: bool,
     audio_start: Option<AudioStart>,
+    visible_warning: Option<&'static str>,
 }
 
 impl Session {
@@ -221,7 +230,11 @@ impl Session {
             .map_err(RecordingSaveError::Video)?;
         // Keep the plan's verified executable handle alive through recovery and publication.
         let capture = recorder.record(&mut plan, self);
-        self.state.blocking_write().is_stopping = true;
+        let cutoff = {
+            let mut gate = self.state.blocking_write();
+            gate.is_stopping = true;
+            gate.stop_requested_at()
+        };
         let output = &self.output.output_path;
         if self.paths.is_empty() && self.started.is_some() {
             // A failed attempt can contain data even when no segment was confirmed.
@@ -242,22 +255,24 @@ impl Session {
             tracing::warn!(%reason, "Recording interrupted before publication; retained workspace");
             return Err(RecordingSaveError::Video(reason));
         }
-        let joined_all_parts = segments::publish_segments(
-            file_tool,
+        let publication = segments::publish_segments(
+            R::publication_tool(&plan).unwrap_or(file_tool),
             &self.workspace,
             &self.paths,
             &self.durations,
             Path::new(output),
             Some(identity),
             self.retain_parts || capture.is_err(),
-        )
-        .map_err(RecordingSaveError::Video)?;
+        );
         tracing::info!(
             finalization_ms = finalizing.elapsed().as_millis(),
-            complete = joined_all_parts && capture.is_ok(),
+            stop_to_publish_ms = cutoff.map(|stop| stop.elapsed().as_millis()),
+            published = publication.is_ok(),
+            complete = matches!(publication, Ok(true)) && capture.is_ok(),
             interrupted = capture.is_err(),
             "Recording publication"
         );
+        let joined_all_parts = publication.map_err(RecordingSaveError::Video)?;
         if let Err(reason) = capture {
             tracing::warn!(%reason, "Recording interrupted; retained original segments");
             return Err(RecordingSaveError::Partial);
@@ -282,11 +297,19 @@ async fn start<R: Recorder>(
     let (stop_tx, stop) = mpsc::channel(1);
     let (completion, completion_rx) = watch::channel(None);
     let (started, result) = oneshot::channel();
-    {
+    let cleanup = {
         let mut gate = state.write().await;
         super::ensure_recording_can_start(&gate)?;
+        gate.session_id = request.session_id.clone();
         gate.stop_tx = Some(stop_tx);
         gate.completion = Some(completion_rx);
+        gate.diagnostics.preempt()
+    };
+    // Reserve the recording first, then release the lock while the isolated writer exits.
+    if let Some(mut cleanup) = cleanup {
+        if cleanup.wait_for(|done| *done).await.is_err() {
+            tracing::warn!("GPU test worker disconnected during recording preemption");
+        }
     }
     std::thread::spawn(move || {
         let mut session = Session {
@@ -306,12 +329,14 @@ async fn start<R: Recorder>(
             durations: Vec::new(),
             retain_parts: false,
             audio_start: None,
+            visible_warning: None,
         };
         let save = session.run(recorder, request, &file_tool);
         let mut gate = state.blocking_write();
         let was_recording = gate.is_recording;
         *gate = super::RecordingState {
             starts_blocked_for_quit: gate.starts_blocked_for_quit,
+            diagnostics: std::mem::take(&mut gate.diagnostics),
             ..Default::default()
         };
         if let Some(started) = session.started {
@@ -336,7 +361,7 @@ async fn start<R: Recorder>(
                     RecordingSaveError::Metadata(_) => "The recording was saved, but some combat markers may be missing.",
                 };
                 tracing::error!(message, "Recording finalization incomplete");
-                (session.emit)(Event::Warning(message));
+                (session.emit)(Event::SaveWarning(message));
             }
         }
         completion.send_replace(Some(if !was_recording && session.paths.is_empty() {

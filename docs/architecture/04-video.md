@@ -32,13 +32,132 @@ media starts. An explicit choice cannot silently change encoder.
 `(width × height × fps / (1920 × 1080 × 30)) ^ 0.85`, rounds and clamps to the quality
 band. High starts at 12 Mbps at the reference workload.
 
-Two independent [trials](../recording-trial.md) default to off. Direct GPU capture skips
-the frame download for eligible NVIDIA window recordings with NVENC. Other configurations
-use baseline capture. `FLOORPOV_WGC` overrides the saved preference.
-`FLOORPOV_RECORDER=clocked` selects a [separate writer](../../src-tauri/src/recording/session/windows/clocked.rs)
-for windows. It requires its own pinned FFmpeg and cuts video and audio at the first Stop
-timestamp. Neither trial establishes a gameplay performance gain.
+For NVENC windows with audio at 30 or 60 FPS, the default writer and GPU test keep
+both the WGC cap and constant output rate at the selected rate.
+[SegmentConfig](../../src-tauri/src/recording/ffmpeg.rs) assigns each input timestamp to
+its containing frame interval (`fps=30:round=down` or `fps=60:round=down`). It delays the
+[fragmented MP4 header](09-storage.md) so FFmpeg can account for reordered video and AAC
+priming. This applies to Direct and standard capture, including pre-media fallback to
+standard with NVENC. It excludes black segments, probes, Direct 2× and the clocked writer.
+This [native timing correction](../spikes/005-standard-nvenc-timing.md) predates the
+saved preference integration. It does not select Direct, the clocked writer or 4×.
+See the [clock estimate](05-audio.md) and the [30 FPS](../spikes/001-nvenc-window-timing.md)
+and [60 FPS](../spikes/002-nvenc-60-fps.md) trials.
 
-The AMF tests in `ffmpeg.rs` check tuning, not capture quality. For a driver change, use the
-[bundled binary](../ffmpeg.md) and [record a trial](../spikes/README.md) with minimize,
-restore, deliberate occlusion and stop. Check the saved frames, not just the process exit.
+[Enhanced GPU recording](../recording-trial.md) defaults to off. At 30 or 60 FPS it
+requests Direct, which can skip the frame download for a visible, non-minimized
+window on one verified NVIDIA/NVENC or AMD/AMF adapter. The driver and window output must
+be known and all attached outputs must report SDR. Auto tries the matching encoder first.
+An explicit mismatch, unknown or mixed hardware, display capture and a minimized start
+stay on standard capture. AMD Direct stays on the default recorder at the selected rate.
+
+With no trial overrides, [Writer::select](../../src-tauri/src/recording/session/windows.rs)
+also selects the clocked writer and 4× input for eligible NVIDIA windows using NVENC,
+including Auto. The worker verifies the [local pin](../ffmpeg.md). Both saved and explicit
+starts exclude only the pin check from the 15-second preparation budget. A failed check
+also leaves the remaining time intact. The worker checks cancellation before probing.
+If the pin is unavailable for a saved request, the worker
+keeps the previous writer, bundled FFmpeg and original Direct request at the selected
+rate and reports the [fallback](03-recording.md). Ineligibility alone is not a pin failure.
+The selected audio mode, including off, does not affect eligibility.
+
+The [generated probe](../../src-tauri/src/recording/session/probe.rs) requires an actual
+encode and decode. Direct also checks a known color conversion, decoded 4:2:0 and color
+signaling. A pre-media device or encoder failure can retry standard capture with the same
+encoder. Only Auto can then change encoders. If Auto leaves NVENC before media, the
+saved option returns to the bundled recorder without 4×. A device recheck can also end
+clocked eligibility before media. In either case `verify_clocked_candidates` defers the
+replacement probe until the [audio worker](05-audio.md) has exited. A same-writer retry
+keeps preroll. Once media starts the recorder cannot
+switch writer, transport or encoder to hide a failure. See [eligibility](../../src-tauri/src/recording/window_capture.rs)
+and [fallback tests](../../src-tauri/src/recording/session/windows/tests.rs).
+
+Setting **any** of `FLOORPOV_WGC`, `FLOORPOV_RECORDER` or `FLOORPOV_WGC_4X`, even
+to an empty or invalid value, suppresses the saved clocked and 4× request. Only
+`FLOORPOV_WGC` overrides the saved transport. `FLOORPOV_RECORDER=clocked` explicitly
+selects the [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs)
+for windows. A bad pin blocks that explicit start. The clocked writer cuts video and
+audio at the first Stop timestamp. Neither trial establishes a gameplay performance gain.
+
+`FLOORPOV_WGC_4X=1` additionally requests a higher [input cap](../../src-tauri/src/recording/model.rs)
+for clocked NVENC windows on one verified NVIDIA SDR adapter. A visible, eligible start
+is required even on standard capture. A Direct device retry before media can keep the cap
+on the same eligible adapter. [Device rechecks](../../src-tauri/src/recording/session/windows.rs)
+share one eligibility result between transport and sampling when needed. A change of
+device or loss of eligibility cannot grant 4×.
+A Direct 2× request excludes it, even on fallback. Only live window segments use 120/30
+or 240/60 input/output. At 240/60 only, [the filter](../../src-tauri/src/recording/ffmpeg.rs)
+selects the last sample in the output interval to avoid carrying an initial blank ahead
+of a painted sample in that interval. This does not change the default writer’s timing,
+probes, GPU test, black frames or output rate. See [trial 003](../spikes/003-clocked-wgc.md).
+
+### Clocked window restarts
+
+On restore, the [paced black writer](../../src-tauri/src/recording/session/windows/clocked.rs)
+waits up to six seconds for that window attempt. A live restart ends black at its
+confirmed media origin. If the window minimizes again before confirmation, the
+[segment runner](../../src-tauri/src/recording/session/segment_runner.rs) joins the
+readers. A clean flush with encoded frames ends black at the sampled pre-encode origin
+and keeps the short segment. It does not clear and reissue the minimized warning.
+A clean empty attempt with the same window still minimized keeps the black writer
+running, including a minimize before input setup. A later restore can try again.
+[Input setup](../../src-tauri/src/recording/ffmpeg.rs) returns the original window
+status. A later minimize cannot override failed identity validation. FFmpeg's
+informational and verbose lines do not count as failures when they print paths.
+If Stop arrives before launch or the new writer shuts down cleanly on Stop without
+media, black ends at the first Stop cutoff even if the same window is visible again.
+A missing cutoff, ambiguous media, a changed target or a failed writer interrupts
+capture instead of filling the gap with black.
+
+See the [restart and Stop tests](../../src-tauri/src/recording/session/windows/clocked.rs).
+For the [short hardware check](../../src-tauri/src/recording/session/windows/tests/qualification/clocked_window.rs),
+set `FLOORPOV_TEST_FFMPEG` to the [clocked pin](../ffmpeg.md). Run this test alone from
+`src-tauri` on an interactive NVIDIA SDR desktop. It targets the first status poll
+on restore and fails if the restore already confirmed. It checks the short segment's
+encoded slices against the saved MP4, decodes the video and checks child cleanup.
+
+```powershell
+cargo test --locked --lib recording::session::windows::tests::qualification::clocked_window::reminimize_during_direct_restart_60 -- --ignored --exact --nocapture --test-threads=1
+```
+
+## On-demand GPU test
+
+The [fixture](../../src-tauri/src/recording/session/diagnostics/fixture.rs) draws known
+RGB patches, a flash, a restore bit and changing binary IDs in a nonactivating tool window.
+It checks the owning process, thread, style, visibility and minimized state. The recorder's
+window graph addresses that HWND only, without cursor capture. Generated stereo PCM goes
+directly to FFmpeg on a private outbound pipe. There is no WASAPI, desktop or personal
+window input. The test ignores both trials and runs the generated probe without the
+recording startup cache. It uses one continuous WGC writer across a real minimize and
+restore, not the recording session's black segment or publication machinery.
+
+The test checks the actual FFmpeg input format, HWND, encoder mapping and output progress
+separately. Missing evidence cannot pass. A confirmed failure before encoding reports
+`none`. An interrupted writer retains each confirmed value and reports `unknown` for
+missing evidence. The [terminal result](../../src-tauri/src/recording/session/diagnostics/mod.rs)
+and [Settings](../../src/components/settings/GpuCaptureDiagnostics.tsx) show the 30 or
+60 FPS target only for a confirmed encoder, even if the path is unknown. The rate does
+not establish a path or a pass. See the [interrupted writer test](../../src-tauri/src/recording/session/diagnostics/fixture.rs).
+A [lost worker result](../../src-tauri/src/recording/session/diagnostics/tests.rs)
+leaves both unknown. A classified device, encoder or size failure can retry only before
+media, not merely because path or encoder evidence is missing. The [decoder](../../src-tauri/src/recording/session/diagnostics/media.rs)
+checks the MP4, video and audio spans, color patches, Direct color tag, distinct increasing
+IDs on both sides of restore and the first decoded frame carrying the restore bit. The
+report includes its time, the 100 ms transition tolerance and both cue measurements.
+The absolute difference from the fixture's restore time must be strictly below 100 ms.
+A retained pre-restore frame followed by late recovery fails even if both cues match.
+At each cue the absolute flash–click, flash–marker and click–marker offsets must each
+be strictly below 50 ms. Both signals must precede minimize for the first cue and follow
+both restore and the decoded restore bit for the second. Only a confirmed post-restore
+flash–click mismatch gets the specific sync message.
+
+[Local failure traces](../../src-tauri/src/recording/session/diagnostics/mod.rs) identify
+target setup, probe, capture, video or audio decode, validation and deadline failures.
+They record bounded causes such as access loss or audio failure and whether an attempt
+can retry. They do not include raw errors, FFmpeg output, device or window identifiers,
+paths or report handles. See the [trace and retry test](../../src-tauri/src/recording/session/diagnostics/tests.rs).
+
+The [local report](09-storage.md) describes only this run. A standard fallback never
+counts as Direct. These checks do not qualify AMD hardware, gameplay, sustained sync,
+Windows audio devices or performance. For a driver change, use the [bundled binary](../ffmpeg.md)
+and [record a trial](../spikes/README.md) on the actual device.

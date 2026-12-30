@@ -10,7 +10,10 @@ identifies the activity that owns an automatic recording. These are not capture 
 [RecordingContext](../../src/contexts/RecordingContext.tsx) owns timers, the pending mode
 and the actual start and stop calls. With auto-recording disabled both edges are ignored.
 During startup the context cancels a pending automatic start on a matching end and
-ignores other triggers. Otherwise it applies the following rules:
+ignores other triggers. If native startup succeeds after cancellation, the context
+blocks new starts until [confirmed completion](03-recording.md). It ignores triggers
+before evaluating policy for a canceled start, even if watch binding settles before
+the Stop reply. Otherwise it applies the following rules:
 
 | Condition | Result |
 | --- | --- |
@@ -28,10 +31,16 @@ an automatic session when no operation is underway. A positive check resets the 
 ## Ordering cases to preserve or decide explicitly
 
 There is one pending start slot, not a queue of all triggers. A later eligible start
-replaces the pending mode. A rejected stop command throws before consuming the slot.
-An event timeout, by contrast, still clears UI recording state and reaches the queued
-start check. That check requires auto-recording enabled and an idle UI; Rust can still
-reject the start. Start completion does not drain the slot.
+replaces the pending mode. A rejected or unanswered stop command reports the error
+and leaves the slot available for an automatic retry of the same live session. A manual
+caller also receives the rejection. [RecordingContext](../../src/contexts/RecordingContext.tsx)
+clears any leftover mode when it admits a new start. A later recording cannot consume
+the old slot, whether the stopped event came before or after the failure or only
+[native idle](03-recording.md) confirmed termination. See the [ordering tests](../../src/contexts/RecordingContext.test.ts).
+
+An event timeout after acknowledgment still clears UI recording state and reaches the
+queued start check. That check requires auto-recording enabled and an idle UI; Rust can
+still reject the start. Start completion does not drain the slot.
 
 A manual stop clears the slot before awaiting the backend, so a new non-raid start
 during that wait can repopulate it. [T-02](12-decisions.md#target-decisions) resolves Q-01
@@ -43,4 +52,5 @@ but uses the path captured before stop. The [final path](03-recording.md) can di
 check which naming rules apply before changing this behavior.
 
 Run `bun test src/utils/auto-record-policy.test.ts` for the decision table. Test delayed
-stop events separately: a pure policy test does not exercise timers or Tauri delivery.
+stop events with the [mounted session tests](../../src/contexts/RecordingContext.test.ts):
+a pure policy test does not exercise timers or Tauri delivery.

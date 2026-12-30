@@ -318,6 +318,12 @@ pub(crate) fn is_expected_audio_disconnect_error(error: &str) -> bool {
         || error.contains("connection reset")
 }
 
+// Hardware qualification runs one session per process. Keep the actual generator
+// clock independent of any clicks that survive encoding and publication.
+#[cfg(test)]
+pub(super) static PULSE_CLOCK: std::sync::OnceLock<(std::time::Instant, usize)> =
+    std::sync::OnceLock::new();
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,6 +347,7 @@ mod tests {
             .as_millis() as usize
             % 2000;
         let mut frame = phase * 48;
+        PULSE_CLOCK.get_or_init(|| (origin, frame));
         for chunk in 1.. {
             let deadline = origin + Duration::from_millis(chunk * 20);
             if !matches!(

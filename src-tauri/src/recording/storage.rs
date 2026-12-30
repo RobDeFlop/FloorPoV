@@ -20,6 +20,15 @@ use windows_sys::Win32::Storage::FileSystem::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RecordingFileIdentity(u64, u128);
 
+impl RecordingFileIdentity {
+    pub(super) fn bytes(self) -> [u8; 24] {
+        let mut bytes = [0; 24];
+        bytes[..8].copy_from_slice(&self.0.to_le_bytes());
+        bytes[8..].copy_from_slice(&self.1.to_le_bytes());
+        bytes
+    }
+}
+
 #[cfg(windows)]
 pub(super) fn recording_file_identity(file: &File) -> io::Result<RecordingFileIdentity> {
     let mut information = FILE_ID_INFO::default();
@@ -182,6 +191,23 @@ fn open_owned_recording_for_deletion(path: &Path) -> io::Result<Option<(File, Me
         .access_mode(FILE_GENERIC_READ | DELETE)
         .share_mode(FILE_SHARE_READ);
     open_owned_recording(path, options)
+}
+
+pub(super) fn discard_synthetic_file(
+    path: &Path,
+    expected: RecordingFileIdentity,
+) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options
+        .access_mode(FILE_GENERIC_READ | DELETE)
+        .share_mode(FILE_SHARE_READ);
+    let Some((file, _)) = open_regular_recording(path, options)? else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    if recording_file_identity(&file)? != expected {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    mark_recording_for_deletion(&file)
 }
 
 pub(super) fn discard_empty_recording(

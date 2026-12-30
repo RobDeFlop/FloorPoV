@@ -60,10 +60,26 @@ impl RecordingSettings {
     }
 
     pub fn effective_bitrate(&self, width: u32, height: u32) -> u32 {
+        Self::scaled_bitrate(
+            &self.video_quality,
+            self.frame_rate,
+            self.bitrate,
+            width,
+            height,
+        )
+    }
+
+    pub(crate) fn scaled_bitrate(
+        quality: &str,
+        rate: u32,
+        bitrate: u32,
+        width: u32,
+        height: u32,
+    ) -> u32 {
         let reference_workload = (Self::REFERENCE_WIDTH as f64)
             * (Self::REFERENCE_HEIGHT as f64)
             * (Self::REFERENCE_FRAME_RATE as f64);
-        let capture_workload = (width as f64) * (height as f64) * (self.frame_rate as f64);
+        let capture_workload = (width as f64) * (height as f64) * (rate as f64);
 
         let normalized_scale = if reference_workload > 0.0 {
             (capture_workload / reference_workload).powf(0.85)
@@ -71,8 +87,8 @@ impl RecordingSettings {
             1.0
         };
 
-        let target_bitrate = (self.bitrate as f64 * normalized_scale).round() as u32;
-        let (minimum_bitrate, maximum_bitrate) = Self::bitrate_bounds_bps(&self.video_quality);
+        let target_bitrate = (bitrate as f64 * normalized_scale).round() as u32;
+        let (minimum_bitrate, maximum_bitrate) = Self::bitrate_bounds_bps(quality);
 
         target_bitrate.clamp(minimum_bitrate, maximum_bitrate)
     }

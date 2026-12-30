@@ -194,7 +194,7 @@ fn inject_fault(root: &Path, failure: Fault) {
         move |event| match event {
             Event::Finalized(_) => events.send("published").unwrap(),
             Event::Warning(CLOCKED_MINIMIZED_WARNING) => events.send("minimized").unwrap(),
-            Event::Warning(_) => events.send("warning").unwrap(),
+            Event::Warning(_) | Event::SaveWarning(_) => events.send("warning").unwrap(),
             Event::Stopped => events.send("stopped").unwrap(),
             _ => {}
         },
@@ -475,7 +475,10 @@ fn exercise(encoder: &str, transport: Transport, rate: u32, audio: Audio, scenar
     let result = tauri::async_runtime::block_on(async {
         if matches!(scenario, Scenario::Immediate | Scenario::Switching) {
             let completion = state.read().await.completion.clone().unwrap();
-            assert_eq!(recording::request_stop(&state).await, output.output_path);
+            assert_eq!(
+                recording::request_stop(&state, None).await,
+                output.output_path
+            );
             // Quit while the manually stopped recording is still saving.
             recording::save_before_window_quit(&state, completion).await
         } else {
@@ -533,6 +536,7 @@ fn exercise(encoder: &str, transport: Transport, rate: u32, audio: Audio, scenar
             clicks.last().unwrap()
         );
         verify_sync(&binary, path, &video, &visible);
+        verify_decoded_sync(&binary, path, &visible, None);
         for pulse in 0..=((after - before) / 2.0).round() as usize {
             let expected = before + 2.0 * pulse as f64;
             assert!(

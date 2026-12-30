@@ -120,9 +120,13 @@ export function VideoPlayer() {
     message: string;
   } | null>(null);
   const isCapturingScreenshotRef = useRef(false);
+  const screenshotSource = useRef(0);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
 
   const showVideo = Boolean(videoSrc) && !isRecording;
+  const showRecordingWarning = isRecording && Boolean(recordingWarning) &&
+    !fullscreenError && screenshotNotice?.kind !== "error";
+  const showScreenshot = !isRecording || (!fullscreenError && !showRecordingWarning);
   const autoExitAttemptedRef = useRef(false);
   useEffect(() => {
     if (showVideo || fullscreenPhase === "windowed") {
@@ -261,6 +265,7 @@ export function VideoPlayer() {
       return;
     }
 
+    const source = screenshotSource.current;
     isCapturingScreenshotRef.current = true;
     setIsCapturingScreenshot(true);
     setScreenshotNotice(null);
@@ -272,11 +277,13 @@ export function VideoPlayer() {
         timestampSeconds: currentTime,
         fileStem: screenshotFileStemFromPath(loadedFilePath),
       });
+      if (source !== screenshotSource.current) return;
       setScreenshotNotice({
         kind: "success",
         message: `Saved to ${savedPath}`,
       });
     } catch (error) {
+      if (source !== screenshotSource.current) return;
       setScreenshotNotice({
         kind: "error",
         message: getErrorMessage(error) || "Could not save the screenshot.",
@@ -570,6 +577,7 @@ export function VideoPlayer() {
       setVideoNativeSize({ width: 0, height: 0 });
     }
 
+    screenshotSource.current += 1;
     setScreenshotNotice(null);
   }, [videoSrc]);
 
@@ -734,7 +742,7 @@ export function VideoPlayer() {
       tabIndex={showVideo ? 0 : undefined}
       role={showVideo ? "region" : undefined}
       aria-label={showVideo ? "Video player" : undefined}
-      aria-busy={isVideoLoading}
+      aria-busy={showVideo && isVideoLoading}
     >
       {showVideo && (
         <div
@@ -827,7 +835,7 @@ export function VideoPlayer() {
         </div>
       )}
 
-      {isRecording && recordingWarning && (
+      {showRecordingWarning && (
         <div
           className="absolute left-3 right-3 top-3 z-20 inline-flex items-start gap-2 rounded-sm border border-amber-300/35 bg-amber-500/15 px-3 py-2 text-amber-100"
           role="status"
@@ -844,7 +852,7 @@ export function VideoPlayer() {
         </p>
       )}
 
-      {screenshotNotice && (
+      {showScreenshot && screenshotNotice && (
         <div
           className={
             screenshotNotice.kind === "error"

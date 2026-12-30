@@ -13,11 +13,12 @@ import {
   Trophy,
   UploadCloud,
 } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useState } from "react";
+import { AnimatePresence, motion, press } from "motion/react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRecording } from "../../contexts/RecordingContext";
 import { useWclUpload } from "../../contexts/WclUploadContext";
 import { MOTION_EASE, contentTransition, pressFeedback, recordingPulse } from "../../lib/motion";
+import { KeyCode } from "../../types/key-code";
 import { type AppView } from "../../types/ui";
 import { formatTime } from "../../utils/format";
 import { SidebarDividerBlock } from "./sidebar/SidebarDividerBlock";
@@ -38,12 +39,20 @@ interface SidebarProps {
 }
 
 export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) {
-  const [isStopping, setIsStopping] = useState(false);
   const [appVersion, setAppVersion] = useState<string>("...");
-  const reduceMotion = useReducedMotion();
+  // Motion's useReducedMotion snapshots the preference at mount, even during a held press.
+  const [motionPreference] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)"));
+  const [reduceMotion, setReduceMotion] = useState(motionPreference.matches);
+  useEffect(() => {
+    const update = () => setReduceMotion(motionPreference.matches);
+    motionPreference.addEventListener("change", update);
+    return () => motionPreference.removeEventListener("change", update);
+  }, [motionPreference]);
+
   const {
     isRecording,
     isStarting,
+    stopAction,
     recordingWarning,
     recordingDuration,
     appStatusDetail,
@@ -59,15 +68,38 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
   const isDebug = currentView === "debug";
   // When idle and the selected window is gone, shift the status box to amber.
   const idleTheme = isSelectedWindowAlive ? "emerald" : "amber";
+  const isStopping = stopAction !== null;
+  const isCancellingStart = stopAction === "cancelStart";
+  const showLiveRecording = isRecording && !isCancellingStart;
   const recordingAction = isStopping || isStarting;
+  const recordingDisabled = isStopping || (!isStarting && !isRecording && !isSelectedWindowAlive);
+
+  const feedbackEnabled = !recordingDisabled && !reduceMotion;
+  const [recordingPressed, setRecordingPressed] = useState(false);
+  const recordingButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const button = recordingButton.current;
+    if (!button) return;
+    // Motion's whileTap ignores a release if the button became disabled during the press.
+    return press(button, () => {
+      if (button.disabled) return;
+      setRecordingPressed(true);
+      return () => setRecordingPressed(false);
+    });
+  }, []);
+
+  // A committed start must be cancellable before its request settles.
+  const pendingToggle = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    pendingToggle.current = null;
+  }, [isRecording, isStarting, stopAction]);
 
   const handleRecordingToggle = async () => {
-    if (isStopping) return;
-    const shouldStopRecording = isRecording || isStarting;
-    if (shouldStopRecording) setIsStopping(true);
-    
+    if (recordingDisabled || pendingToggle.current) return;
+    const request = Symbol();
+    pendingToggle.current = request;
     try {
-      if (shouldStopRecording) {
+      if (isRecording || isStarting) {
         await stopRecording();
       } else {
         await startRecording();
@@ -75,7 +107,8 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
     } catch (error) {
       console.error("Recording toggle failed:", error);
     } finally {
-      if (shouldStopRecording) setIsStopping(false);
+      // An ignored request can settle without a render. Only release its own guard.
+      if (pendingToggle.current === request) pendingToggle.current = null;
     }
   };
 
@@ -87,7 +120,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
         : idleTheme === "amber" ? "text-amber-300" : "text-emerald-300";
     
     if (recordingAction) {
-      return <LoaderCircle className={`h-3 w-3 animate-spin ${iconClass}`} />;
+      return <LoaderCircle className={`h-3 w-3 motion-safe:animate-spin ${iconClass}`} />;
     }
     
     if (isRecording) {
@@ -222,24 +255,31 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
         )}
 
         <motion.button
+          ref={recordingButton}
           type="button"
           onClick={handleRecordingToggle}
-          disabled={isStopping || (!isStarting && !isRecording && !isSelectedWindowAlive)}
+          onKeyDown={(event) => {
+            if (event.repeat && (event.key === KeyCode.Enter || event.key === KeyCode.Space)) {
+              event.preventDefault();
+            }
+          }}
+          disabled={recordingDisabled}
           className={`relative rounded-sm px-4 py-2.5 transition-colors cursor-pointer w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 ${
-            isRecording
+            showLiveRecording
               ? "border border-rose-300/40 bg-rose-500/15 shadow-[0_0_0_1px_rgba(251,113,133,0.22)] hover:bg-rose-500/20"
               : idleTheme === "amber"
                 ? "border border-amber-300/40 bg-amber-500/15 shadow-[0_0_0_1px_rgba(251,191,36,0.22)] hover:bg-amber-500/20"
                 : "border border-emerald-300/20 bg-emerald-500/12 shadow-[0_0_0_1px_rgba(16,185,129,0.14)] hover:bg-emerald-500/18"
           } disabled:opacity-50 disabled:cursor-not-allowed`}
-          {...pressFeedback}
+          whileHover={feedbackEnabled ? pressFeedback.whileHover : { y: 0 }}
+          animate={feedbackEnabled && recordingPressed ? pressFeedback.whileTap : { scale: 1 }}
+          transition={feedbackEnabled ? undefined : { duration: 0 }}
           title={getRecordingTooltip()}
           aria-label={getRecordingTooltip()}
-          role="button"
           aria-pressed={isRecording}
         >
           <AnimatePresence>
-            {isRecording && (
+            {showLiveRecording && (
               <motion.div
                 key="recording-border-burst"
                 className="pointer-events-none absolute inset-0 rounded-sm border border-rose-200/55"
@@ -260,8 +300,9 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
             </span>
             <div className="min-w-0 flex-1">
               <div className="h-5 overflow-hidden">
-                <AnimatePresence mode="wait" initial={false}>
-                  {isRecording ? (
+                {/* An in-progress exit must not keep an old action visible during recovery. */}
+                <AnimatePresence key={isCancellingStart ? "cancel" : "normal"} mode="wait" initial={false}>
+                  {showLiveRecording ? (
                     <motion.div
                       key="recording-status"
                       className="flex h-5 items-center whitespace-nowrap text-sm font-medium text-rose-100"
@@ -283,7 +324,10 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
                       exit={{ opacity: 0 }}
                       transition={contentTransition}
                     >
-                      {isStarting ? "Starting… Cancel" : idleTheme === "amber" ? "Window unavailable" : "Ready to record."}
+                      {isCancellingStart ? "Stopping…"
+                        : isStarting ? "Starting… Cancel"
+                        : idleTheme === "amber" ? "Window unavailable"
+                        : "Ready to record."}
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -304,7 +348,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
           >
             <span className="inline-flex items-start gap-1.5">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" aria-hidden="true" />
-              <span>
+              <span className="wrap-anywhere">
                 {lastError ?? recordingWarning}
               </span>
             </span>

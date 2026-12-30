@@ -2,11 +2,55 @@
 
 Both trials are off by default. On the test PC the clocked recorder saved a complete MP4 without restoring the minimized window. The default recorder still required partial recovery in that case. Restore the selected window before stopping the default recorder. Neither trial is qualified for gameplay.
 
+## Test GPU capture without recording personal content
+
+In **Settings > Recording > Video**, choose **Test GPU capture**. The checkbox can stay off.
+The test uses the current draft encoder, quality and frame rate without saving them. It
+ignores the recording source, audio settings and trial overrides. It opens a generated
+window, sends synthetic audio directly to FFmpeg, minimizes and restores the window and
+decodes the result. Canceling or starting a recording closes the test. The test has its
+own 60-second limit. If FloorPoV can’t remove the test file, it keeps trying, even after
+you restart the app. You can still record. Wait for cleanup to finish before testing
+again or exporting the report.
+
+Check the path and encoder separately. A standard result with NVENC or AMF is not a
+Direct pass. **Export report** opens Save As for an anonymous JSON file. The report
+contains test settings, broad GPU information, checks and measurements, not your video,
+window title, file paths or system identifiers. Nothing is uploaded. To replace a file,
+confirm the overwrite after Save As. If the file changed or the drive does not support
+safe replacement, choose a new name. Starting a new test or leaving Settings clears
+the previous result. This short test does not measure game performance or live audio sync.
+
 ## Run or reset the trial
 
-In **Settings > Recording > Video**, check **Direct GPU capture (experimental)** and click **Save changes**. The checkbox is off by default. No settings migration is needed.
+In **Settings > Recording > Video**, check **Enhanced GPU recording (experimental)** and click **Save changes**. The checkbox is off by default. No settings migration is needed.
 
-When `FLOORPOV_WGC` is unset, FloorPoV uses the saved setting at the next manual or automatic recording start. If checked, FloorPoV requests Direct at the selected 30 or 60 fps for eligible windows. Otherwise it uses baseline capture. The checkbox does not enable Direct 2× or the clocked recorder.
+At the next manual or automatic start, the saved setting requests Direct for eligible
+windows on NVIDIA or AMD. With no trial overrides, a visible window on one verified
+NVIDIA GPU with SDR outputs also uses the clocked recorder with NVENC or Auto selecting
+NVENC. It samples at up to 120 fps for 30 fps output or 240 fps for 60 fps output.
+It keeps the saved audio choice, including off. AMD with AMF keeps the previous recorder
+and the selected input rate. The GPU test does not check the clocked recorder or 4×.
+
+The clocked recorder needs a verified copy of `ffmpeg.exe` in
+`%LOCALAPPDATA%\FloorPoV\recording-trial`. FloorPoV does not download it. If the file
+is missing, unreadable or fails verification, an otherwise eligible start keeps the
+previous recorder and Direct request at the saved rate. When visible recording starts,
+the player says “Enhanced recording is unavailable. Using the previous recorder.”
+The minimized warning takes priority until you restore the window. An unsupported
+configuration alone does not trigger this message.
+
+A Direct failure before media can retry standard capture with NVENC and keep 4× on the
+same eligible adapter. If Auto switches encoders, the saved option uses the previous
+recorder without 4×. FloorPoV never changes an explicit encoder or switches recorders
+after media starts.
+
+### Developer overrides
+
+Setting any of `FLOORPOV_RECORDER`, `FLOORPOV_WGC` or `FLOORPOV_WGC_4X`, even to an
+empty or invalid value, disables the checkbox’s automatic clocked and 4× selection.
+Only `FLOORPOV_WGC` overrides the saved Direct request. Remove all three variables to
+restore the full saved behavior.
 
 To test the clocked recorder separately, quit FloorPoV, including its tray process. From the repository root in Windows PowerShell, run:
 
@@ -17,28 +61,47 @@ $env:FLOORPOV_WGC = 'baseline'       # independently choose 'direct' or 'direct2
 bun run tauri dev
 ```
 
-`FLOORPOV_RECORDER=clocked` selects the new writer only for window capture. Other values, including an unset variable, use the default recorder. Display capture and normal file tools keep the bundled FFmpeg 8.1. The trial uses the separate `build/ffmpeg-clocked.json` pin. The download checks the archive and executable hashes. Each clocked start verifies the executable again and holds it open through publication. A missing or mismatched file blocks that start instead of silently switching recorders. The optional executable can stay in `%LOCALAPPDATA%\FloorPoV\recording-trial` or be removed while FloorPoV is closed.
+`FLOORPOV_RECORDER=clocked` selects the new writer only for window capture. With overrides present, other values or an unset recorder variable use the default recorder. Display capture and normal file tools keep the bundled FFmpeg 8.1. The trial uses the separate `build/ffmpeg-clocked.json` pin. The download checks the archive and executable hashes. Each clocked start verifies the executable again and holds it open through publication. A missing, unreadable or mismatched file blocks that explicit start instead of silently switching recorders. The optional executable can stay in `%LOCALAPPDATA%\FloorPoV\recording-trial` or be removed while FloorPoV is closed.
 
-To reset both trials, clear **Direct GPU capture (experimental)** and click **Save changes**. If you set environment overrides, quit FloorPoV completely, then run this in the same PowerShell session before relaunching:
+For the optional higher sampling cap, also set `$env:FLOORPOV_WGC_4X = '1'` before
+launching. Use `direct` or `baseline` with the clocked writer and NVENC. Start with a
+visible window on one verified NVIDIA GPU with SDR outputs. The cap rises to 120 for
+30 fps or 240 for 60 fps. The file stays at the selected rate. This does not guarantee
+more distinct frames. `direct2x` excludes this option. Check `input_rate` and
+`output_rate` for each window segment. See [the synthetic results and short test](spikes/003-clocked-wgc.md).
+
+To reset both trials, clear **Enhanced GPU recording (experimental)** and click **Save changes**. If you set environment overrides, quit FloorPoV completely, then run this in the same PowerShell session before relaunching:
 
 ```powershell
-Remove-Item Env:FLOORPOV_RECORDER, Env:FLOORPOV_WGC -ErrorAction SilentlyContinue
+Remove-Item Env:FLOORPOV_RECORDER, Env:FLOORPOV_WGC, Env:FLOORPOV_WGC_4X -ErrorAction SilentlyContinue
 ```
 
-To test a capture mode with the default writer, set only `FLOORPOV_WGC`. Any explicit value overrides the checkbox, even an empty or invalid value. Removing `FLOORPOV_WGC` restores the saved preference.
+To test a capture mode with the default writer, set only `FLOORPOV_WGC`. The table shows transport and input caps without clocked 4×.
 
 | `FLOORPOV_WGC` | Eligible window input | Saved rate |
 | --- | --- | --- |
 | Unset | Direct if saved on, baseline if saved off, cap 30/60 | 30/60 |
 | `baseline`, empty or invalid | WGC, CPU download and conversion, cap 30/60 | 30/60 |
-| `direct` | WGC D3D11 to H.264 NVENC, cap 30/60 | 30/60 |
-| `direct2x` | Same direct path, cap 60/120 | 30/60 |
+| `direct` | WGC D3D11 to H.264 NVENC or AMF with the default writer, cap 30/60 | 30/60 |
+| `direct2x` | NVIDIA/NVENC trial only, cap 60/120 | 30/60 |
 
-Select a visible window, Auto or NVIDIA NVENC, and the desired quality, frame rate and audio in Settings. Enable recording diagnostics for filter counters on baseline. Only a verified single NVIDIA hardware adapter with SDR outputs is eligible. A minimized start stays on baseline for the entire recording. Display recording, other encoders and unknown or mixed configurations use baseline. A stale selection needs a new choice in Settings. FloorPoV never restores by title alone or changes a window request into desktop capture.
+Select a visible window and Auto or the matching encoder. The default writer requires one verified NVIDIA GPU with NVENC or AMD GPU with AMF and SDR outputs for Direct. Auto tries the matching encoder first. Direct 2× and clocked Direct remain NVIDIA-only. Enable recording diagnostics for filter counters on baseline. A minimized start stays on baseline for the entire recording. Display recording, other encoders and unknown or mixed configurations use baseline. A stale selection needs a new choice in Settings. FloorPoV never restores by title alone or changes a window request into desktop capture.
 
 Check `Window capture eligibility`, `Starting recording segment` and `Retrying before media start` in the logs. Compare **effective** modes, not requested ones. A successful CPU fallback is not a GPU-direct result. Encoder options describe the bundled build. Start checks an actual encode and decode, with a 30-second hint for matching device, binary and video settings. The live encoder must report video progress and the selected audio handoff must start. The 15-second startup deadline is not a recording limit.
 
 A failed join, forced stop or interruption can leave original files in a `.<recording>_segments_*` folder beside the recording. Keep that folder if the app reports a partial save. A partial result is not a `recording-finalized` success and does not qualify for automatic short-pull deletion.
+
+AMD eligibility and fallback have controlled tests only. Real AMD validation is pending.
+On a single AMD GPU with SDR outputs and bundled FFmpeg, run this from `src-tauri` on
+an interactive Windows desktop:
+
+```sh
+cargo test --locked --lib diagnostics::tests::owned_window_capture -- --ignored --nocapture
+```
+
+Record both reports. Require `vendor: amd`, Direct and `h264_amf` at 30 and 60 FPS.
+Check playback, color, distinct frames, restore and both sync offsets at each rate.
+A standard fallback or an NVIDIA pass does not qualify AMD.
 
 ## Qualification report
 
@@ -181,6 +244,8 @@ Use the pinned executable from `docs/ffmpeg.md` for the ignored media tests. The
 ```powershell
 cd src-tauri
 cargo test --locked
+# On a single supported SDR GPU, check both test rates using only the generated window and audio.
+cargo test --locked --lib recording::session::diagnostics::tests::owned_window_capture -- --ignored --nocapture
 cargo test --locked --lib recording::segments -- --ignored --nocapture
 cargo test --locked --lib controlled_window -- --ignored --nocapture --test-threads=1
 ```

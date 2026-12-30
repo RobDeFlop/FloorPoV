@@ -12,6 +12,7 @@ use super::super::audio_pipeline::{
     run_system_audio_capture_to_queue,
 };
 use super::super::model::*;
+use super::super::mp4;
 use super::super::window_capture::availability;
 use super::common::{request_ffmpeg_graceful_stop, signal_audio_threads_stop};
 use super::probe::Failure;
@@ -24,6 +25,13 @@ pub(super) enum Transition {
     Failure(Failure),
 }
 
+/// Each restore attempt owns one reply. Dropping it interrupts the waiting black writer.
+#[derive(Debug)]
+pub(super) enum Restart {
+    Window(Instant),
+    KeepBlack,
+}
+
 pub(super) struct Outcome {
     pub transition: Transition,
     pub frames: u64,
@@ -32,9 +40,77 @@ pub(super) struct Outcome {
 }
 
 impl Outcome {
+    pub(super) fn clean(&self) -> bool {
+        !self.damaged && !matches!(self.transition, Transition::Failure(_))
+    }
+
+    pub(super) fn bounced(&self) -> bool {
+        !self.damaged
+            && self.frames == 0
+            && matches!(
+                self.transition,
+                Transition::Switch(RuntimeCaptureMode::Black)
+            )
+    }
+
+    pub(super) fn before_spawn(
+        session: &Session,
+        restart: &mut Option<mpsc::Sender<Restart>>,
+        availability: impl FnOnce() -> WindowCaptureAvailability,
+    ) -> Option<Self> {
+        if !session.stopping() {
+            return None;
+        }
+        Some(match restart.take() {
+            Some(reply) => Self::empty(Transition::Stop).finish_restart(
+                reply,
+                None,
+                availability(),
+                &session.state,
+            ),
+            None => Self::failed(Failure::Cancelled),
+        })
+    }
+
+    pub(super) fn finish_restart(
+        mut self,
+        reply: mpsc::Sender<Restart>,
+        sample: Option<Instant>,
+        availability: WindowCaptureAvailability,
+        state: &SharedRecordingState,
+    ) -> Self {
+        let stopped = matches!(self.transition, Transition::Stop);
+        if stopped && state.blocking_read().stop_requested_at().is_none() {
+            self.damaged = true;
+        }
+        if !self.clean() {
+            return self;
+        }
+        let response = match (self.frames, sample, availability) {
+            (_, _, WindowCaptureAvailability::Closed) => None,
+            // A real Stop ends black at its cutoff even if the same window is visible
+            // again. Without Stop only a confirmed minimize can keep black running.
+            (0, None, _) if stopped => Some(Restart::KeepBlack),
+            (0, None, WindowCaptureAvailability::Minimized) if self.bounced() => {
+                Some(Restart::KeepBlack)
+            }
+            (0, _, _) => None,
+            (_, Some(origin), _) => Some(Restart::Window(origin)),
+            _ => None,
+        };
+        if response.is_none_or(|response| reply.send(response).is_err()) {
+            self.damaged = true;
+        }
+        self
+    }
+
     fn failed(reason: Failure) -> Self {
+        Self::empty(Transition::Failure(reason))
+    }
+
+    fn empty(transition: Transition) -> Self {
         Self {
-            transition: Transition::Failure(reason),
+            transition,
             frames: 0,
             duration: Duration::ZERO,
             damaged: false,
@@ -119,10 +195,26 @@ impl AudioWorkers {
     }
 }
 
-fn diagnostics(stderr: impl std::io::Read) -> Failure {
+// FFmpeg can prefix a severity with several component names and addresses.
+// Only inspect the prefix: filenames can contain both severity tags and error text.
+fn informational(mut line: &str) -> bool {
+    while let Some((tag, rest)) = line.strip_prefix('[').and_then(|s| s.split_once("] ")) {
+        if !tag.contains(" @ ") {
+            return matches!(tag, "info" | "verbose");
+        }
+        line = rest;
+    }
+    false
+}
+
+fn diagnostics(stderr: impl std::io::Read) -> (Failure, Option<Instant>) {
     let mut hints = String::new();
+    let mut q_seen = None;
     for line in BufReader::new(stderr).lines().map_while(Result::ok) {
         // FFmpeg verbose logs contain paths and target handles. Only emit numeric counters.
+        if line.trim() == "[q] command received. Exiting." {
+            q_seen = Some(Instant::now());
+        }
         if line.contains("frames in,") && line.contains("frames duplicated") {
             let counts: Vec<u64> = line
                 .split_whitespace()
@@ -140,6 +232,9 @@ fn diagnostics(stderr: impl std::io::Read) -> Failure {
                 }
             }
         }
+        if informational(&line) {
+            continue;
+        }
         if hints.len() < 32768 || Failure::classify(&line) != Failure::Unknown {
             if hints.len() > 65536 {
                 hints.clear();
@@ -148,7 +243,16 @@ fn diagnostics(stderr: impl std::io::Read) -> Failure {
             hints.push('\n');
         }
     }
-    Failure::classify(&hints)
+    (Failure::classify(&hints), q_seen)
+}
+
+// A stalled child may have reported its last progress before the user pressed Stop.
+fn stop_offset_ms(stop: Instant, observed: Instant) -> i128 {
+    if observed < stop {
+        -(stop.duration_since(observed).as_millis() as i128)
+    } else {
+        observed.duration_since(stop).as_millis() as i128
+    }
 }
 
 /// WGC may need one more frame after q before it can flush the encoder. Let black
@@ -158,27 +262,69 @@ pub(super) struct WindowDrain {
     pub finish: Box<dyn FnOnce() -> Option<u64>>,
 }
 
+fn source_elapsed(value: &str, rate: f64) -> Option<Duration> {
+    let (index, time) = value.split_once(':').unwrap_or((value, ""));
+    let index = f64::from(index.parse::<u32>().ok()?);
+    // The fps filter releases a frame on the next input. With round=down, use the
+    // source's position in this interval, not its rounded-down output timestamp.
+    // Repeats and unavailable input timestamps keep the original CFR estimate.
+    let position = time
+        .parse::<f64>()
+        .ok()
+        .map(|seconds| seconds * rate)
+        .filter(|position| (index..index + 1.0).contains(position))
+        .unwrap_or(index);
+    Duration::try_from_secs_f64((position + 1.0) / rate).ok()
+}
+
+fn media_status(
+    mode: RuntimeCaptureMode,
+    clocked: bool,
+    visible_warning: Option<&str>,
+) -> Event<'_> {
+    if mode == RuntimeCaptureMode::Black {
+        Event::Warning(if clocked {
+            CLOCKED_MINIMIZED_WARNING
+        } else {
+            WINDOW_CAPTURE_MINIMIZED_WARNING
+        })
+    } else {
+        visible_warning.map_or(Event::ClearWarning, Event::Warning)
+    }
+}
+
 pub(super) fn run_segment(
     config: &SegmentConfig,
     input: &CaptureInput,
     session: &mut Session,
     deadline: Instant,
     drain: &mut Option<WindowDrain>,
+    mut restart: Option<mpsc::Sender<Restart>>,
 ) -> Outcome {
     let mut command = config.command(false);
     let verbose = config.enable_diagnostics || config.transport != Transport::Baseline;
     command.args([
         "-loglevel",
-        if verbose { "verbose" } else { "warning" },
+        if verbose { "level+verbose" } else { "warning" },
         "-nostats",
         "-stats_period",
         "0.1",
         "-progress",
         "pipe:1",
     ]);
-    let Ok(filter) = config.append_input(&mut command, input) else {
-        return Outcome::failed(Failure::Access);
-    };
+    let filter =
+        match config.append_input(&mut command, input, availability) {
+            Ok(filter) => filter,
+            // Never reinterpret a failed identity check using a later window poll.
+            Err(unavailable) => {
+                let (WindowCaptureAvailability::Minimized, Some(reply)) = (unavailable, restart)
+                else {
+                    return Outcome::failed(Failure::Access);
+                };
+                return Outcome::empty(Transition::Switch(RuntimeCaptureMode::Black))
+                    .finish_restart(reply, None, unavailable, &session.state);
+            }
+        };
     let listener = if let Some(scope) = config.audio_capture_mode {
         let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) else {
             return Outcome::failed(Failure::Audio);
@@ -237,11 +383,15 @@ pub(super) fn run_segment(
         "-stats_enc_pre:v",
         "pipe:1",
         "-stats_enc_pre_fmt:v",
-        "source={n}",
+        if config.uses_nvenc_window_timing(listener.is_some()) {
+            "source={n}:{ti}"
+        } else {
+            "source={n}"
+        },
     ]);
     config.append_output(&mut command);
-    if session.stopping() {
-        return Outcome::failed(Failure::Cancelled);
+    if let Some(cancelled) = Outcome::before_spawn(session, &mut restart, || availability(input)) {
+        return cancelled;
     }
     let mode = config.runtime_capture_mode;
     tracing::info!(?mode, effective = ?config.transport, encoder = config.video_encoder, input_rate = config.input_rate(), output_rate = config.output_frame_rate, "Starting recording segment");
@@ -264,6 +414,7 @@ pub(super) fn run_segment(
     let rate = config.output_frame_rate as f64;
     let progress = child.stdout.take().map(|stream| {
         thread::spawn(move || {
+            let mut last_progress = None;
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
                 let Some((field, value)) = line.split_once('=') else {
                     continue;
@@ -272,13 +423,17 @@ pub(super) fn run_segment(
                     if let Ok(count) = value.trim().parse::<u64>() {
                         counter.store(count, Ordering::Relaxed);
                     }
+                } else if field == "progress" {
+                    last_progress = Some((Instant::now(), value == "end"));
                 } else if field == "source" && counter.load(Ordering::Relaxed) == 0 {
-                    if let (Ok(index), Ok(mut clock)) = (value.parse::<u32>(), sample.lock()) {
-                        let elapsed = Duration::from_secs_f64((index as f64 + 1.0) / rate);
+                    if let (Some(elapsed), Ok(mut clock)) =
+                        (source_elapsed(value, rate), sample.lock())
+                    {
                         *clock = Instant::now().checked_sub(elapsed);
                     }
                 }
             }
+            last_progress
         })
     });
     let stderr = child
@@ -288,6 +443,7 @@ pub(super) fn run_segment(
     let audio = listener.map(|(listener, mode)| start_audio(listener, mode));
     let mut transition = None;
     let mut stop_at = None;
+    let mut q_written = None;
     let mut origin = None;
     let mut next_check = Instant::now();
     let mut drop_warned = false;
@@ -342,15 +498,18 @@ pub(super) fn run_segment(
                         });
                     } else {
                         origin = Some(start);
-                        (session.emit)(if mode == RuntimeCaptureMode::Black {
-                            Event::Warning(if config.clocked {
-                                CLOCKED_MINIMIZED_WARNING
-                            } else {
-                                WINDOW_CAPTURE_MINIMIZED_WARNING
-                            })
+                        if restart
+                            .take()
+                            .is_some_and(|reply| reply.send(Restart::Window(start)).is_err())
+                        {
+                            transition = Some(Transition::Failure(Failure::Unknown));
                         } else {
-                            Event::ClearWarning
-                        });
+                            (session.emit)(media_status(
+                                mode,
+                                config.clocked,
+                                session.visible_warning,
+                            ));
+                        }
                     }
                 } else if Instant::now() >= deadline {
                     transition = Some(Transition::Failure(if ready {
@@ -362,7 +521,7 @@ pub(super) fn run_segment(
             }
         }
         if transition.is_some() {
-            request_ffmpeg_graceful_stop(
+            q_written = request_ffmpeg_graceful_stop(
                 &mut stop_at,
                 &mut child,
                 &audio.as_ref().map(|a| &a.capture_stop),
@@ -375,6 +534,8 @@ pub(super) fn run_segment(
     let audio_ok = audio.is_none_or(AudioWorkers::join);
     let count = frames.load(Ordering::Relaxed);
     let clocked = config.clocked;
+    let stopped =
+        (clocked && matches!(transition, Some(Transition::Stop))).then(|| session.state.clone());
     let finish = move || {
         let status = match status {
             Some(status) => status,
@@ -393,20 +554,38 @@ pub(super) fn run_segment(
                 false
             }
         };
-        if let Some(reader) = progress {
-            if reader.join().is_err() {
+        let wait_done = Instant::now();
+        let last_progress = progress.and_then(|reader| match reader.join() {
+            Ok(sample) => sample,
+            Err(_) => {
                 tracing::warn!("Progress reader failed");
+                None
             }
-        }
-        let failure = stderr
+        });
+        let (failure, q_seen) = stderr
             .and_then(|reader| reader.join().ok())
-            .unwrap_or(Failure::Unknown);
+            .unwrap_or((Failure::Unknown, None));
+        let drained = Instant::now();
+        let cutoff = stopped.and_then(|state| state.blocking_read().stop_requested_at());
+        if let Some(stop) = cutoff {
+            let offset = |at| stop_offset_ms(stop, at);
+            tracing::info!(
+                stop_request_ms = stop_at.map(offset),
+                q_written_ms = q_written.map(offset),
+                q_seen_ms = q_seen.map(offset),
+                last_progress_ms = last_progress.map(|(at, _)| offset(at)),
+                progress_end = last_progress.map(|(_, end)| end),
+                wait_done_ms = offset(wait_done),
+                readers_done_ms = offset(drained),
+                "Clocked window stop offsets"
+            );
+        }
         let count = frames.load(Ordering::Relaxed);
         tracing::info!(
             ?transition,
             frames = count,
             success,
-            stop_ms = stop_at.map(|at| at.elapsed().as_millis()),
+            stop_ms = stop_at.map(|at| drained.duration_since(at).as_millis()),
             "Recording segment ended"
         );
         (
@@ -451,12 +630,22 @@ pub(super) fn run_segment(
             Transition::Failure(failure)
         }
     });
-    Outcome {
+    let mut outcome = Outcome {
         transition,
         frames: count,
         duration: Duration::from_secs_f64(count as f64 / rate),
         damaged: !complete,
+    };
+    if let Some(reply) = restart {
+        // A short restore can first report encoded frames while flushing q. The
+        // joined reader's sample, not the flush time, ends the preceding black span.
+        outcome.damaged |= stop_at.is_none()
+            || failure != Failure::Unknown
+            || (count == 0 && mp4::probe_mp4(config.output_path).is_usable_segment());
+        let sample = media_clock.lock().ok().and_then(|sample| *sample);
+        return outcome.finish_restart(reply, sample, availability(input), &session.state);
     }
+    outcome
 }
 
 fn wait_for_stop(
@@ -484,7 +673,117 @@ fn wait_for_stop(
         }
         thread::sleep(Duration::from_millis(25));
     }
-    tracing::warn!(?transition, "Recorder missed its stop deadline");
+    tracing::warn!(
+        ?transition,
+        stop_ms = stop_at.map(|at| at.elapsed().as_millis()),
+        "Recorder missed its stop deadline"
+    );
     child.kill()?;
     child.wait()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_offsets_distinguish_old_progress_from_shutdown() {
+        let progress = Instant::now();
+        let stop = progress + Duration::from_millis(75);
+        assert_eq!(stop_offset_ms(stop, progress), -75);
+        assert_eq!(stop_offset_ms(stop, stop), 0);
+        assert_eq!(stop_offset_ms(stop, stop + Duration::from_millis(25)), 25);
+    }
+
+    #[test]
+    fn only_a_reported_quit_acknowledgement_has_a_timestamp() {
+        assert!(diagnostics(&b"Press [q] to stop, [?] for help\n"[..])
+            .1
+            .is_none());
+        let path = r"Opening an output file: C:\Recordings\[q] command received. Exiting.mp4.";
+        assert!(diagnostics(path.as_bytes()).1.is_none());
+        assert!(
+            diagnostics(&b"\r\n\r\n[q] command received. Exiting.\r\n\r\n"[..])
+                .1
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn output_paths_are_not_restart_failures() {
+        let paths = concat!(
+            "[info] Output #0, mp4, to 'C:\\Disk Full\\segment.mp4':\n",
+            "[out#0/mp4 @ 123] [verbose] Output file #0 (C:\\Access Denied\\segment.mp4):\n",
+        );
+        assert_eq!(diagnostics(paths.as_bytes()).0, Failure::Unknown);
+        for (error, expected) in [
+            (
+                "[out#0/mp4 @ 123] [error] Error writing trailer",
+                Failure::Storage,
+            ),
+            ("[error] Access denied in C:\\[info] files", Failure::Access),
+            ("Failed to map input resource", Failure::Device),
+        ] {
+            assert_eq!(
+                diagnostics(format!("{paths}{error}\n").as_bytes()).0,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn minimized_status_replaces_the_visible_warning_until_restore() {
+        use RuntimeCaptureMode::{Black, Window};
+        let fallback = Some("previous recorder");
+        for clocked in [false, true] {
+            let minimized = if clocked {
+                CLOCKED_MINIMIZED_WARNING
+            } else {
+                WINDOW_CAPTURE_MINIMIZED_WARNING
+            };
+            for mode in [Window, Black, Window] {
+                let expected = if mode == Black {
+                    minimized
+                } else {
+                    "previous recorder"
+                };
+                assert!(
+                    matches!(media_status(mode, clocked, fallback), Event::Warning(text) if text == expected)
+                );
+            }
+        }
+        assert!(matches!(
+            media_status(Window, false, None),
+            Event::ClearWarning
+        ));
+    }
+
+    #[test]
+    fn source_clock_uses_one_60_fps_tick_after_the_input_time() {
+        assert_eq!(
+            source_elapsed("8:0.13889", 60.0),
+            Some(Duration::from_secs_f64(0.13889 + 1.0 / 60.0))
+        );
+        for value in ["8", "8:N/A", "8:0.125", "8:0.150"] {
+            assert_eq!(
+                source_elapsed(value, 60.0),
+                Some(Duration::from_millis(150))
+            );
+        }
+    }
+
+    #[test]
+    fn source_clock_keeps_input_time_within_the_output_interval() {
+        let elapsed = source_elapsed("8:0.27778", 30.0).unwrap();
+        assert_eq!(elapsed, Duration::from_secs_f64(0.27778 + 1.0 / 30.0));
+        for value in [
+            "8", "8:", "8:N/A", "8:NaN", "8:inf", "8:-1", "8:0.24", "8:0.3",
+        ] {
+            assert_eq!(
+                source_elapsed(value, 30.0),
+                Some(Duration::from_millis(300))
+            );
+        }
+        assert_eq!(source_elapsed("bad:0.27778", 30.0), None);
+    }
 }

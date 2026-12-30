@@ -1,5 +1,5 @@
 import { Check, ChevronDown } from "lucide-react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   useCallback,
   useEffect,
@@ -9,6 +9,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type ReactElement,
+  type RefObject,
 } from "react";
 import { KeyCode } from "../../types/key-code";
 
@@ -24,6 +25,7 @@ interface SettingsSelectProps {
   options: SettingsSelectOption[];
   placeholder?: string;
   disabled?: boolean;
+  scrollportRef?: RefObject<HTMLDivElement | null>;
   ariaDescribedBy?: string;
   onChange: (value: string) => void;
 }
@@ -31,6 +33,21 @@ interface SettingsSelectProps {
 const LISTBOX_GAP = 4;
 const LISTBOX_MAX_HEIGHT = 240;
 const VIEWPORT_PADDING = 8;
+const FOCUS_CLEARANCE = 4; // Two pixels each for the outline and its offset.
+
+export function revealSettingsFocus(scrollport: HTMLElement): void {
+  const control = document.activeElement;
+  if (!(control instanceof HTMLElement) || control === scrollport || !scrollport.contains(control)
+    || control.matches(":disabled") || control.closest("[hidden], [inert]")) return;
+
+  const bounds = scrollport.getBoundingClientRect();
+  const rect = control.getBoundingClientRect();
+  const clearance = control.matches(":focus-visible") ? FOCUS_CLEARANCE : 0;
+  const above = rect.top - bounds.top - clearance;
+  const below = rect.bottom - bounds.bottom + clearance;
+  if (above < 0) scrollport.scrollTop += Math.floor(above);
+  else if (below > 0) scrollport.scrollTop += Math.ceil(below);
+}
 
 export function SettingsSelect({
   id,
@@ -38,12 +55,14 @@ export function SettingsSelect({
   options,
   placeholder,
   disabled = false,
+  scrollportRef,
   ariaDescribedBy,
   onChange,
 }: SettingsSelectProps): ReactElement {
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listboxRef = useRef<HTMLDivElement>(null);
+  const revealAfterClose = useRef(false);
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [listboxStyle, setListboxStyle] = useState<CSSProperties>({
@@ -61,7 +80,7 @@ export function SettingsSelect({
   const selectedOption = options[selectedIndex];
   const displayLabel = selectedOption?.label ?? placeholder ?? "Select an option";
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (disabled && isOpen) {
       setIsOpen(false);
     }
@@ -86,13 +105,26 @@ export function SettingsSelect({
     return () => document.removeEventListener("pointerdown", handlePointerDown);
   }, [isOpen]);
 
-  const updateListboxPosition = useCallback(() => {
+  const updateListboxPosition = useCallback((): boolean => {
     const trigger = triggerRef.current;
     const listbox = listboxRef.current;
     if (!trigger || !listbox) {
-      return;
+      return false;
     }
 
+    const scrollport = scrollportRef?.current;
+    if (scrollport) {
+      const bounds = scrollport.getBoundingClientRect();
+      const rect = trigger.getBoundingClientRect();
+      // Test the anchor before any corrective scroll can hide the crossing.
+      if (rect.top < bounds.top || rect.bottom > bounds.bottom
+        || rect.left < bounds.left || rect.right > bounds.right) {
+        revealAfterClose.current = trigger === document.activeElement;
+        setIsOpen(false);
+        return false;
+      }
+      if (trigger === document.activeElement) revealSettingsFocus(scrollport);
+    }
     const triggerRect = trigger.getBoundingClientRect();
     const listboxHeight = Math.min(listbox.scrollHeight, LISTBOX_MAX_HEIGHT);
     const spaceBelow = window.innerHeight - triggerRect.bottom - LISTBOX_GAP - VIEWPORT_PADDING;
@@ -113,33 +145,45 @@ export function SettingsSelect({
         ? { bottom: window.innerHeight - triggerRect.top + LISTBOX_GAP }
         : { top: triggerRect.bottom + LISTBOX_GAP }),
     });
-  }, []);
+    return true;
+  }, [scrollportRef]);
 
   useLayoutEffect(() => {
-    if (isOpen) {
-      updateListboxPosition();
-    }
-  }, [isOpen, options, updateListboxPosition]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    const handleViewportChange = (event: Event) => {
-      if (event.target instanceof Node && listboxRef.current?.contains(event.target)) {
-        return;
+    if (isOpen && !disabled) updateListboxPosition();
+    if (!isOpen && revealAfterClose.current) {
+      revealAfterClose.current = false;
+      if (!disabled && scrollportRef?.current && triggerRef.current === document.activeElement) {
+        revealSettingsFocus(scrollportRef.current);
       }
-      updateListboxPosition();
-    };
+    }
+  }, [isOpen, disabled, options, scrollportRef, updateListboxPosition]);
 
+  useLayoutEffect(() => {
+    if (!isOpen || disabled) return;
+
+    const scrollport = scrollportRef?.current;
+    const updateBeforePaint = () => {
+      if (!triggerRef.current?.disabled) flushSync(updateListboxPosition);
+    };
+    const handleViewportChange = (event: Event) => {
+      if (event.target instanceof Node && listboxRef.current?.contains(event.target)) return;
+      if (scrollport) updateBeforePaint();
+      else updateListboxPosition();
+    };
+    // The trigger can move without resizing when diagnostics replace a short row.
+    const observer = scrollport && new window.ResizeObserver(updateBeforePaint);
+    if (scrollport?.firstElementChild) {
+      observer?.observe(scrollport.firstElementChild);
+      observer?.observe(scrollport);
+    }
     window.addEventListener("resize", handleViewportChange);
     window.addEventListener("scroll", handleViewportChange, true);
     return () => {
+      observer?.disconnect();
       window.removeEventListener("resize", handleViewportChange);
       window.removeEventListener("scroll", handleViewportChange, true);
     };
-  }, [isOpen, updateListboxPosition]);
+  }, [isOpen, disabled, scrollportRef, updateListboxPosition]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -169,7 +213,7 @@ export function SettingsSelect({
 
   const selectOption = (index: number) => {
     const option = options[index];
-    if (disabled || !option || option.disabled) {
+    if (disabled || triggerRef.current?.disabled || !listboxRef.current || !option || option.disabled) {
       return;
     }
 
@@ -192,6 +236,12 @@ export function SettingsSelect({
 
     if (event.key === KeyCode.Tab) {
       setIsOpen(false);
+      return;
+    }
+
+    // A pointer-open trigger can gain a visible outline without a focus or layout event.
+    if (isOpen && !updateListboxPosition()) {
+      event.preventDefault();
       return;
     }
 

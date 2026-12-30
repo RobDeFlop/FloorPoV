@@ -1,4 +1,5 @@
 //! Opt-in Windows checks. Run each test in its own process for isolated job accounting.
+mod clocked_window;
 mod controlled_stop;
 
 use super::*;
@@ -28,7 +29,7 @@ impl RecorderJob {
         }
     }
 
-    fn cpu_seconds(&self) -> f64 {
+    fn accounting(&self) -> JOBOBJECT_BASIC_ACCOUNTING_INFORMATION {
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         unsafe {
             assert_ne!(
@@ -42,6 +43,11 @@ impl RecorderJob {
                 0
             );
         }
+        info
+    }
+
+    fn cpu_seconds(&self) -> f64 {
+        let info = self.accounting();
         assert_eq!(info.ActiveProcesses, 1, "a recorder child was left running");
         (info.TotalKernelTime + info.TotalUserTime) as f64 / 10_000_000.0
     }
@@ -76,12 +82,16 @@ fn finish_pull(state: &SharedRecordingState) {
     assert!(!idle.is_recording && idle.completion.is_none() && idle.started_at.is_none());
 }
 
-fn verify_video(binary: &Path, path: &Path, markers: &[f64]) {
+fn verify_direct_color(path: &Path) {
     assert_eq!(
         recording::mp4::color_tag(path).unwrap().as_deref(),
         Some(&b"nclx\x00\x01\x00\x0d\x00\x05\x00"[..]),
         "unexpected color or fallback"
     );
+}
+
+fn verify_video(binary: &Path, path: &Path, markers: &[f64]) {
+    verify_direct_color(path);
     verify_saved_media(binary, path, markers);
 }
 
@@ -281,13 +291,14 @@ fn audio_timeline(binary: &Path, path: &Path) -> (f64, Vec<f64>) {
         .0
         .iter()
         .map(|sample| i16::from_le_bytes(*sample).unsigned_abs() > 3000);
-    (audio.len() as f64 / 16000.0, rising_edges(clicks, 8000.0))
+    let times = clicks.enumerate().map(|(i, on)| (i as f64 / 8000.0, on));
+    (audio.len() as f64 / 16000.0, rising_edges(times))
 }
 
 fn verify_sync(binary: &Path, path: &Path, video: &[u8], markers: &[f64]) {
     let (audio_end, clicks) = audio_timeline(binary, path);
     let flashes = video.as_chunks::<16>().0.iter().map(|row| row[0] > 210);
-    let flashes = rising_edges(flashes, 60.0);
+    let flashes = rising_edges(flashes.enumerate().map(|(i, on)| (i as f64 / 60.0, on)));
     println!(
         "video_s={:.3} audio_s={:.3} flashes={} clicks={}",
         video.len() as f64 / 960.0,
@@ -295,6 +306,177 @@ fn verify_sync(binary: &Path, path: &Path, video: &[u8], markers: &[f64]) {
         flashes.len(),
         clicks.len()
     );
+    verify_cues(&flashes, &clicks, markers);
+}
+
+fn verify_decoded_sync(
+    binary: &Path,
+    path: &Path,
+    markers: &[f64],
+    uninterrupted_rate: Option<u32>,
+) {
+    // One raw packet per decoded frame. Keep the filter time base and the same input
+    // origin as audio: joins can shift the first frame and change later intervals.
+    let decoded = Command::new(binary)
+        .args(["-nostdin", "-v", "error", "-xerror", "-i"])
+        .arg(path)
+        .args([
+            "-an",
+            "-vf",
+            "scale=16:1:flags=neighbor",
+            "-pix_fmt",
+            "gray",
+            "-fps_mode",
+            "passthrough",
+            "-enc_time_base",
+            "filter",
+            "-stats_mux_pre",
+            "pipe:2",
+            "-stats_mux_pre_fmt",
+            "{n} {tb} {pts}",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    let packets = std::str::from_utf8(&decoded.stderr).unwrap();
+    assert!(decoded.status.success(), "{packets}");
+    let flashes = decoded_flashes(&decoded.stdout, packets);
+    let (audio_end, clicks) = audio_timeline(binary, path);
+    println!(
+        "audio_s={audio_end:.6} flashes={} clicks={}",
+        flashes.len(),
+        clicks.len()
+    );
+    verify_cues(&flashes, &clicks, markers);
+    if let Some(rate) = uninterrupted_rate {
+        verify_saved_cadence(packets, rate);
+    }
+}
+
+fn packet_time(packet: &str, index: usize) -> (i64, u32, u32) {
+    let mut fields = packet.split_whitespace();
+    assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), index);
+    let (num, den) = fields.next().unwrap().split_once('/').unwrap();
+    let pts = fields.next().unwrap().parse::<i64>().unwrap();
+    assert!(fields.next().is_none());
+    (pts, num.parse().unwrap(), den.parse().unwrap())
+}
+
+fn verify_saved_cadence(packets: &str, rate: u32) {
+    assert!(packets.lines().count() > 1);
+    for (index, packet) in packets.lines().enumerate() {
+        let (pts, num, den) = packet_time(packet, index);
+        // Compare exact track ticks to index / rate, including the origin.
+        assert_eq!(
+            i128::from(pts) * i128::from(num) * i128::from(rate),
+            index as i128 * i128::from(den),
+            "unexpected cadence at frame {index}: {packet}"
+        );
+    }
+}
+
+fn decoded_flashes(pixels: &[u8], packets: &str) -> Vec<f64> {
+    let (frames, remainder) = pixels.as_chunks::<16>();
+    assert!(remainder.is_empty() && !frames.is_empty());
+    assert_eq!(frames.len(), packets.lines().count());
+    let mut previous = f64::NEG_INFINITY;
+    let signal = frames
+        .iter()
+        .zip(packets.lines())
+        .enumerate()
+        .map(|(index, (frame, packet))| {
+            let (pts, num, den) = packet_time(packet, index);
+            let time = pts as f64 * f64::from(num) / f64::from(den);
+            assert!(
+                time.is_finite() && time > previous,
+                "invalid packet: {packet}"
+            );
+            previous = time;
+            let on = frame[0] > 210;
+            if index == 0 || index + 1 == frames.len() || (on && frames[index - 1][0] <= 210) {
+                println!(
+                    "frame={index} time_base={num}/{den} pts={pts} time_s={time:.6} flash={on}"
+                );
+            }
+            (time, on)
+        });
+    rising_edges(signal)
+}
+
+#[test]
+#[should_panic(expected = "unexpected cadence at frame 2")]
+fn uninterrupted_60_fps_rejects_one_tick_of_drift() {
+    verify_saved_cadence("0 1/15360 0\n1 1/15360 256\n2 1/15360 513\n", 60);
+}
+
+#[test]
+#[should_panic(expected = "flash, click or marker outside 50 ms tolerance")]
+fn joined_flash_outside_tolerance_is_not_rounded_onto_a_60_hz_tick() {
+    // 323 + 198 × 512 ticks gives 6.621029 s, not 6.616667 s. Include an
+    // irregular interval so the flash cannot be inferred from the first PTS.
+    let mut pixels = [0; 48];
+    pixels[32] = 255;
+    let flashes = decoded_flashes(
+        &pixels,
+        "0 1/15360 323\n1 1/15360 101187\n2 1/15360 101699\n",
+    );
+    assert_eq!(flashes, [101699.0 / 15360.0]);
+    verify_cues(&flashes, &[6.590], &[6.570]);
+}
+
+#[test]
+#[should_panic(expected = "flash, click or marker outside 50 ms tolerance")]
+fn cue_boundary_rejects_flash_exactly_50_ms_after_click() {
+    let flashes = decoded_flashes(&[255; 16], "0 1/15360 107520\n");
+    verify_cues(&flashes, &[55600.0 / 8000.0], &[6.960]);
+}
+
+#[test]
+#[should_panic(expected = "flash, click or marker outside 50 ms tolerance")]
+fn cue_boundary_rejects_flash_exactly_50_ms_after_marker() {
+    verify_cues(&[7.0], &[6.975], &[6.950]);
+}
+
+#[test]
+#[should_panic(expected = "flash, click or marker outside 50 ms tolerance")]
+fn cue_boundary_rejects_click_exactly_50_ms_before_marker() {
+    verify_cues(&[6.975], &[6.950], &[7.0]);
+}
+
+#[test]
+#[should_panic(expected = "flash, click or marker outside 50 ms tolerance")]
+fn cue_boundary_rejects_flash_just_over_50_ms_after_marker() {
+    // One video tick is 65,104 + 1/6 ns, so this exceeds the limit by 1/6 ns.
+    verify_cues(&[107521.0 / 15360.0], &[6.975], &[6.950_065_104]);
+}
+
+#[test]
+fn cue_boundary_accepts_each_pair_just_below_50_ms_in_both_directions() {
+    for sign in [-1.0, 1.0] {
+        let middle = 7.0 + sign * 0.025;
+        let marker = 7.0 + sign * 0.049_999_999;
+        verify_cues(&[7.0], &[7.0 + sign * 399.0 / 8000.0], &[middle]);
+        verify_cues(&[7.0], &[middle], &[marker]);
+        verify_cues(&[middle], &[7.0], &[marker]);
+    }
+    verify_cues(&[107521.0 / 15360.0], &[7.025], &[7.050_065_104]);
+}
+
+fn within_cue_tolerance(signal: f64, click_or_marker: f64) -> bool {
+    // Thirds of a nanosecond represent Duration markers and both 8 and 48 kHz
+    // sample positions exactly. Form the open bounds in ticks before dividing;
+    // the decoded video PTS on the other side must stay unrounded.
+    const TICKS_PER_SECOND: f64 = 3_000_000_000.0;
+    const LIMIT: f64 = TICKS_PER_SECOND / 20.0;
+    let center = (click_or_marker * TICKS_PER_SECOND).round();
+    let lower = (center - LIMIT) / TICKS_PER_SECOND;
+    let upper = (center + LIMIT) / TICKS_PER_SECOND;
+    lower < signal && signal < upper
+}
+
+fn verify_cues(flashes: &[f64], clicks: &[f64], markers: &[f64]) {
     let mut passed = true;
     for &marker in markers {
         let nearest = |times: &[f64]| {
@@ -303,24 +485,25 @@ fn verify_sync(binary: &Path, path: &Path, video: &[u8], markers: &[f64]) {
                 .min_by(|a, b| (*a - marker).abs().total_cmp(&(*b - marker).abs()))
                 .expect("missing signal")
         };
-        let flash = nearest(&flashes);
-        let click = nearest(&clicks);
+        let flash = nearest(flashes);
+        let click = nearest(clicks);
         println!(
-            "marker_s={marker:.3} flash_s={flash:.3} click_s={click:.3} offset_ms={:.1}",
-            (flash - click) * 1000.0
+            "marker_s={marker:.6} flash_s={flash:.6} click_s={click:.6} offset_ms={:.3} flash_marker_ms={:.3} click_marker_ms={:.3}",
+            (flash - click) * 1000.0,
+            (flash - marker) * 1000.0,
+            (click - marker) * 1000.0
         );
-        passed &= (flash - click).abs() < 0.050
-            && (flash - marker).abs() < 0.050
-            && (click - marker).abs() < 0.050;
+        passed &= within_cue_tolerance(flash, click)
+            && within_cue_tolerance(flash, marker)
+            && within_cue_tolerance(click, marker);
     }
     assert!(passed, "flash, click or marker outside 50 ms tolerance");
 }
 
-fn rising_edges(signal: impl Iterator<Item = bool>, rate: f64) -> Vec<f64> {
+fn rising_edges(signal: impl Iterator<Item = (f64, bool)>) -> Vec<f64> {
     let mut edges = Vec::new();
     let mut previous = false;
-    for (index, on) in signal.enumerate() {
-        let time = index as f64 / rate;
+    for (time, on) in signal {
         if on && !previous && edges.last().is_none_or(|last| time - last > 0.5) {
             edges.push(time);
         }
@@ -340,7 +523,7 @@ fn synchronized_marker(state: &SharedRecordingState) -> f64 {
     marker(state)
 }
 
-fn encounter(seconds: u32) {
+fn encounter(seconds: u32, transport: Transport, rate: u32) {
     let _subscriber = tracing_subscriber::fmt().with_ansi(false).try_init();
     let folder = RecordingTestFolder::new();
     let target = timed_target(folder.path(), true, seconds + 60);
@@ -351,9 +534,12 @@ fn encounter(seconds: u32) {
         &target.1,
         &binary,
         "h264_nvenc",
-        Transport::Direct2x,
-        60,
+        transport,
+        rate,
     );
+    if transport != Transport::Direct2x {
+        assert!(!recorder.clocked);
+    }
     request.audio = Audio::Pulses;
     let job = RecorderJob::new();
     let cpu = job.cpu_seconds();
@@ -378,26 +564,80 @@ fn encounter(seconds: u32) {
         (job.cpu_seconds() - cpu) * 60.0 / seconds as f64
     );
     let path = Path::new(&output.output_path);
-    verify_video(&binary, path, &markers);
+    if transport == Transport::Baseline {
+        assert_eq!(recording::mp4::color_tag(path).unwrap(), None);
+        verify_saved_media(&binary, path, &markers);
+    } else {
+        verify_video(&binary, path, &markers);
+    }
     verify_webview(path, &markers);
-    verify_sync(&binary, path, &timeline(&binary, path), &markers);
+    if transport == Transport::Direct2x {
+        verify_sync(&binary, path, &timeline(&binary, path), &markers);
+    } else {
+        verify_decoded_sync(&binary, path, &markers, Some(rate));
+    }
 }
 
 #[test]
 #[ignore = "synthetic PCM, interactive NVIDIA SDR desktop, pinned FFmpeg"]
 fn qualification_sync() {
-    encounter(12);
+    encounter(12, Transport::Direct2x, 60);
+}
+
+#[test]
+#[ignore = "synthetic PCM, interactive NVIDIA SDR desktop, pinned FFmpeg"]
+fn nvenc_sync_direct_30() {
+    encounter(12, Transport::Direct, 30);
+}
+
+#[test]
+#[ignore = "synthetic PCM, interactive NVIDIA SDR desktop, pinned FFmpeg"]
+fn nvenc_sync_standard_30() {
+    encounter(12, Transport::Baseline, 30);
+}
+
+#[test]
+#[ignore = "synthetic PCM, interactive NVIDIA SDR desktop, pinned FFmpeg"]
+fn nvenc_sync_direct_60() {
+    encounter(12, Transport::Direct, 60);
+}
+
+#[test]
+#[ignore = "synthetic PCM, interactive NVIDIA SDR desktop, pinned FFmpeg"]
+fn nvenc_sync_standard_60() {
+    encounter(12, Transport::Baseline, 60);
 }
 
 #[test]
 #[ignore = "15 minutes, synthetic PCM, interactive NVIDIA SDR desktop, pinned FFmpeg"]
 fn qualification_encounter() {
-    encounter(900);
+    encounter(900, Transport::Direct2x, 60);
 }
 
 #[test]
 #[ignore = "two minutes, synthetic PCM, interactive NVIDIA SDR desktop, pinned FFmpeg"]
 fn qualification_transitions() {
+    transitions(
+        Transport::Direct2x,
+        60,
+        120,
+        &[(5, 800), (40, 6500), (93, 1200)],
+    );
+}
+
+#[test]
+#[ignore = "synthetic PCM, interactive NVIDIA SDR desktop, pinned FFmpeg"]
+fn nvenc_transition_30() {
+    transitions(Transport::Direct, 30, 15, &[(5, 800)]);
+}
+
+#[test]
+#[ignore = "synthetic PCM, interactive NVIDIA SDR desktop, pinned FFmpeg"]
+fn nvenc_transition_60() {
+    transitions(Transport::Direct, 60, 15, &[(5, 800)]);
+}
+
+fn transitions(transport: Transport, rate: u32, seconds: u64, cuts: &[(u64, u64)]) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SetWindowPos, ShowWindowAsync, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_MINIMIZE,
         SW_RESTORE,
@@ -413,9 +653,12 @@ fn qualification_transitions() {
         &target.1,
         &binary,
         "h264_nvenc",
-        Transport::Direct2x,
-        60,
+        transport,
+        rate,
     );
+    if transport != Transport::Direct2x {
+        assert!(!recorder.clocked);
+    }
     request.audio = Audio::Pulses;
     let (tx, rx) = std::sync::mpsc::channel();
     let job = RecorderJob::new();
@@ -439,7 +682,7 @@ fn qualification_transitions() {
     let mut markers = Vec::new();
     let mut visible = Vec::new();
     let mut black = Vec::new();
-    for (offset, hold_ms) in [(5, 800), (40, 6500), (93, 1200)] {
+    for &(offset, hold_ms) in cuts {
         sleep(Duration::from_secs(offset).saturating_sub(origin.elapsed()));
         let before = synchronized_marker(&state);
         markers.push(before);
@@ -480,11 +723,11 @@ fn qualification_transitions() {
         markers.push(after);
         visible.push(after);
     }
-    sleep(Duration::from_secs(120).saturating_sub(origin.elapsed()));
+    sleep(Duration::from_secs(seconds).saturating_sub(origin.elapsed()));
     finish_pull(&state);
     println!(
         "cpu_seconds_per_minute={:.3}",
-        (job.cpu_seconds() - cpu) / 2.0
+        (job.cpu_seconds() - cpu) * 60.0 / seconds as f64
     );
     let path = Path::new(&output.output_path);
     verify_video(&binary, path, &markers);
@@ -497,9 +740,24 @@ fn qualification_transitions() {
         );
     }
     sections.dedup();
-    assert_eq!(sections, [false, true, false, true, false, true, false]);
+    assert_eq!(sections.len(), 2 * cuts.len() + 1);
+    assert!(!sections[0]);
     verify_webview(path, &markers);
-    verify_sync(&binary, path, &pixels, &visible);
+    if transport == Transport::Direct2x {
+        verify_sync(&binary, path, &pixels, &visible);
+    } else {
+        verify_decoded_sync(&binary, path, &visible, None);
+    }
+}
+
+fn recording_app(state: &SharedRecordingState) -> tauri::App {
+    let mut context = tauri::generate_context!();
+    context.config_mut().app.windows.clear();
+    tauri::Builder::default()
+        .any_thread()
+        .manage(state.clone())
+        .build(context)
+        .unwrap()
 }
 
 #[test]
@@ -515,13 +773,7 @@ fn clocked_app_commands() {
     let target = target(folder.path(), true);
     let hwnd = target.1.hwnd.parse::<usize>().unwrap();
     let state = SharedRecordingState::default();
-    let mut context = tauri::generate_context!();
-    context.config_mut().app.windows.clear();
-    let app = tauri::Builder::default()
-        .any_thread()
-        .manage(state.clone())
-        .build(context)
-        .unwrap();
+    let app = recording_app(&state);
     // The app's screenshot command still uses the bundled binary, not the trial writer.
     let binary = ffmpeg::resolve_ffmpeg_binary_path(app.handle()).unwrap();
     assert_ne!(binary, ffmpeg::clocked_binary_path(app.handle()).unwrap());
@@ -563,6 +815,7 @@ fn clocked_app_commands() {
             settings,
             request.folder.to_string_lossy().into_owned(),
             u64::MAX,
+            None,
         ))
         .unwrap();
         let origin = state.blocking_read().started_at.unwrap();
@@ -589,7 +842,7 @@ fn clocked_app_commands() {
             } else {
                 let completion = state.read().await.completion.clone().unwrap();
                 assert_eq!(
-                    recording::stop_recording(app.state()).await.unwrap(),
+                    recording::stop_recording(app.state(), None).await.unwrap(),
                     output.output_path
                 );
                 recording::save_before_window_quit(&state, completion)
@@ -798,7 +1051,7 @@ fn qualification_close_and_reopen() {
         recorder,
         binary.clone(),
         move |event| {
-            if let Event::Warning(message) = event {
+            if let Event::SaveWarning(message) = event {
                 tx.send(message.to_owned()).unwrap();
             }
             if let Event::Finalized(_) = event {
