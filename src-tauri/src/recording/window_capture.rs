@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::model::{
-    CaptureInput, CaptureWindowInfo, WindowCaptureAvailability, DEFAULT_CAPTURE_HEIGHT,
+    CaptureInput, CaptureWindowInfo, Transport, WindowCaptureAvailability, DEFAULT_CAPTURE_HEIGHT,
     DEFAULT_CAPTURE_WIDTH,
 };
 
@@ -195,14 +195,40 @@ impl Adapter {
             _ => "other",
         }
     }
+    pub fn direct_encoder(
+        &self,
+        rate: u32,
+        transport: Transport,
+        clocked: bool,
+    ) -> Option<&'static str> {
+        if transport == Transport::Baseline || !self.known_driver() {
+            return None;
+        }
+        match self.vendor {
+            0x10de if matches!(rate, 30 | 60) || clocked || transport == Transport::Direct2x => {
+                Some("h264_nvenc")
+            }
+            0x1002 if !clocked && transport == Transport::Direct && matches!(rate, 30 | 60) => {
+                Some("h264_amf")
+            }
+            _ => None,
+        }
+    }
+
     pub fn direct_eligible(&self, input: &CaptureInput) -> bool {
         let CaptureInput::Window { hwnd, .. } = input else {
             return false;
         };
-        let monitor = unsafe { MonitorFromWindow(*hwnd as HWND, MONITOR_DEFAULTTONULL) } as usize;
-        self.vendor == 0x10de
-            && self.known_driver()
-            && monitor != 0
+        matches!(self.vendor, 0x10de | 0x1002) && self.known_driver() && self.sdr_window(*hwnd)
+    }
+
+    pub fn sdr_window(&self, hwnd: usize) -> bool {
+        let monitor = unsafe { MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONULL) } as usize;
+        self.sdr_monitor(monitor)
+    }
+
+    fn sdr_monitor(&self, monitor: usize) -> bool {
+        monitor != 0
             && self.outputs.iter().any(|&(handle, _)| handle == monitor)
             && self
                 .outputs
@@ -216,6 +242,18 @@ impl Adapter {
 
 /// Ignore the software rasterizer, but never guess the active device on hybrid systems.
 pub(super) fn single_adapter() -> Option<Adapter> {
+    match adapters()? {
+        Adapters::Single(adapter) => Some(adapter),
+        Adapters::Multiple => None,
+    }
+}
+
+pub(super) enum Adapters {
+    Single(Adapter),
+    Multiple,
+}
+
+pub(super) fn adapters() -> Option<Adapters> {
     // SAFETY: DXGI returns owned COM interfaces; no ordinal survives this enumeration.
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
@@ -230,7 +268,10 @@ pub(super) fn single_adapter() -> Option<Adapter> {
             if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
                 continue;
             }
-            if result.is_some() || index != 0 || desc.Flags != 0 {
+            if result.is_some() {
+                return Some(Adapters::Multiple);
+            }
+            if index != 0 || desc.Flags != 0 {
                 return None;
             }
             let mut outputs = Vec::new();
@@ -251,6 +292,66 @@ pub(super) fn single_adapter() -> Option<Adapter> {
                 outputs,
             });
         }
-        result
+        result.map(Adapters::Single)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recording::ffmpeg::encoder_candidates;
+
+    fn adapter(vendor: u32) -> Adapter {
+        Adapter {
+            vendor,
+            luid: (0, 0),
+            driver: Some(1),
+            outputs: vec![(1, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709.0)],
+        }
+    }
+
+    #[test]
+    fn direct_requires_the_matching_encoder_and_a_verified_sdr_output() {
+        for (vendor, expected) in [(0x1002, "h264_amf"), (0x10de, "h264_nvenc")] {
+            let mut device = adapter(vendor);
+            for rate in [30, 60] {
+                let direct = device.direct_encoder(rate, Transport::Direct, false);
+                assert_eq!(direct, Some(expected));
+                let (auto, enabled) = encoder_candidates("auto", direct);
+                assert!(enabled);
+                assert_eq!(auto[0], expected);
+                for name in crate::recording::ffmpeg::ENCODERS {
+                    assert_eq!(
+                        encoder_candidates(name, direct),
+                        (vec![name], name == expected)
+                    );
+                }
+            }
+            assert_eq!(device.direct_encoder(120, Transport::Direct, false), None);
+            assert!(!device.direct_eligible(&CaptureInput::Monitor));
+            assert!(!device.sdr_monitor(0));
+            assert!(!device.sdr_monitor(2));
+            assert!(device.sdr_monitor(1));
+            device.outputs.push((2, 12));
+            assert!(!device.sdr_monitor(1));
+            device.driver = None;
+            assert_eq!(device.direct_encoder(30, Transport::Direct, false), None);
+        }
+        assert_eq!(
+            adapter(0x8086).direct_encoder(60, Transport::Direct, false),
+            None
+        );
+        assert_eq!(
+            adapter(0x1002).direct_encoder(60, Transport::Direct2x, false),
+            None
+        );
+        assert_eq!(
+            adapter(0x1002).direct_encoder(60, Transport::Direct, true),
+            None
+        );
+        assert_eq!(
+            adapter(0x10de).direct_encoder(60, Transport::Direct2x, true),
+            Some("h264_nvenc")
+        );
     }
 }

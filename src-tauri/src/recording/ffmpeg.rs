@@ -60,6 +60,24 @@ pub(super) fn verify_clocked_binary(path: &Path) -> Result<std::fs::File, String
 
 pub(super) const ENCODERS: [&str; 4] = ["h264_nvenc", "h264_qsv", "h264_amf", "libx264"];
 
+/// Only Auto may try another encoder. Put the verified adapter first for Direct.
+pub(super) fn encoder_candidates(
+    preference: &str,
+    direct: Option<&str>,
+) -> (Vec<&'static str>, bool) {
+    let mut candidates: Vec<_> = ENCODERS
+        .into_iter()
+        .filter(|name| preference == "auto" || *name == preference)
+        .collect();
+    if let Some(index) = candidates.iter().position(|name| Some(*name) == direct) {
+        let first = candidates.remove(index);
+        candidates.insert(0, first);
+        (candidates, true)
+    } else {
+        (candidates, false)
+    }
+}
+
 pub(crate) fn list_available_video_encoders(binary: &Path) -> Result<Vec<String>, String> {
     let result = Command::new(binary)
         .creation_flags(CREATE_NO_WINDOW)
@@ -109,7 +127,7 @@ pub(crate) fn amf_encoder_tune(video_quality: &str, output_frame_rate: u32) -> A
     }
 }
 
-// NVENC converts packed RGB to limited-range 601. The generated probe checks the
+// Direct requires packed RGB to limited-range 601. The generated probe checks the
 // decoded samples and VUI before we let the muxer use that description for WGC.
 pub(super) const DIRECT_COLOR: &str =
     "setparams=range=limited:colorspace=bt470bg:color_primaries=bt709:color_trc=iec61966-2-1";
@@ -147,12 +165,7 @@ impl SegmentConfig<'_> {
             (RuntimeCaptureMode::Window, CaptureInput::Window { hwnd, .. })
                 if availability(input) == WindowCaptureAvailability::Available =>
             {
-                let download = if self.transport == Transport::Baseline {
-                    ",hwdownload,format=bgra"
-                } else {
-                    ""
-                };
-                format!("gfxcapture=hwnd={hwnd}:max_framerate={rate}:capture_cursor=1:capture_border=0:output_fmt=bgra:width={width}:height={height}:resize_mode=scale_aspect{download}")
+                self.window_graph(*hwnd, true)
             }
             // Pace the source, not the output filter, so graceful stop can flush immediately.
             (RuntimeCaptureMode::Black, CaptureInput::Window { .. }) => {
@@ -164,21 +177,69 @@ impl SegmentConfig<'_> {
                 )
             }
         };
-        command.args(["-f", "lavfi", "-i", &graph]);
+        Ok(self.append_graph(command, &graph, self.audio_capture_mode.is_some()))
+    }
+
+    fn window_graph(&self, hwnd: usize, cursor: bool) -> String {
+        let rate = self.input_rate();
+        let (width, height) = (self.capture_width, self.capture_height);
+        let download = if self.transport == Transport::Baseline {
+            ",hwdownload,format=bgra"
+        } else {
+            ""
+        };
+        let cursor = u8::from(cursor);
+        format!("gfxcapture=hwnd={hwnd}:max_framerate={rate}:capture_cursor={cursor}:capture_border=0:output_fmt=bgra:width={width}:height={height}:resize_mode=scale_aspect{download}")
+    }
+
+    pub fn append_fixture(&self, command: &mut Command, hwnd: usize) -> String {
+        self.append_graph(command, &self.window_graph(hwnd, false), true)
+    }
+
+    pub fn uses_nvenc_window_timing(&self, with_audio: bool) -> bool {
+        with_audio
+            && self.video_encoder == "h264_nvenc"
+            && !self.clocked
+            && self.runtime_capture_mode == RuntimeCaptureMode::Window
+            && matches!(self.output_frame_rate, 30 | 60)
+            && self.transport != Transport::Direct2x
+    }
+
+    fn append_graph(&self, command: &mut Command, graph: &str, with_audio: bool) -> String {
+        command.args(["-f", "lavfi", "-i", graph]);
+        let (width, height) = (self.capture_width, self.capture_height);
         let fps = self.output_frame_rate;
-        let filter = match (self.runtime_capture_mode, self.transport) {
+        // WGC supplies samples between CFR ticks. Use the interval containing the
+        // sample; nearest rounding can defer a visible change to the next tick.
+        let rounding = if self.uses_nvenc_window_timing(with_audio) {
+            ":round=down"
+        } else {
+            ""
+        };
+        match (self.runtime_capture_mode, self.transport) {
             (RuntimeCaptureMode::Monitor, _) => format!("fps={fps},format=yuv420p"),
             (RuntimeCaptureMode::Window, Transport::Baseline) => {
-                format!("fps={fps},scale={width}:{height}:flags=bicubic,format=yuv420p")
+                format!("fps={fps}{rounding},scale={width}:{height}:flags=bicubic,format=yuv420p")
             }
             (RuntimeCaptureMode::Black, Transport::Baseline) => format!("fps={fps},scale={width}:{height}:flags=bicubic,format=yuv420p,setparams=range=limited:colorspace=unknown:color_primaries=bt709:color_trc=iec61966-2-1"),
             (RuntimeCaptureMode::Black, _) => format!("fps={fps},format=bgra,hwupload,{DIRECT_COLOR}"),
-            (RuntimeCaptureMode::Window, _) => format!("fps={fps},{DIRECT_COLOR}"),
-        };
-        Ok(filter)
+            (RuntimeCaptureMode::Window, _) => format!("fps={fps}{rounding},{DIRECT_COLOR}"),
+        }
     }
 
     pub fn append_output(&self, command: &mut Command) {
+        self.append_mp4(
+            command,
+            Some(self.output_path),
+            self.audio_capture_mode.is_some(),
+        );
+    }
+
+    pub fn append_fixture_output(&self, command: &mut Command) {
+        self.append_mp4(command, None, true);
+    }
+
+    pub fn append_mp4(&self, command: &mut Command, path: Option<&Path>, with_audio: bool) {
         let ultra = self.video_quality == "ultra";
         command.args(["-c:v", self.video_encoder]);
         match self.video_encoder {
@@ -211,28 +272,96 @@ impl SegmentConfig<'_> {
             command.args(["-bf", "0"]);
         }
         let bitrate = self.bitrate.to_string();
-        command
-            .args([
-                "-b:v",
-                &bitrate,
-                "-maxrate",
-                &bitrate,
-                "-bufsize",
-                &self.bitrate.saturating_mul(2).to_string(),
-                "-fps_mode",
-                "cfr",
-                "-max_muxing_queue_size",
-                "2048",
-                "-movflags",
-                super::mp4::RECORDING_MOVFLAGS,
-            ])
-            .arg(self.output_path);
+        command.args([
+            "-b:v",
+            &bitrate,
+            "-maxrate",
+            &bitrate,
+            "-bufsize",
+            &self.bitrate.saturating_mul(2).to_string(),
+            "-fps_mode",
+            "cfr",
+            "-max_muxing_queue_size",
+            "2048",
+        ]);
+        let flags = super::mp4::RECORDING_MOVFLAGS;
+        command.arg("-movflags");
+        if self.uses_nvenc_window_timing(with_audio) {
+            // Wait for the first fragment so the header can represent video
+            // reordering and AAC priming without shifting the presentation clock.
+            command.arg(format!("{flags}+delay_moov"));
+        } else {
+            command.arg(flags);
+        }
+        if let Some(path) = path {
+            command.arg(path);
+        } else {
+            // Diagnostics send the MP4 to an already owned handle.
+            command.args(["-f", "mp4", "pipe:1"]);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::amf_encoder_tune;
+
+    #[test]
+    fn nvenc_timing_is_limited_to_native_30_and_60_fps_windows_with_audio() {
+        use super::{RuntimeCaptureMode, SegmentConfig, Transport};
+        use std::path::Path;
+
+        let mut config = SegmentConfig {
+            ffmpeg_binary_path: Path::new("ffmpeg"),
+            runtime_capture_mode: RuntimeCaptureMode::Window,
+            clocked: false,
+            output_path: Path::new("out.mp4"),
+            video_quality: "high",
+            transport: Transport::Direct,
+            output_frame_rate: 30,
+            bitrate: 8_000_000,
+            audio_capture_mode: None,
+            enable_diagnostics: false,
+            video_encoder: "h264_nvenc",
+            capture_width: 640,
+            capture_height: 360,
+        };
+        for rate in [30, 60] {
+            config.output_frame_rate = rate;
+            for transport in [Transport::Direct, Transport::Baseline] {
+                config.transport = transport;
+                let mut command = config.command(false);
+                let filter = config.append_fixture(&mut command, 42);
+                config.append_fixture_output(&mut command);
+                assert!(filter.starts_with(&format!("fps={rate}:round=down,")));
+                assert!(command.get_args().any(|arg| arg
+                    .to_string_lossy()
+                    .contains(&format!("max_framerate={rate}:"))));
+                assert!(command
+                    .get_args()
+                    .any(|arg| arg.to_string_lossy().ends_with("+delay_moov")));
+                assert!(!config.uses_nvenc_window_timing(false));
+                config.clocked = true;
+                assert!(!config.uses_nvenc_window_timing(true));
+                config.clocked = false;
+            }
+            config.transport = Transport::Direct2x;
+            assert!(!config.uses_nvenc_window_timing(true));
+            config.transport = Transport::Baseline;
+            for mode in [RuntimeCaptureMode::Monitor, RuntimeCaptureMode::Black] {
+                config.runtime_capture_mode = mode;
+                assert!(!config.uses_nvenc_window_timing(true));
+            }
+            config.runtime_capture_mode = RuntimeCaptureMode::Window;
+            for encoder in ["h264_amf", "h264_qsv", "libx264"] {
+                config.video_encoder = encoder;
+                assert!(!config.uses_nvenc_window_timing(true));
+            }
+            config.video_encoder = "h264_nvenc";
+        }
+        config.output_frame_rate = 120;
+        assert!(!config.uses_nvenc_window_timing(true));
+    }
 
     #[test]
     fn clocked_writer_rejects_missing_or_unpinned_executables() {

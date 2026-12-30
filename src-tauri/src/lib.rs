@@ -69,6 +69,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            recording::session::diagnostics::recover(app.handle());
             let main_window = app
                 .get_webview_window("main")
                 .ok_or_else(|| "Main application window was not created".to_string())?;
@@ -112,8 +113,14 @@ pub fn run() {
             playback_window::get_playback_tray_generation,
             playback_window::enter_playback_fullscreen,
             playback_window::exit_playback_fullscreen,
+            recording::session::diagnostics::gpu_capture_cleanup_pending,
+            recording::session::diagnostics::run_gpu_capture_test,
+            recording::session::diagnostics::cancel_gpu_capture_test,
+            recording::session::diagnostics::release_gpu_capture_report,
+            recording::session::diagnostics::export::export_gpu_capture_report,
             recording::start_recording,
             recording::stop_recording,
+            recording::recording_session_pending,
             recording::list_capture_windows,
             recording::is_wow_process_running,
             recording::get_available_video_encoders,

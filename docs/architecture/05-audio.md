@@ -4,6 +4,12 @@ Audio is optional and independent of the video target. Selecting a game window d
 restrict desktop loopback to that game. The frontend defaults to audio off with `wow` as
 the selected mode. There is no separate microphone track in this pipeline.
 
+The [GPU test](04-video.md) is not a recording audio mode. Its [generated PCM](../../src-tauri/src/recording/session/diagnostics/fixture.rs)
+uses a local outbound-only named pipe restricted to the test FFmpeg child. It never
+opens an audio device. The [decoded cue check](../../src-tauri/src/recording/session/diagnostics/media.rs)
+compares both the click and flash to each other and to the generated cue on each side
+of restore. It applies no offset. See the [three strict timing bounds](04-video.md).
+
 ## Default recorder
 
 [Audio selection](../../src-tauri/src/recording/audio_pipeline.rs) chooses WASAPI process
@@ -31,6 +37,15 @@ keeps a separate AAC stream across window and black segments. It aligns both tra
 the same stop time. Interrupted sessions can leave untrimmed tracks in the workspace.
 
 ## Where sync can change
+
+For [NVENC window capture with audio at 30 or 60 FPS](04-video.md), the segment runner
+reads FFmpeg’s input presentation time and output frame index before encoding. `source_elapsed`
+uses the input time within the output interval, plus the filter’s one-frame lookahead,
+to estimate the media origin. Repeated frames with older timestamps, missing values and
+invalid times fall back to the frame index. Start still requires encoded progress and
+an audio handoff. The GPU test has its own fixture clock. Neither path offsets markers.
+The [60 FPS trial](../spikes/002-nvenc-60-fps.md) compares both signals and markers in
+the published file, including the effect of joining segments.
 
 The queue carries bytes, not a capture timestamp per packet. A full queue drops incoming
 chunks. A timed-out or blocked socket write increments a counter and moves on without

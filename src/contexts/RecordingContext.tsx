@@ -26,6 +26,7 @@ import {
 interface RecordingContextType {
   isRecording: boolean;
   isStarting: boolean;
+  isFinalizing: boolean;
   lastError: string | null;
   recordingWarning: string | null;
   captureWidth: number;
@@ -46,6 +47,7 @@ const RecordingContext = createContext<RecordingContextType | undefined>(undefin
 export function RecordingProvider({ children }: { children: ReactNode }) {
   const [isRecording, setIsRecording] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
+  const [isFinalizing, setIsFinalizing] = useState(false);
   const pendingStart = useRef<{ cancelled: boolean; mode: AutoTriggerMode | null } | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
   const [recordingWarning, setRecordingWarning] = useState<string | null>(null);
@@ -102,6 +104,31 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     activeAutoTriggerModeRef.current = activeAutoTriggerMode;
   }, [activeAutoTriggerMode]);
+
+  // The event timeout bounds the UI wait, not native publication. Only reconcile
+  // after a missed stop; a late event or a new session invalidates this read.
+  useEffect(() => {
+    if (!isFinalizing || isRecording || isStarting) return;
+    let obsolete = false;
+    let retry: number | undefined;
+    async function reconcile() {
+      try {
+        const pending = await invoke<boolean>("recording_session_pending");
+        if (!obsolete && pending === false) {
+          setIsFinalizing(false);
+          return;
+        }
+      } catch {
+        console.warn("Could not check recording completion.");
+      }
+      if (!obsolete) retry = window.setTimeout(reconcile, 1000);
+    }
+    void reconcile();
+    return () => {
+      obsolete = true;
+      window.clearTimeout(retry);
+    };
+  }, [isFinalizing, isRecording, isStarting]);
 
   const ensureCombatWatchRunning = useCallback(async () => {
     const wowFolder = settings.wowFolder.trim();
@@ -232,6 +259,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const unlistenRecordingStopped = listen("recording-stopped", () => {
       clearPendingAutoStop();
+      setIsFinalizing(false);
       setIsRecording(false);
       isRecordingRef.current = false;
       setRecordingStartTime(null);
@@ -422,6 +450,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         isRecordingRef.current = true;
         setIsStarting(false);
         setIsRecording(true);
+        setIsFinalizing(false);
         setRecordingOrigin(origin);
         setActiveAutoTriggerMode(origin === "auto" ? autoTriggerMode : null);
         setRecordingPath(result.output_path);
@@ -549,6 +578,9 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         }
         if (!stoppedReceived) {
           console.warn("Timed out waiting for recording-stopped event");
+          setIsFinalizing(true);
+        } else {
+          setIsFinalizing(false);
         }
 
         setIsRecording(false);
@@ -565,6 +597,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
           setCombatWatchWowFolder(null);
         }
       } catch (error) {
+        setIsFinalizing(false);
         console.error("Failed to stop recording:", error);
         setLastError(getErrorMessage(error));
         throw error;
@@ -720,6 +753,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       value={{
         isRecording,
         isStarting,
+        isFinalizing,
         lastError,
         recordingWarning,
         captureWidth,

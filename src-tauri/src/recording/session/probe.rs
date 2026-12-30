@@ -82,6 +82,10 @@ impl Failure {
             "openencodesessionex failed",
             "error initializing an internal mfx session",
             "no nvenc capable",
+            "amf_not_supported",
+            "amf failed to initialise",
+            "amf failed to initialize",
+            "unable to load amfrt",
         ]) {
             Self::Encoder
         } else {
@@ -126,10 +130,34 @@ pub(super) fn invalidate() {
     }
 }
 
-fn run(
+pub(super) fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut data = Vec::new();
+        if let Some(mut pipe) = pipe {
+            if pipe.by_ref().take(262144).read_to_end(&mut data).is_err() {
+                data.clear();
+            }
+            if let Err(error) = std::io::copy(&mut pipe, &mut std::io::sink()) {
+                tracing::debug!(%error, "Probe pipe closed");
+            }
+        }
+        data
+    })
+}
+
+pub(super) fn run(
     command: &mut Command,
     stop: &Stop,
     deadline: Instant,
+) -> Result<(Vec<u8>, Vec<u8>), Failure> {
+    run_with_output(command, stop, deadline, Stdio::piped())
+}
+
+fn run_with_output(
+    command: &mut Command,
+    stop: &Stop,
+    deadline: Instant,
+    output: Stdio,
 ) -> Result<(Vec<u8>, Vec<u8>), Failure> {
     if cancelled(stop) {
         return Err(Failure::Cancelled);
@@ -140,24 +168,10 @@ fn run(
     let mut child = command
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(output)
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| Failure::Unknown)?;
-    fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
-        thread::spawn(move || {
-            let mut data = Vec::new();
-            if let Some(mut pipe) = pipe {
-                if pipe.by_ref().take(65536).read_to_end(&mut data).is_err() {
-                    data.clear();
-                }
-                if let Err(error) = std::io::copy(&mut pipe, &mut std::io::sink()) {
-                    tracing::debug!(%error, "Probe pipe closed");
-                }
-            }
-            data
-        })
-    }
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let status = loop {
@@ -234,12 +248,26 @@ pub(super) fn verify(
     stop: &Stop,
     deadline: Instant,
 ) -> Result<(), Failure> {
-    let direct = config.transport != Transport::Baseline;
-    let (width, height) = (config.capture_width, config.capture_height);
-    let rate = config.output_frame_rate;
     let key = hint(config, adapter, auto);
     invalidate();
     let deadline = deadline.min(Instant::now() + Duration::from_secs(5));
+    verify_generated(config, stop, deadline, None)?;
+    if let Ok(mut last) = LAST_SUCCESS.lock() {
+        *last = key.map(|key| (Instant::now(), key));
+    }
+    Ok(())
+}
+
+/// Diagnostics must neither consume nor populate a real recording's startup hint.
+pub(super) fn verify_generated(
+    config: &SegmentConfig,
+    stop: &Stop,
+    deadline: Instant,
+    fixture_output: Option<std::fs::File>,
+) -> Result<(), Failure> {
+    let direct = config.transport != Transport::Baseline;
+    let (width, height) = (config.capture_width, config.capture_height);
+    let rate = config.output_frame_rate;
     let mut encode = config.command(true);
     let format = if direct {
         "bgra,drawbox=color=0x228B22:t=fill"
@@ -260,8 +288,13 @@ pub(super) fn verify(
     if direct {
         encode.args(["-vf", &format!("hwupload,{DIRECT_COLOR}")]);
     }
-    config.append_output(&mut encode);
-    run(&mut encode, stop, deadline)?;
+    let path = fixture_output.is_none().then_some(config.output_path);
+    config.append_mp4(&mut encode, path, false);
+    if let Some(output) = fixture_output {
+        run_with_output(&mut encode, stop, deadline, output.into())?;
+    } else {
+        run(&mut encode, stop, deadline)?;
+    }
     let mut decode = Command::new(config.ffmpeg_binary_path);
     decode
         .args(["-v", if direct { "info" } else { "error" }, "-xerror", "-i"])
@@ -325,9 +358,6 @@ pub(super) fn verify(
             .any(|line| line == format!("#tb 0: 1/{rate}"))
     {
         return Err(invalid_video);
-    }
-    if let Ok(mut last) = LAST_SUCCESS.lock() {
-        *last = key.map(|key| (Instant::now(), key));
     }
     Ok(())
 }

@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useIsPresent } from "motion/react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -42,9 +43,10 @@ import {
   VideoEncoderPreference,
   VideoQuality,
 } from "../../types/settings";
+import { GpuCaptureDiagnostics } from "./GpuCaptureDiagnostics";
 import { ReadOnlyPathField } from "./ReadOnlyPathField";
 import { SettingsSection } from "./SettingsSection";
-import { SettingsSelect, type SettingsSelectOption } from "./SettingsSelect";
+import { revealSettingsFocus, SettingsSelect, type SettingsSelectOption } from "./SettingsSelect";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import { SettingsToggleField } from "./SettingsToggleField";
 import { shallowEqual } from "../../utils/comparison";
@@ -226,7 +228,11 @@ export function Settings({
   onNavigateWithoutGuard,
 }: SettingsProps) {
   const { settings, playbackUnavailable, updateSettings } = useSettings();
-  const { isRecording, isSelectedWindowAlive } = useRecording();
+  const { isRecording, isStarting, isFinalizing, isSelectedWindowAlive } = useRecording();
+  const lockRef = useRef<HTMLDivElement>(null);
+  const present = useIsPresent();
+  const scrollportRef = useRef<HTMLDivElement>(null);
+  const fieldsetRef = useRef<HTMLFieldSetElement>(null);
   const [formData, setFormData] = useState<RecordingSettings>(settings);
   const [folderSize, setFolderSize] = useState<number>(0);
   const [isWowFolderValid, setIsWowFolderValid] = useState<boolean>(false);
@@ -247,6 +253,29 @@ export function Settings({
   const [videoEncodersError, setVideoEncodersError] = useState<string | null>(null);
   const [isCheckingForUpdate, setIsCheckingForUpdate] = useState(false);
   const [updateCheckStatus, setUpdateCheckStatus] = useState<string | null>(null);
+
+  const settingsBlocked = !present || isRecording || isSaving || isLeaveDialogOpen;
+  const recordingSelectorsDisabled = settingsBlocked || !openGroups.recording;
+
+  useLayoutEffect(() => {
+    const scrollport = scrollportRef.current;
+    if (settingsBlocked || !scrollport?.firstElementChild) return;
+    const observer = new window.ResizeObserver(() => {
+      // An open menu checks its anchor before revealing the focused trigger.
+      if (document.activeElement?.matches('[role="combobox"][aria-expanded="true"]')) return;
+      revealSettingsFocus(scrollport);
+    });
+    observer.observe(scrollport.firstElementChild);
+    observer.observe(scrollport);
+    return () => observer.disconnect();
+  }, [settingsBlocked]);
+
+  useLayoutEffect(() => {
+    if (present && isRecording && !isLeaveDialogOpen &&
+      (document.activeElement === document.body || fieldsetRef.current?.contains(document.activeElement))) {
+      lockRef.current?.focus();
+    }
+  }, [present, isRecording, isLeaveDialogOpen]);
 
   useEffect(() => {
     setFormData(settings);
@@ -563,6 +592,8 @@ export function Settings({
       {isRecording && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div
+            ref={lockRef}
+            tabIndex={-1}
             className="max-w-md rounded-sm border border-amber-300/30 bg-(--surface-2) p-8 text-center shadow-(--surface-glow)"
             role="status"
             aria-live="polite"
@@ -577,6 +608,7 @@ export function Settings({
       )}
 
       <fieldset
+        ref={fieldsetRef}
         disabled={isRecording || isSaving}
         className="m-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0"
         aria-label="Recording settings"
@@ -599,7 +631,7 @@ export function Settings({
           }
         />
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 pb-10 [scrollbar-gutter:stable] md:px-6">
+        <div ref={scrollportRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-6 pb-10 [scrollbar-gutter:stable] md:px-6">
           <div className="w-full space-y-4">
             <SettingsGroup
               contentId="settings-group-recording"
@@ -623,7 +655,8 @@ export function Settings({
                   id={FIELD_IDS.captureSource}
                   value={formData.captureSource}
                   options={CAPTURE_SOURCE_OPTIONS}
-                  disabled={isRecording}
+                  disabled={recordingSelectorsDisabled}
+                  scrollportRef={scrollportRef}
                   onChange={(nextValue) => {
                     setFormData({
                       ...formData,
@@ -649,7 +682,8 @@ export function Settings({
                         value={isSavedCaptureWindowUnavailable ? "unavailable" : formData.captureWindowHwnd}
                         options={captureWindowOptions}
                         placeholder="Select a window"
-                        disabled={isRecording || isCaptureWindowSelectDisabled}
+                        disabled={recordingSelectorsDisabled || isCaptureWindowSelectDisabled}
+                        scrollportRef={scrollportRef}
                         onChange={(nextValue) => {
                           const selectedWindow = captureWindows.find((window) => window.hwnd === nextValue);
                           setFormData({
@@ -715,7 +749,8 @@ export function Settings({
                   id={FIELD_IDS.videoQuality}
                   value={formData.videoQuality}
                   options={VIDEO_QUALITY_OPTIONS}
-                  disabled={isRecording}
+                  disabled={recordingSelectorsDisabled}
+                  scrollportRef={scrollportRef}
                   onChange={(nextValue) => {
                     if (isVideoQuality(nextValue)) {
                       setFormData({ ...formData, videoQuality: nextValue });
@@ -734,7 +769,8 @@ export function Settings({
                   id={FIELD_IDS.frameRate}
                   value={String(formData.frameRate)}
                   options={FRAME_RATE_OPTIONS}
-                  disabled={isRecording}
+                  disabled={recordingSelectorsDisabled}
+                  scrollportRef={scrollportRef}
                   onChange={(nextValue) => {
                     const nextFrameRate = Number(nextValue);
                     if (isFrameRate(nextFrameRate)) {
@@ -745,7 +781,7 @@ export function Settings({
                 <p className="mt-1 text-xs text-neutral-400">Sets your target capture FPS.</p>
               </div>
 
-              <div className="col-span-full">
+              <div className="col-span-full space-y-3">
                 <SettingsToggleField
                   id={FIELD_IDS.enableDirectGpuCapture}
                   checked={formData.enableDirectGpuCapture}
@@ -753,8 +789,17 @@ export function Settings({
                     setFormData({ ...formData, enableDirectGpuCapture: checked });
                   }}
                   label="Direct GPU capture (experimental)"
-                  description="Try direct capture for windows on supported NVIDIA systems with Auto or NVENC. Otherwise, use standard capture."
+                  description="Try direct capture for windows on NVIDIA (NVENC) or AMD (AMF), including Auto. Otherwise, use standard capture."
                   experimental
+                />
+                <GpuCaptureDiagnostics
+                  videoEncoderPreference={formData.videoEncoderPreference}
+                  videoQuality={formData.videoQuality}
+                  frameRate={formData.frameRate}
+                  expanded={openGroups.recording}
+                  saving={isSaving}
+                  recordingBusy={isStarting || isRecording || isFinalizing}
+                  modalOpen={isLeaveDialogOpen}
                 />
               </div>
             </div>
@@ -787,6 +832,8 @@ export function Settings({
                     id={FIELD_IDS.audioCaptureMode}
                     value={formData.audioCaptureMode}
                     options={AUDIO_CAPTURE_MODE_OPTIONS}
+                    disabled={recordingSelectorsDisabled}
+                    scrollportRef={scrollportRef}
                     onChange={(nextValue) => {
                       if (isAudioCaptureMode(nextValue)) {
                         setFormData({ ...formData, audioCaptureMode: nextValue });
@@ -973,7 +1020,8 @@ export function Settings({
                   id={FIELD_IDS.markerHotkey}
                   value={formData.markerHotkey}
                   options={MARKER_HOTKEY_OPTIONS}
-                  disabled={isRecording}
+                  disabled={settingsBlocked || !openGroups.controls}
+                  scrollportRef={scrollportRef}
                   onChange={(nextValue) => {
                     if (isMarkerHotkey(nextValue)) {
                       setFormData({ ...formData, markerHotkey: nextValue });
@@ -1116,7 +1164,8 @@ export function Settings({
                         label: `${formData.videoEncoderPreference} (unavailable)`,
                         disabled: true,
                       }]}
-                  disabled={isRecording || isLoadingVideoEncoders}
+                  disabled={settingsBlocked || !openGroups.app || isLoadingVideoEncoders}
+                  scrollportRef={scrollportRef}
                   onChange={(nextValue) => {
                     if (isVideoEncoderPreference(nextValue)) {
                       setFormData({ ...formData, videoEncoderPreference: nextValue });

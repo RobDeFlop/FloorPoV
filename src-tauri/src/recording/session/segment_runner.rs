@@ -158,6 +158,21 @@ pub(super) struct WindowDrain {
     pub finish: Box<dyn FnOnce() -> Option<u64>>,
 }
 
+fn source_elapsed(value: &str, rate: f64) -> Option<Duration> {
+    let (index, time) = value.split_once(':').unwrap_or((value, ""));
+    let index = f64::from(index.parse::<u32>().ok()?);
+    // The fps filter releases a frame on the next input. With round=down, use the
+    // source's position in this interval, not its rounded-down output timestamp.
+    // Repeats and unavailable input timestamps keep the original CFR estimate.
+    let position = time
+        .parse::<f64>()
+        .ok()
+        .map(|seconds| seconds * rate)
+        .filter(|position| (index..index + 1.0).contains(position))
+        .unwrap_or(index);
+    Duration::try_from_secs_f64((position + 1.0) / rate).ok()
+}
+
 pub(super) fn run_segment(
     config: &SegmentConfig,
     input: &CaptureInput,
@@ -237,7 +252,11 @@ pub(super) fn run_segment(
         "-stats_enc_pre:v",
         "pipe:1",
         "-stats_enc_pre_fmt:v",
-        "source={n}",
+        if config.uses_nvenc_window_timing(listener.is_some()) {
+            "source={n}:{ti}"
+        } else {
+            "source={n}"
+        },
     ]);
     config.append_output(&mut command);
     if session.stopping() {
@@ -273,8 +292,9 @@ pub(super) fn run_segment(
                         counter.store(count, Ordering::Relaxed);
                     }
                 } else if field == "source" && counter.load(Ordering::Relaxed) == 0 {
-                    if let (Ok(index), Ok(mut clock)) = (value.parse::<u32>(), sample.lock()) {
-                        let elapsed = Duration::from_secs_f64((index as f64 + 1.0) / rate);
+                    if let (Some(elapsed), Ok(mut clock)) =
+                        (source_elapsed(value, rate), sample.lock())
+                    {
                         *clock = Instant::now().checked_sub(elapsed);
                     }
                 }
@@ -487,4 +507,38 @@ fn wait_for_stop(
     tracing::warn!(?transition, "Recorder missed its stop deadline");
     child.kill()?;
     child.wait()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_clock_uses_one_60_fps_tick_after_the_input_time() {
+        assert_eq!(
+            source_elapsed("8:0.13889", 60.0),
+            Some(Duration::from_secs_f64(0.13889 + 1.0 / 60.0))
+        );
+        for value in ["8", "8:N/A", "8:0.125", "8:0.150"] {
+            assert_eq!(
+                source_elapsed(value, 60.0),
+                Some(Duration::from_millis(150))
+            );
+        }
+    }
+
+    #[test]
+    fn source_clock_keeps_input_time_within_the_output_interval() {
+        let elapsed = source_elapsed("8:0.27778", 30.0).unwrap();
+        assert_eq!(elapsed, Duration::from_secs_f64(0.27778 + 1.0 / 30.0));
+        for value in [
+            "8", "8:", "8:N/A", "8:NaN", "8:inf", "8:-1", "8:0.24", "8:0.3",
+        ] {
+            assert_eq!(
+                source_elapsed(value, 30.0),
+                Some(Duration::from_millis(300))
+            );
+        }
+        assert_eq!(source_elapsed("bad:0.27778", 30.0), None);
+    }
 }

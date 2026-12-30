@@ -7,6 +7,7 @@ recording. Leaving a page does not itself stop a recording or a live upload.
 | Boundary | Caller → owner | What crosses it |
 | --- | --- | --- |
 | Capture | `RecordingContext` → `recording` → FFmpeg | Settings snapshot, target and storage limit in; provisional path and dimensions back |
+| GPU test | `GpuCaptureDiagnostics` → `recording::session::diagnostics` | Run nonce and three draft video options in; terminal findings and a local report handle back. No media crosses IPC. |
 | Combat log | WoW log files → `combat_log` → webview | Triggers for policy and events for display; Rust also writes metadata directly |
 | Library | `useRecordingsList` → `settings` | Folder scan and recording summaries |
 | Playback | `RecordingContext.loadPlaybackMetadata` → `settings` | Metadata by path; the webview reads video via the asset protocol |
@@ -17,7 +18,8 @@ recording. Leaving a page does not itself stop a recording or a live upload.
 [main.rs](../../src-tauri/src/main.rs) enters [lib.rs](../../src-tauri/src/lib.rs).
 The single-instance plugin handles another launch by showing the main window. Tauri manages
 recording state, playback placement, Warcraft Logs authentication and exit coordination.
-Setup installs the tray, shows the initially hidden window and registers playback access
+Setup starts [GPU test cleanup recovery](09-storage.md) before opening the test gate.
+It installs the tray, shows the initially hidden window and registers playback access
 to the configured output folder. Folder errors warn without aborting startup.
 
 In the webview, [main.tsx](../../src/main.tsx) applies the persisted theme before mounting.

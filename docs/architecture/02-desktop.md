@@ -29,12 +29,37 @@ A retry can therefore matter even with the same path. See
 [save tests](../../src/services/save-recording-settings.test.ts) and
 [hotkey replacement tests](../../src-tauri/src/hotkey.rs).
 
+[Test GPU capture](../../src/components/settings/GpuCaptureDiagnostics.tsx) snapshots the draft
+encoder preference, quality and rate. It does not save settings or consult the selected
+source. It works with Direct off. Collapsing Recording cancels pending work but keeps the
+last completed result. Opening the leave dialog does not end a test. Starting another test
+or leaving Settings releases the previous report by handle, including late replies.
+The visit ends when the exit transition starts, even on a fast return. Only an admission
+token survives a remount. Test stays disabled until the original test or export invocation
+settles. A cancel acknowledgment cannot release it. Authorized writes finish without
+restoring a result, feedback or focus. The [cleanup query](03-recording.md) tracks pending
+deletion independently on entry and expansion.
+
+Only the focused test action hands focus to its cleanup notice. The notice and recording
+lock use the shared [keyboard outline](../../src/index.css) without becoming Tab stops.
+When the result grows or shrinks, [Settings](../../src/components/settings/Settings.tsx)
+scrolls only enough to keep the focused control and visible outline in view. Pointer focus
+alone does not shift a fully visible trigger. Open [selector portals](../../src/components/settings/SettingsSelect.tsx),
+including Audio source, Manual marker hotkey and Video encoder, follow their triggers on
+reflow, scroll and resize. If a trigger crosses the scrollport edge, the portal closes
+without applying a highlighted option before any focus scroll. Lock, save, navigation
+and the leave dialog also close these menus and block stale selections.
+[Settings tests](../../src/components/settings/Settings.test.ts) exercise these lifetimes,
+keyboard focus, pending actions and separate retry paths.
+
 ## Closing while work is in flight
 
 [app_close.rs](../../src-tauri/src/app_close.rs) intercepts main-window close. Hiding
 leaves capture running. Tray Quit requests an exit even if a hide is in progress.
 The quit path blocks new starts, cancels pending startup and asks before stopping
-active capture. It waits for a pending save without asking again. Cancellation releases the start gate. A
+active capture. It retains the recording completion receiver before waiting for a GPU
+test or native report export, even if the session clears its slot during that wait.
+It waits for a pending save without asking again. Cancellation releases the start gate. A
 [save error](03-recording.md) keeps the app open.
 
 Run the [Windows lifecycle checks](../windows-window-lifecycle.md) for changes to

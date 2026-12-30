@@ -1,5 +1,6 @@
 //! One start gate and media timeline for manual and unattended recordings.
 mod common;
+pub(crate) mod diagnostics;
 mod events;
 mod probe;
 mod segment_runner;
@@ -282,11 +283,18 @@ async fn start<R: Recorder>(
     let (stop_tx, stop) = mpsc::channel(1);
     let (completion, completion_rx) = watch::channel(None);
     let (started, result) = oneshot::channel();
-    {
+    let cleanup = {
         let mut gate = state.write().await;
         super::ensure_recording_can_start(&gate)?;
         gate.stop_tx = Some(stop_tx);
         gate.completion = Some(completion_rx);
+        gate.diagnostics.preempt()
+    };
+    // Reserve the recording first, then release the lock while the isolated writer exits.
+    if let Some(mut cleanup) = cleanup {
+        if cleanup.wait_for(|done| *done).await.is_err() {
+            tracing::warn!("GPU test worker disconnected during recording preemption");
+        }
     }
     std::thread::spawn(move || {
         let mut session = Session {
@@ -312,6 +320,7 @@ async fn start<R: Recorder>(
         let was_recording = gate.is_recording;
         *gate = super::RecordingState {
             starts_blocked_for_quit: gate.starts_blocked_for_quit,
+            diagnostics: std::mem::take(&mut gate.diagnostics),
             ..Default::default()
         };
         if let Some(started) = session.started {

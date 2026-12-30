@@ -117,6 +117,7 @@ pub(in crate::recording) async fn start_windows_recording(
 
 struct Plan {
     _binary_lock: Option<std::fs::File>,
+    clocked: bool,
     input: CaptureInput,
     mode: RuntimeCaptureMode,
     adapter: Option<Adapter>,
@@ -136,7 +137,7 @@ impl Plan {
         SegmentConfig {
             ffmpeg_binary_path: &recorder.binary,
             runtime_capture_mode: self.mode,
-            clocked: recorder.clocked,
+            clocked: self.clocked,
             output_path: path,
             video_quality: &self.quality,
             transport: self.transport,
@@ -152,7 +153,9 @@ impl Plan {
 
     fn retry(&mut self, failure: Failure) -> Result<(), String> {
         probe::invalidate();
-        if failure == Failure::Device && self.transport != Transport::Baseline {
+        if (failure == Failure::Device && self.transport != Transport::Baseline)
+            || (failure == Failure::Encoder && self.transport == Transport::Direct && !self.clocked)
+        {
             self.transport = Transport::Baseline;
         } else if matches!(failure, Failure::Encoder | Failure::Size | Failure::Device)
             && self.encoders.len() > 1
@@ -276,33 +279,36 @@ impl Recorder for WindowsRecorder {
             audio_pipeline::validate_system_audio_capture_available(scope)?;
         }
         let preference = self.settings.video_encoder_preference.as_str();
-        let encoders: Vec<_> = ffmpeg::ENCODERS
-            .into_iter()
-            .filter(|name| preference == "auto" || *name == preference)
-            .collect();
-        let Some(&encoder) = encoders.first() else {
+        let adapter = single_adapter();
+        let eligible = mode == RuntimeCaptureMode::Window
+            && adapter
+                .as_ref()
+                .is_some_and(|device| device.direct_eligible(&input));
+        let direct = adapter
+            .as_ref()
+            .filter(|_| eligible && self.requested != Transport::Baseline)
+            .and_then(|device| device.direct_encoder(rate, self.requested, self.clocked));
+        let (encoders, use_direct) = ffmpeg::encoder_candidates(preference, direct);
+        if encoders.is_empty() {
             return Err(StartError::Unavailable(
                 "Choose a supported video encoder in Settings.".into(),
             ));
-        };
-        let adapter = single_adapter();
+        }
         let (transport, reason) = if self.requested == Transport::Baseline {
             (Transport::Baseline, "disabled")
         } else if mode != RuntimeCaptureMode::Window {
             (Transport::Baseline, "display-or-black-first")
-        } else if encoder != "h264_nvenc" {
-            (Transport::Baseline, "encoder")
-        } else if !adapter
-            .as_ref()
-            .is_some_and(|device| device.direct_eligible(&input))
-        {
+        } else if !eligible {
             (Transport::Baseline, "unverified-device-or-color")
+        } else if !use_direct {
+            (Transport::Baseline, "encoder-or-rate")
         } else {
             (self.requested, "eligible")
         };
         tracing::info!(requested = ?self.requested, ?transport, reason, adapter = adapter.as_ref().map_or("unknown-or-hybrid", Adapter::class), width, height, rate, "Window capture eligibility");
         let mut plan = Plan {
             _binary_lock: binary_lock,
+            clocked: self.clocked,
             input,
             mode,
             adapter,

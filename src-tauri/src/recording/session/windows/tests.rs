@@ -165,7 +165,8 @@ fn windows_process_failures_are_bounded_and_never_substitute_a_screen() {
         target.1.identity.as_deref(),
     )
     .unwrap();
-    let direct = single_adapter().is_some_and(|adapter| adapter.direct_eligible(&input));
+    let direct = single_adapter()
+        .is_some_and(|adapter| adapter.vendor == 0x10de && adapter.direct_eligible(&input));
     tauri::async_runtime::block_on(async {
         for (case, preference, expected_attempts) in [
             ("stale", "auto", 0),
@@ -491,6 +492,67 @@ fn controlled_window_motion_and_overlay() {
             }
             println!("{mode:?} {rate} fps: {moving} moving, {repeats} repeated, {still} static");
             assert!(still > 0 && moving > rate && repeats < moving as usize);
+        }
+    }
+}
+
+#[test]
+fn direct_failure_keeps_the_explicit_encoder_and_rate_for_standard_capture() {
+    let window = CaptureWindowInfo {
+        hwnd: "1".into(),
+        title: "fixture".into(),
+        process_name: None,
+        identity: Some("owned".into()),
+    };
+    for (encoder, rate) in [("h264_nvenc", 30), ("h264_nvenc", 60), ("h264_amf", 30)] {
+        let (_, recorder) = setup(
+            Path::new("."),
+            &window,
+            Path::new("ffmpeg"),
+            encoder,
+            Transport::Direct,
+            rate,
+        );
+        for (failure, audio) in [
+            (Failure::Device, None),
+            (Failure::Encoder, None),
+            (Failure::Device, Some("test-pulses")),
+            (Failure::Encoder, Some("test-pulses")),
+        ] {
+            let mut plan = Plan {
+                _binary_lock: None,
+                clocked: false,
+                input: CaptureInput::Window {
+                    hwnd: 1,
+                    title: "fixture".into(),
+                    identity: "owned".into(),
+                },
+                mode: RuntimeCaptureMode::Window,
+                adapter: None,
+                transport: Transport::Direct,
+                encoders: vec![encoder],
+                width: 640,
+                height: 360,
+                rate,
+                bitrate: 8_000_000,
+                quality: "high".into(),
+                audio,
+                deadline: Instant::now(),
+            };
+            assert!(plan.retry(Failure::Access).is_err());
+            assert_eq!(plan.transport, Transport::Direct);
+            plan.retry(failure).unwrap();
+            assert_eq!(plan.transport, Transport::Baseline);
+            assert_eq!(plan.encoders, [encoder]);
+            let config = plan.config(&recorder, Path::new("out.mp4"));
+            assert_eq!(config.input_rate(), rate);
+            assert_eq!(config.output_frame_rate, rate);
+            assert_eq!(config.audio_capture_mode, audio);
+            assert_eq!(
+                config.uses_nvenc_window_timing(config.audio_capture_mode.is_some()),
+                encoder == "h264_nvenc" && audio.is_some()
+            );
+            assert!(plan.retry(failure).is_err());
         }
     }
 }

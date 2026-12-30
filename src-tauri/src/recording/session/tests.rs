@@ -7,7 +7,7 @@ use crate::recording::{
 use std::fs;
 use std::sync::{Arc, Mutex};
 
-enum Script {
+pub(super) enum Script {
     Picker,
     Cancel,
     Denied,
@@ -68,7 +68,7 @@ impl Recorder for Script {
     }
 }
 
-fn request(folder: &RecordingTestFolder) -> Request<()> {
+pub(super) fn request(folder: &RecordingTestFolder) -> Request<()> {
     Request {
         source: Source::Window(None),
         audio: Audio::Game,

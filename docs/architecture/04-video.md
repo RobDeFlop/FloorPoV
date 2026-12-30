@@ -32,13 +32,62 @@ media starts. An explicit choice cannot silently change encoder.
 `(width × height × fps / (1920 × 1080 × 30)) ^ 0.85`, rounds and clamps to the quality
 band. High starts at 12 Mbps at the reference workload.
 
-Two independent [trials](../recording-trial.md) default to off. Direct GPU capture skips
-the frame download for eligible NVIDIA window recordings with NVENC. Other configurations
-use baseline capture. `FLOORPOV_WGC` overrides the saved preference.
+For NVENC windows with audio at 30 or 60 FPS, the default writer and GPU test keep
+both the WGC cap and constant output rate at the selected rate.
+[SegmentConfig](../../src-tauri/src/recording/ffmpeg.rs) assigns each input timestamp to
+its containing frame interval (`fps=30:round=down` or `fps=60:round=down`). It delays the
+[fragmented MP4 header](09-storage.md) so FFmpeg can account for reordered video and AAC
+priming. This applies to Direct and standard capture, including pre-media fallback to
+standard with NVENC. It excludes black segments, probes, Direct 2× and the clocked writer.
+See the [clock estimate](05-audio.md) and the [30 FPS](../spikes/001-nvenc-window-timing.md)
+and [60 FPS](../spikes/002-nvenc-60-fps.md) trials.
+
+Two independent [trials](../recording-trial.md) default to off. With Direct enabled at
+30 or 60 FPS the default recorder can skip the frame download for a visible, non-minimized
+window on one verified NVIDIA/NVENC or AMD/AMF adapter. The driver and window output must
+be known and all attached outputs must report SDR. Auto tries the matching encoder first.
+An explicit mismatch, unknown or mixed hardware, display capture and a minimized start
+stay on standard capture. `FLOORPOV_WGC` overrides the saved preference. AMD Direct does
+not extend to Direct 2× or the clocked trial.
+
+The [generated probe](../../src-tauri/src/recording/session/probe.rs) requires an actual
+encode and decode. Direct also checks a known color conversion, decoded 4:2:0 and color
+signaling. A pre-media device or encoder failure can retry standard capture with the same
+encoder. Only Auto can then change encoders. Once media starts the recorder cannot switch
+transport or encoder to hide a failure. See [eligibility](../../src-tauri/src/recording/window_capture.rs)
+and [fallback tests](../../src-tauri/src/recording/session/windows/tests.rs).
+
 `FLOORPOV_RECORDER=clocked` selects a [separate writer](../../src-tauri/src/recording/session/windows/clocked.rs)
 for windows. It requires its own pinned FFmpeg and cuts video and audio at the first Stop
 timestamp. Neither trial establishes a gameplay performance gain.
 
-The AMF tests in `ffmpeg.rs` check tuning, not capture quality. For a driver change, use the
-[bundled binary](../ffmpeg.md) and [record a trial](../spikes/README.md) with minimize,
-restore, deliberate occlusion and stop. Check the saved frames, not just the process exit.
+## On-demand GPU test
+
+The [fixture](../../src-tauri/src/recording/session/diagnostics/fixture.rs) draws known
+RGB patches, a flash, a restore bit and changing binary IDs in a nonactivating tool window.
+It checks the owning process, thread, style, visibility and minimized state. The recorder's
+window graph addresses that HWND only, without cursor capture. Generated stereo PCM goes
+directly to FFmpeg on a private outbound pipe. There is no WASAPI, desktop or personal
+window input. The test ignores both trials and runs the generated probe without the
+recording startup cache. It uses one continuous WGC writer across a real minimize and
+restore, not the recording session's black segment or publication machinery.
+
+The test checks the actual FFmpeg input format, HWND, encoder mapping and output progress
+separately. Missing evidence cannot pass. A confirmed failure before encoding reports
+`none`. An interrupted writer retains each confirmed value and reports `unknown` for
+missing evidence. A [lost worker result](../../src-tauri/src/recording/session/diagnostics/tests.rs)
+leaves both unknown. A classified device, encoder or size failure can retry only before
+media, not merely because path or encoder evidence is missing. The [decoder](../../src-tauri/src/recording/session/diagnostics/media.rs)
+checks the MP4, video and audio spans, color patches, Direct color tag, distinct increasing
+IDs on both sides of restore and the first decoded frame carrying the restore bit. The
+report includes its time, the 100 ms transition tolerance and both cue measurements.
+The absolute difference from the fixture's restore time must be strictly below 100 ms.
+A retained pre-restore frame followed by late recovery fails even if both cues match.
+At each cue the absolute flash–click, flash–marker and click–marker offsets must each
+be strictly below 50 ms. Both signals must precede minimize for the first cue and follow
+both restore and the decoded restore bit for the second. Only a confirmed post-restore
+flash–click mismatch gets the specific sync message.
+The [local report](09-storage.md) describes only this run. A standard fallback never
+counts as Direct. These checks do not qualify AMD hardware, gameplay, sustained sync,
+Windows audio devices or performance. For a driver change, use the [bundled binary](../ffmpeg.md)
+and [record a trial](../spikes/README.md) on the actual device.

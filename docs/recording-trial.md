@@ -2,6 +2,25 @@
 
 Both trials are off by default. On the test PC the clocked recorder saved a complete MP4 without restoring the minimized window. The default recorder still required partial recovery in that case. Restore the selected window before stopping the default recorder. Neither trial is qualified for gameplay.
 
+## Test GPU capture without recording personal content
+
+In **Settings > Recording > Video**, choose **Test GPU capture**. The checkbox can stay off.
+The test uses the current draft encoder, quality and frame rate without saving them. It
+ignores the recording source, audio settings and trial overrides. It opens a generated
+window, sends synthetic audio directly to FFmpeg, minimizes and restores the window and
+decodes the result. Canceling or starting a recording closes the test. The test has its
+own 60-second limit. If FloorPoV can’t remove the test file, it keeps trying, even after
+you restart the app. You can still record. Wait for cleanup to finish before testing
+again or exporting the report.
+
+Check the path and encoder separately. A standard result with NVENC or AMF is not a
+Direct pass. **Export report** opens Save As for an anonymous JSON file. The report
+contains test settings, broad GPU information, checks and measurements, not your video,
+window title, file paths or system identifiers. Nothing is uploaded. To replace a file,
+confirm the overwrite after Save As. If the file changed or the drive does not support
+safe replacement, choose a new name. Starting a new test or leaving Settings clears
+the previous result. This short test does not measure game performance or live audio sync.
+
 ## Run or reset the trial
 
 In **Settings > Recording > Video**, check **Direct GPU capture (experimental)** and click **Save changes**. The checkbox is off by default. No settings migration is needed.
@@ -31,14 +50,16 @@ To test a capture mode with the default writer, set only `FLOORPOV_WGC`. Any exp
 | --- | --- | --- |
 | Unset | Direct if saved on, baseline if saved off, cap 30/60 | 30/60 |
 | `baseline`, empty or invalid | WGC, CPU download and conversion, cap 30/60 | 30/60 |
-| `direct` | WGC D3D11 to H.264 NVENC, cap 30/60 | 30/60 |
-| `direct2x` | Same direct path, cap 60/120 | 30/60 |
+| `direct` | WGC D3D11 to H.264 NVENC or AMF with the default writer, cap 30/60 | 30/60 |
+| `direct2x` | NVIDIA/NVENC trial only, cap 60/120 | 30/60 |
 
-Select a visible window, Auto or NVIDIA NVENC, and the desired quality, frame rate and audio in Settings. Enable recording diagnostics for filter counters on baseline. Only a verified single NVIDIA hardware adapter with SDR outputs is eligible. A minimized start stays on baseline for the entire recording. Display recording, other encoders and unknown or mixed configurations use baseline. A stale selection needs a new choice in Settings. FloorPoV never restores by title alone or changes a window request into desktop capture.
+Select a visible window and Auto or the matching encoder. The default writer requires one verified NVIDIA GPU with NVENC or AMD GPU with AMF and SDR outputs for Direct. Auto tries the matching encoder first. Direct 2× and clocked Direct remain NVIDIA-only. Enable recording diagnostics for filter counters on baseline. A minimized start stays on baseline for the entire recording. Display recording, other encoders and unknown or mixed configurations use baseline. A stale selection needs a new choice in Settings. FloorPoV never restores by title alone or changes a window request into desktop capture.
 
 Check `Window capture eligibility`, `Starting recording segment` and `Retrying before media start` in the logs. Compare **effective** modes, not requested ones. A successful CPU fallback is not a GPU-direct result. Encoder options describe the bundled build. Start checks an actual encode and decode, with a 30-second hint for matching device, binary and video settings. The live encoder must report video progress and the selected audio handoff must start. The 15-second startup deadline is not a recording limit.
 
 A failed join, forced stop or interruption can leave original files in a `.<recording>_segments_*` folder beside the recording. Keep that folder if the app reports a partial save. A partial result is not a `recording-finalized` success and does not qualify for automatic short-pull deletion.
+
+The AMD eligibility and fallback tests use controlled inputs. No AMD card was available for hardware validation. The NVIDIA measurements below describe the earlier trial, not an AMD result.
 
 ## Qualification report
 
@@ -181,6 +202,8 @@ Use the pinned executable from `docs/ffmpeg.md` for the ignored media tests. The
 ```powershell
 cd src-tauri
 cargo test --locked
+# On a single supported SDR GPU, check both test rates using only the generated window and audio.
+cargo test --locked --lib recording::session::diagnostics::tests::owned_window_capture -- --ignored --nocapture
 cargo test --locked --lib recording::segments -- --ignored --nocapture
 cargo test --locked --lib controlled_window -- --ignored --nocapture --test-threads=1
 ```

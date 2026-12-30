@@ -18,6 +18,8 @@ an entry and link the replacement.
 | D-06 | Preserve manual recordings during normal automatic triggers. A raid repull during grace continues one video; a new key splits an automatic session. | [Policy tests](../../src/utils/auto-record-policy.test.ts) |
 | D-07 | Require reselection for stale windows. Never capture the desktop as a substitute. This resolves Q-02. | [Video capture](04-video.md), [#69](https://github.com/RobDeFlop/FloorPoV/pull/69) |
 | D-08 | Reserve successful finalization for complete saves. A playable partial MP4 must not trigger automatic deletion. | [Session](03-recording.md) |
+| D-09 | Test GPU capture on an owned synthetic window, not the selected source. Real recording preempts the test. A pass describes the fixture, not the user’s window, audio devices or gameplay. [Failed file deletion](09-storage.md) delays test results and retries, not recording. | [Approved scope](../design/specs/gpu-capture-diagnostics.md), [isolation and arbitration](03-recording.md), [checks](04-video.md) |
+| D-10 | Never replace an unconfirmed GPU report destination. Bind new files to the approved local directory handle and reject redirection. An authorized overwrite requires a matching file version and a Windows filesystem transaction. Where TxF is unavailable, use a new name rather than risk a competing file. | [Export boundary](09-storage.md), [race and rollback tests](../../src-tauri/src/recording/session/diagnostics/tests.rs) |
 
 ## Questions for the owner
 
@@ -30,7 +32,7 @@ an entry and link the replacement.
 
 | Question | How to resolve it |
 | --- | --- |
-| How much A/V drift occurs during sustained load or target loss? | Compare timed cues and queue counters using the [audio procedure](05-audio.md) on named hardware. |
+| How much A/V drift occurs during sustained load or target loss? | Compare timed cues and queue counters using the [audio procedure](05-audio.md) on named hardware. The [60 FPS NVENC trial](../spikes/002-nvenc-60-fps.md) covers short synthetic runs only. |
 | Can a retried report submission create duplicates? | Check the service contract or an authorized test environment with a simulated lost response. Local retry counts do not answer this. |
 | What happens to a live report when the app exits mid-send? | Compare explicit live stop and app quit with synthetic input and a controlled endpoint. Record final batch and report closure separately. |
 

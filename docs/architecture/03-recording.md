@@ -18,6 +18,29 @@ succeed before the command returns `output_path`, `width`, `height` and `elapsed
 The media clock excludes probing. Rust attaches an available [combat log watch](06-combat-log.md)
 at the media origin. The frontend can also bind the watch after startup.
 
+## Recording priority over a GPU test
+
+The [test owner](../../src-tauri/src/recording/session/diagnostics/mod.rs) checks the same
+start gate. It rejects a second test and any test during preparation, recording, stop,
+publication or quit. Manual and automatic starts reserve the recording slot first. They
+signal the test's **separate** cancellation channel, release the lock and wait for the
+worker to close its writer and target. They do not wait for file deletion. The 15-second
+recording startup limit excludes the worker wait. Quit cancels the test and waits for
+the worker and one deletion attempt. If a native report picker or file write is pending,
+quit waits for it instead of opening another modal. Tests never call Stop, attach the
+combat watcher, reserve library storage, run retention or emit recording events.
+
+`run_gpu_capture_test` owns the worker through its terminal reply. A client nonce matches
+`cancel_gpu_capture_test` even if cancellation arrives first. A completed report wins over
+a late cancellation. Canceled work has no report. The 60-second test deadline covers
+probing, [capture and playback](04-video.md) together. The worker reaps its child, closes
+the target and hands off [temporary file cleanup](09-storage.md). Failed deletion delays
+the terminal reply, including cancellation. The native gate rejects another test and
+report export while checking or retrying. `gpu_capture_cleanup_pending` reads only the
+deletion status. An unknown status rejects the query. Settings retries reads and keeps a
+known failure visible. A clear status alone never establishes a run outcome. See the
+[priority, quit and cancellation tests](../../src-tauri/src/recording/session/diagnostics/tests.rs).
+
 ## Stop and save
 
 | Signal | Producer and meaning |
@@ -41,7 +64,10 @@ so automatic short-pull deletion cannot treat a partial save as complete.
 The frontend starts waiting for both events before invoking stop. It races finalization
 against stop, then waits for stop. The 15-second event timeout is a UI bound, not a
 cancellation of native work. If the UI times out, check the session logs and final path
-before retrying. Rust may still reject a new start.
+before retrying. Rust may still reject a new start. After a missed stop the frontend polls
+`recording_session_pending` until the native completion slot is empty or a late stop
+arrives. This releases the diagnostics busy state, not a save confirmation. See the
+[missed-stop regression](../../src/components/settings/Settings.test.ts).
 
 For regression coverage see the quit, reservation and manual marker tests in
 `recording/mod.rs` and the publish failure cases in

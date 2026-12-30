@@ -1,7 +1,7 @@
 //! ISO-BMFF helpers for crash-safe live recordings.
 //!
-//! Live FFmpeg output uses fragmented MP4 (`empty_moov`) so a killed encoder still
-//! leaves a playable file. `+faststart` is avoided on the live encode because it
+//! Live fragmented MP4 allows recovery after the first complete media fragment.
+//! A header alone is not playable. `+faststart` is avoided on the live encode because it
 //! rewrites the whole file at stop and can lose the trailer on a timeout. After a
 //! clean stop we remux to a regular MP4 with `+faststart` so the WebView player
 //! can read duration without range requests.

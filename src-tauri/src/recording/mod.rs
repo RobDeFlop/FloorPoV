@@ -5,7 +5,7 @@ mod model;
 mod mp4;
 mod packets;
 mod segments;
-mod session;
+pub(crate) mod session;
 pub(crate) mod storage;
 mod window_capture;
 
@@ -172,6 +172,13 @@ pub(crate) fn finish_library_recording(output_path: &str) -> String {
 }
 
 #[tauri::command]
+pub async fn recording_session_pending(
+    state: tauri::State<'_, SharedRecordingState>,
+) -> Result<bool, ()> {
+    Ok(state.read().await.completion.is_some())
+}
+
+#[tauri::command]
 pub async fn stop_recording(
     state: tauri::State<'_, model::SharedRecordingState>,
 ) -> Result<String, String> {
@@ -262,20 +269,37 @@ pub(crate) enum RecordingOnQuit {
 }
 
 pub(crate) async fn prepare_for_window_quit(state: &SharedRecordingState) -> RecordingOnQuit {
-    let mut state = state.write().await;
-    // Take the snapshot under the same lock as start_recording so a new session
-    // cannot start between observing an idle recorder and exiting the app.
-    state.starts_blocked_for_quit = true;
-    match state.completion.clone() {
-        None => RecordingOnQuit::Idle,
-        Some(completion) if state.is_stopping || !state.is_recording => {
-            if let Some(stop) = state.take_stop_signal() {
-                // Dropping the last sender also cancels a probe or pending retry.
-                drop(stop);
-            }
-            RecordingOnQuit::Saving(completion)
+    let mut gate = state.write().await;
+    gate.starts_blocked_for_quit = true;
+    // An export can outlive a whole recording. Retain the result even if the
+    // session clears its slot while the native picker still owns the window.
+    let completion = gate.completion.clone();
+    if gate.is_stopping || !gate.is_recording {
+        drop(gate.take_stop_signal());
+    }
+    if let Some(mut cleanup) = gate.diagnostics.prepare_for_quit() {
+        drop(gate);
+        if cleanup.wait_for(|done| *done).await.is_err() {
+            tracing::warn!("GPU test worker disconnected during shutdown");
         }
-        Some(completion) => RecordingOnQuit::Capturing(completion),
+        gate = state.write().await;
+    }
+    // Give the native owner one deletion attempt before shutdown. A sharing
+    // violation is recoverable on restart and must not keep the app open.
+    if let Some(first) = &gate.diagnostics.first_deletion {
+        let mut attempted = first.subscribe();
+        drop(gate);
+        if attempted.wait_for(|done| *done).await.is_err() {
+            tracing::warn!("GPU test cleanup disconnected during shutdown");
+        }
+        gate = state.write().await;
+    }
+    match completion {
+        None => RecordingOnQuit::Idle,
+        Some(completion) if gate.is_recording && !gate.is_stopping => {
+            RecordingOnQuit::Capturing(completion)
+        }
+        Some(completion) => RecordingOnQuit::Saving(completion),
     }
 }
 
