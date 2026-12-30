@@ -28,6 +28,10 @@ fn target(folder: &Path, motion: bool) -> Target {
 }
 
 fn timed_target(folder: &Path, motion: bool, seconds: u32) -> Target {
+    fixture_target(folder, motion, seconds, false)
+}
+
+fn fixture_target(folder: &Path, motion: bool, seconds: u32, stamp: bool) -> Target {
     let mut command = Command::new("powershell.exe");
     command
         .args(["-NoProfile", "-STA", "-File", "tests/fixtures/window.ps1"])
@@ -36,6 +40,9 @@ fn timed_target(folder: &Path, motion: bool, seconds: u32) -> Target {
         .arg(seconds.to_string());
     if motion {
         command.arg("-Motion");
+    }
+    if stamp {
+        command.arg("-Stamp");
     }
     let mut child = command.spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(12);
@@ -47,7 +54,16 @@ fn timed_target(folder: &Path, motion: bool, seconds: u32) -> Target {
                 .into_iter()
                 .find(|window| window.hwnd == handle && window.title == title)
             {
-                return Target(child, window);
+                let mut pid = 0;
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                        handle.parse::<usize>().unwrap() as _,
+                        &mut pid,
+                    );
+                }
+                if pid == child.id() && window.identity.is_some() {
+                    return Target(child, window);
+                }
             }
         }
         if child.try_wait().unwrap().is_some() || Instant::now() > deadline {
@@ -522,6 +538,7 @@ fn direct_failure_keeps_the_explicit_encoder_and_rate_for_standard_capture() {
             let mut plan = Plan {
                 _binary_lock: None,
                 clocked: false,
+                wgc_4x: false,
                 input: CaptureInput::Window {
                     hwnd: 1,
                     title: "fixture".into(),
@@ -554,5 +571,78 @@ fn direct_failure_keeps_the_explicit_encoder_and_rate_for_standard_capture() {
             );
             assert!(plan.retry(failure).is_err());
         }
+    }
+}
+
+#[test]
+fn fourfold_sampling_requires_the_clocked_nvidia_window_opt_in() {
+    for value in [None, Some(""), Some("0"), Some("true"), Some("1")] {
+        for clocked in [false, true] {
+            for transport in [Transport::Direct, Transport::Baseline, Transport::Direct2x] {
+                for eligible in [false, true] {
+                    assert_eq!(
+                        wgc_4x_enabled(value, clocked, transport, eligible),
+                        value == Some("1")
+                            && clocked
+                            && transport != Transport::Direct2x
+                            && eligible
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn clocked_device_fallback_keeps_the_cap_and_does_not_retry_other_failures() {
+    for rate in [30, 60] {
+        let mut plan = Plan {
+            _binary_lock: None,
+            clocked: true,
+            wgc_4x: true,
+            input: CaptureInput::Window {
+                hwnd: 1,
+                title: "fixture".into(),
+                identity: "owned".into(),
+            },
+            mode: RuntimeCaptureMode::Window,
+            adapter: None,
+            transport: Transport::Direct,
+            encoders: vec!["h264_nvenc"],
+            width: 640,
+            height: 360,
+            rate,
+            bitrate: 8_000_000,
+            quality: "high".into(),
+            audio: None,
+            deadline: Instant::now(),
+        };
+        let window = CaptureWindowInfo {
+            hwnd: "1".into(),
+            title: "fixture".into(),
+            process_name: None,
+            identity: Some("owned".into()),
+        };
+        let (_, recorder) = setup(
+            Path::new("."),
+            &window,
+            Path::new("ffmpeg"),
+            "h264_nvenc",
+            Transport::Direct,
+            rate,
+        );
+        assert!(plan.retry(Failure::Encoder).is_err());
+        assert!(plan.retry(Failure::Access).is_err());
+        for transport in [Transport::Direct, Transport::Baseline] {
+            if transport == Transport::Baseline {
+                plan.retry(Failure::Device).unwrap();
+            }
+            let config = plan.config(&recorder, Path::new("out.mp4"));
+            assert_eq!(config.transport, transport);
+            assert_eq!(config.video_encoder, "h264_nvenc");
+            assert_eq!(config.input_rate(), rate * 4);
+            assert_eq!(config.output_frame_rate, rate);
+        }
+        assert!(plan.retry(Failure::Device).is_err());
     }
 }

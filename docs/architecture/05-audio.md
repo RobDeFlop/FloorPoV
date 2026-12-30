@@ -35,6 +35,10 @@ stream and one AAC track at 192 kb/s. Without audio it uses `-an`.
 The opt-in [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs)
 keeps a separate AAC stream across window and black segments. It aligns both tracks to
 the same stop time. Interrupted sessions can leave untrimmed tracks in the workspace.
+The [clocked fixture](../../src-tauri/src/recording/session/windows/tests/qualification/clocked_window.rs)
+checks decoded 48 kHz sample intervals without filling silence and compares each generated
+pulse to its expected in-recording length, including on black. This is separate from the
+three marker bounds and does not measure WASAPI. See [trial 003](../spikes/003-clocked-wgc.md).
 
 ## Where sync can change
 

@@ -163,6 +163,7 @@ pub(super) struct SegmentConfig<'a> {
     pub ffmpeg_binary_path: &'a std::path::Path,
     pub runtime_capture_mode: RuntimeCaptureMode,
     pub clocked: bool,
+    pub wgc_4x: bool,
     pub output_path: &'a std::path::Path,
     pub video_quality: &'a str,
     pub transport: Transport,
@@ -177,12 +178,20 @@ pub(super) struct SegmentConfig<'a> {
 
 impl SegmentConfig<'_> {
     pub fn input_rate(&self) -> u32 {
-        if self.transport == Transport::Direct2x
-            && self.runtime_capture_mode == RuntimeCaptureMode::Window
-        {
-            self.output_frame_rate.saturating_mul(2)
-        } else {
-            self.output_frame_rate
+        let rate = self.output_frame_rate;
+        if self.runtime_capture_mode != RuntimeCaptureMode::Window {
+            return rate;
         }
+        if self.transport == Transport::Direct2x {
+            return rate.saturating_mul(2);
+        }
+        if self.wgc_4x
+            && self.clocked
+            && self.video_encoder == "h264_nvenc"
+            && matches!(rate, 30 | 60)
+        {
+            return rate * 4;
+        }
+        rate
     }
 }

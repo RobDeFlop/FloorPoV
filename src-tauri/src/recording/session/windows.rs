@@ -115,9 +115,19 @@ pub(in crate::recording) async fn start_windows_recording(
     Ok(result)
 }
 
+fn wgc_4x_enabled(
+    value: Option<&str>,
+    clocked: bool,
+    requested: Transport,
+    eligible_nvidia: bool,
+) -> bool {
+    value == Some("1") && clocked && requested != Transport::Direct2x && eligible_nvidia
+}
+
 struct Plan {
     _binary_lock: Option<std::fs::File>,
     clocked: bool,
+    wgc_4x: bool,
     input: CaptureInput,
     mode: RuntimeCaptureMode,
     adapter: Option<Adapter>,
@@ -138,6 +148,7 @@ impl Plan {
             ffmpeg_binary_path: &recorder.binary,
             runtime_capture_mode: self.mode,
             clocked: self.clocked,
+            wgc_4x: self.wgc_4x,
             output_path: path,
             video_quality: &self.quality,
             transport: self.transport,
@@ -309,6 +320,15 @@ impl Recorder for WindowsRecorder {
         let mut plan = Plan {
             _binary_lock: binary_lock,
             clocked: self.clocked,
+            wgc_4x: wgc_4x_enabled(
+                std::env::var("FLOORPOV_WGC_4X").ok().as_deref(),
+                self.clocked,
+                self.requested,
+                eligible
+                    && adapter
+                        .as_ref()
+                        .is_some_and(|device| device.vendor == 0x10de),
+            ),
             input,
             mode,
             adapter,
@@ -361,6 +381,18 @@ impl WindowsRecorder {
                 .adapter
                 .as_ref()
                 .is_some_and(|adapter| adapter.direct_eligible(&plan.input));
+        // A transport retry alone keeps the cap. A new or unverified device must
+        // not inherit eligibility from the window selected at preparation.
+        if plan.wgc_4x
+            && (changed
+                || plan.mode == RuntimeCaptureMode::Black
+                || !plan
+                    .adapter
+                    .as_ref()
+                    .is_some_and(|adapter| adapter.direct_eligible(&plan.input)))
+        {
+            plan.wgc_4x = false;
+        }
         if !changed && !ineligible {
             return Ok(false);
         }

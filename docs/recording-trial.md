@@ -38,10 +38,17 @@ bun run tauri dev
 
 `FLOORPOV_RECORDER=clocked` selects the new writer only for window capture. Other values, including an unset variable, use the default recorder. Display capture and normal file tools keep the bundled FFmpeg 8.1. The trial uses the separate `build/ffmpeg-clocked.json` pin. The download checks the archive and executable hashes. Each clocked start verifies the executable again and holds it open through publication. A missing or mismatched file blocks that start instead of silently switching recorders. The optional executable can stay in `%LOCALAPPDATA%\FloorPoV\recording-trial` or be removed while FloorPoV is closed.
 
+For the optional higher sampling cap, also set `$env:FLOORPOV_WGC_4X = '1'` before
+launching. Use `direct` or `baseline` with the clocked writer and NVENC. Start with a
+visible window on one verified NVIDIA GPU with SDR outputs. The cap rises to 120 for
+30 fps or 240 for 60 fps. The file stays at the selected rate. This does not guarantee
+more distinct frames. `direct2x` excludes this option. Check `input_rate` and
+`output_rate` for each window segment. See [the synthetic results and short test](spikes/003-clocked-wgc.md).
+
 To reset both trials, clear **Direct GPU capture (experimental)** and click **Save changes**. If you set environment overrides, quit FloorPoV completely, then run this in the same PowerShell session before relaunching:
 
 ```powershell
-Remove-Item Env:FLOORPOV_RECORDER, Env:FLOORPOV_WGC -ErrorAction SilentlyContinue
+Remove-Item Env:FLOORPOV_RECORDER, Env:FLOORPOV_WGC, Env:FLOORPOV_WGC_4X -ErrorAction SilentlyContinue
 ```
 
 To test a capture mode with the default writer, set only `FLOORPOV_WGC`. Any explicit value overrides the checkbox, even an empty or invalid value. Removing `FLOORPOV_WGC` restores the saved preference.

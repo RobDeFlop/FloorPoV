@@ -533,6 +533,7 @@ fn exercise(encoder: &str, transport: Transport, rate: u32, audio: Audio, scenar
             clicks.last().unwrap()
         );
         verify_sync(&binary, path, &video, &visible);
+        verify_decoded_sync(&binary, path, &visible, None);
         for pulse in 0..=((after - before) / 2.0).round() as usize {
             let expected = before + 2.0 * pulse as f64;
             assert!(

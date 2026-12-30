@@ -416,6 +416,7 @@ fn capture(
             ffmpeg_binary_path: binary,
             runtime_capture_mode: RuntimeCaptureMode::Window,
             clocked: false,
+            wgc_4x: false,
             output_path: &workspace.path,
             video_quality: options.video_quality,
             transport,

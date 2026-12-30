@@ -211,7 +211,11 @@ impl SegmentConfig<'_> {
         let fps = self.output_frame_rate;
         // WGC supplies samples between CFR ticks. Use the interval containing the
         // sample; nearest rounding can defer a visible change to the next tick.
-        let rounding = if self.uses_nvenc_window_timing(with_audio) {
+        // At a 240 Hz cap the clocked source can start black and deliver the
+        // first painted sample in the second half of the same 60 Hz interval.
+        let rounding = if self.uses_nvenc_window_timing(with_audio)
+            || (fps == 60 && self.input_rate() == 240)
+        {
             ":round=down"
         } else {
             ""
@@ -315,6 +319,7 @@ mod tests {
             ffmpeg_binary_path: Path::new("ffmpeg"),
             runtime_capture_mode: RuntimeCaptureMode::Window,
             clocked: false,
+            wgc_4x: false,
             output_path: Path::new("out.mp4"),
             video_quality: "high",
             transport: Transport::Direct,
@@ -361,6 +366,85 @@ mod tests {
         }
         config.output_frame_rate = 120;
         assert!(!config.uses_nvenc_window_timing(true));
+    }
+
+    #[test]
+    fn fourfold_cap_only_changes_the_clocked_nvenc_window_input() {
+        use super::{RuntimeCaptureMode, SegmentConfig, Transport};
+        use std::path::Path;
+
+        let mut config = SegmentConfig {
+            ffmpeg_binary_path: Path::new("ffmpeg"),
+            runtime_capture_mode: RuntimeCaptureMode::Window,
+            clocked: true,
+            wgc_4x: true,
+            output_path: Path::new("out.mp4"),
+            video_quality: "high",
+            transport: Transport::Direct,
+            output_frame_rate: 30,
+            bitrate: 8_000_000,
+            audio_capture_mode: None,
+            enable_diagnostics: false,
+            video_encoder: "h264_nvenc",
+            capture_width: 640,
+            capture_height: 360,
+        };
+        for rate in [30, 60] {
+            config.output_frame_rate = rate;
+            for transport in [Transport::Direct, Transport::Baseline] {
+                config.transport = transport;
+                let mut command = config.command(false);
+                let graph = config.window_graph(42, true);
+                let filter = config.append_graph(&mut command, &graph, false);
+                command.args(["-vf", &filter]);
+                config.append_output(&mut command);
+                let args: Vec<_> = command
+                    .get_args()
+                    .map(|arg| arg.to_str().unwrap())
+                    .collect();
+                assert!(args.windows(2).any(|pair| pair[0] == "-i"
+                    && pair[1].starts_with(&format!(
+                        "gfxcapture=hwnd=42:max_framerate={}:capture_cursor=1:",
+                        rate * 4
+                    ))));
+                assert_eq!(
+                    graph.contains("hwdownload"),
+                    transport == Transport::Baseline
+                );
+                let expected = if rate == 60 {
+                    "fps=60:round=down,"
+                } else {
+                    "fps=30,"
+                };
+                assert!(filter.starts_with(expected));
+                assert!(args.windows(2).any(|pair| pair == ["-fps_mode", "cfr"]));
+                assert!(args.windows(2).any(|pair| pair == ["-bf", "0"]));
+                config.wgc_4x = false;
+                assert_eq!(config.input_rate(), rate);
+                assert!(config
+                    .append_graph(&mut command, &graph, false)
+                    .starts_with(&format!("fps={rate},")));
+                config.wgc_4x = true;
+                config.clocked = false;
+                assert_eq!(config.input_rate(), rate);
+                config.clocked = true;
+            }
+            for mode in [RuntimeCaptureMode::Monitor, RuntimeCaptureMode::Black] {
+                config.runtime_capture_mode = mode;
+                assert_eq!(config.input_rate(), rate);
+            }
+            config.runtime_capture_mode = RuntimeCaptureMode::Window;
+            for encoder in ["h264_amf", "h264_qsv", "libx264"] {
+                config.video_encoder = encoder;
+                assert_eq!(config.input_rate(), rate);
+            }
+            config.video_encoder = "h264_nvenc";
+            config.transport = Transport::Direct2x;
+            assert_eq!(config.input_rate(), rate * 2);
+        }
+        config.transport = Transport::Baseline;
+        config.output_frame_rate = 120;
+        assert_eq!(config.input_rate(), 120);
     }
 
     #[test]

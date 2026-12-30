@@ -1,4 +1,5 @@
 //! Opt-in Windows checks. Run each test in its own process for isolated job accounting.
+mod clocked_window;
 mod controlled_stop;
 
 use super::*;
@@ -455,13 +456,14 @@ fn cue_boundary_accepts_each_pair_just_below_50_ms_in_both_directions() {
 }
 
 fn within_cue_tolerance(signal: f64, click_or_marker: f64) -> bool {
-    // Both 8 kHz clicks and Duration markers are whole nanoseconds. Form the open
-    // bounds before dividing, so equal ratios compare equal even at exactly 50 ms.
-    // Keep the signal unrounded: a decoded PTS can fall between nanoseconds.
-    const LIMIT_NS: i128 = 50_000_000;
-    let center_ns = Duration::from_secs_f64(click_or_marker).as_nanos() as i128;
-    let lower = (center_ns - LIMIT_NS) as f64 / 1_000_000_000.0;
-    let upper = (center_ns + LIMIT_NS) as f64 / 1_000_000_000.0;
+    // Thirds of a nanosecond represent Duration markers and both 8 and 48 kHz
+    // sample positions exactly. Form the open bounds in ticks before dividing;
+    // the decoded video PTS on the other side must stay unrounded.
+    const TICKS_PER_SECOND: f64 = 3_000_000_000.0;
+    const LIMIT: f64 = TICKS_PER_SECOND / 20.0;
+    let center = (click_or_marker * TICKS_PER_SECOND).round();
+    let lower = (center - LIMIT) / TICKS_PER_SECOND;
+    let upper = (center + LIMIT) / TICKS_PER_SECOND;
     lower < signal && signal < upper
 }
 

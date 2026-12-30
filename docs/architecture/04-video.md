@@ -61,6 +61,16 @@ and [fallback tests](../../src-tauri/src/recording/session/windows/tests.rs).
 for windows. It requires its own pinned FFmpeg and cuts video and audio at the first Stop
 timestamp. Neither trial establishes a gameplay performance gain.
 
+`FLOORPOV_WGC_4X=1` additionally requests a higher [input cap](../../src-tauri/src/recording/model.rs)
+for clocked NVENC windows on one verified NVIDIA SDR adapter. A visible, eligible start
+is required even on standard capture. A Direct device retry before media can keep the cap
+on the same eligible adapter. A change of device or loss of eligibility cannot grant 4×.
+A Direct 2× request excludes it, even on fallback. Only live window segments use 120/30
+or 240/60 input/output. At 240/60 only, [the filter](../../src-tauri/src/recording/ffmpeg.rs)
+selects the last sample in the output interval to avoid carrying an initial blank ahead
+of a painted sample in that interval. This does not change the default writer’s timing,
+probes, GPU test, black frames or output rate. See [trial 003](../spikes/003-clocked-wgc.md).
+
 ## On-demand GPU test
 
 The [fixture](../../src-tauri/src/recording/session/diagnostics/fixture.rs) draws known

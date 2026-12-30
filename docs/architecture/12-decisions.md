@@ -32,7 +32,7 @@ an entry and link the replacement.
 
 | Question | How to resolve it |
 | --- | --- |
-| How much A/V drift occurs during sustained load or target loss? | Compare timed cues and queue counters using the [audio procedure](05-audio.md) on named hardware. The [60 FPS NVENC trial](../spikes/002-nvenc-60-fps.md) covers short synthetic runs only. |
+| How much A/V drift occurs during sustained load or target loss? | Compare timed cues and queue counters using the [audio procedure](05-audio.md) on named hardware. The [60 FPS NVENC trial](../spikes/002-nvenc-60-fps.md) covers short synthetic runs only. [Clocked 4×](../spikes/003-clocked-wgc.md) has longer synthetic evidence on one NVIDIA system, not device audio or gameplay. |
 | Can a retried report submission create duplicates? | Check the service contract or an authorized test environment with a simulated lost response. Local retry counts do not answer this. |
 | What happens to a live report when the app exits mid-send? | Compare explicit live stop and app quit with synthetic input and a controlled endpoint. Record final batch and report closure separately. |
 
