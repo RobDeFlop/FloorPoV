@@ -97,6 +97,7 @@ pub(in crate::recording) async fn start_windows_recording(
         ffmpeg::resolve_ffmpeg_binary_path(&app)?
     };
     let request = Request {
+        session_id: session_id.clone(),
         source,
         audio,
         rate: settings.frame_rate,
@@ -529,22 +530,19 @@ impl WindowsRecorder {
         let hardware = plan.encoders[0] != "libx264";
         let adapter = if hardware { single_adapter() } else { None };
         let changed = hardware && plan.adapter != adapter;
-        let ineligible = plan.transport != Transport::Baseline
-            && plan.mode == RuntimeCaptureMode::Window
-            && !plan
+        let direct =
+            plan.transport != Transport::Baseline && plan.mode == RuntimeCaptureMode::Window;
+        let check_cap = plan.wgc_4x && plan.mode != RuntimeCaptureMode::Black;
+        let eligible = !changed
+            && (direct || check_cap)
+            && plan
                 .adapter
                 .as_ref()
                 .is_some_and(|adapter| adapter.direct_eligible(&plan.input));
+        let ineligible = direct && !eligible;
         // A transport retry alone keeps the cap. A new or unverified device must
         // not inherit eligibility from the window selected at preparation.
-        if plan.wgc_4x
-            && (changed
-                || plan.mode == RuntimeCaptureMode::Black
-                || !plan
-                    .adapter
-                    .as_ref()
-                    .is_some_and(|adapter| adapter.direct_eligible(&plan.input)))
-        {
+        if plan.wgc_4x && !eligible {
             plan.wgc_4x = false;
             if plan.writer.enhanced() && session.started.is_some() {
                 probe::invalidate();

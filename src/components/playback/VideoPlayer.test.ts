@@ -1,18 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { emit } from "@tauri-apps/api/event";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { Window } from "happy-dom";
+import { mockIPC } from "@tauri-apps/api/mocks";
 import { act, createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createTestDom } from "../../../tests/react-dom";
 import { MarkerProvider } from "../../contexts/MarkerContext";
 import { RecordingProvider, useRecording } from "../../contexts/RecordingContext";
 import { SettingsProvider } from "../../contexts/SettingsContext";
 import { VideoProvider, useVideo } from "../../contexts/VideoContext";
 import { VideoPlayer } from "./VideoPlayer";
 
-let dom: Window;
-let root: Root;
-let restoreGlobals: () => void;
+let fixture: ReturnType<typeof createTestDom>;
 let video: ReturnType<typeof useVideo>;
 let recording: ReturnType<typeof useRecording>;
 let screenshot: PromiseWithResolvers<string>;
@@ -28,22 +25,7 @@ function Player() {
 }
 
 beforeEach(async () => {
-  dom = new Window();
-  const globals = {
-    window: dom, document: dom.document, HTMLElement: dom.HTMLElement, Node: dom.Node,
-    IS_REACT_ACT_ENVIRONMENT: true, isTauri: true,
-  };
-  const descriptors = Object.getOwnPropertyDescriptors(globalThis);
-  for (const [name, value] of Object.entries(globals)) {
-    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  }
-  restoreGlobals = () => {
-    for (const name of Object.keys(globals)) {
-      const descriptor = descriptors[name];
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    }
-  };
+  fixture = createTestDom({ isTauri: true });
   screenshot = Promise.withResolvers<string>();
   mockIPC((command, args) => {
     switch (command) {
@@ -61,8 +43,7 @@ beforeEach(async () => {
       default: throw new Error(`Unexpected command: ${command}`);
     }
   }, { shouldMockEvents: true });
-  root = createRoot(document.body);
-  await act(async () => root.render(createElement(VideoProvider, null,
+  await act(async () => fixture.root.render(createElement(VideoProvider, null,
     createElement(SettingsProvider, null, createElement(MarkerProvider, null,
       createElement(RecordingProvider, null, createElement(Player)),
     )),
@@ -75,15 +56,7 @@ beforeEach(async () => {
   await act(async () => button("Save screenshot (S)")!.click());
 });
 
-afterEach(async () => {
-  try {
-    await act(async () => root.unmount());
-    clearMocks();
-    await dom.happyDOM.close();
-  } finally {
-    restoreGlobals();
-  }
-});
+afterEach(() => fixture.dispose());
 
 function button(label: string) {
   return document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);

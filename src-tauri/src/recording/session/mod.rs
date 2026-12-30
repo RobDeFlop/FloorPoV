@@ -33,6 +33,7 @@ enum Audio {
 }
 
 struct Request<S> {
+    session_id: Option<String>,
     source: Source<S>,
     audio: Audio,
     rate: u32,
@@ -299,6 +300,7 @@ async fn start<R: Recorder>(
     let cleanup = {
         let mut gate = state.write().await;
         super::ensure_recording_can_start(&gate)?;
+        gate.session_id = request.session_id.clone();
         gate.stop_tx = Some(stop_tx);
         gate.completion = Some(completion_rx);
         gate.diagnostics.preempt()

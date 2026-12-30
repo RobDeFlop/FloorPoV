@@ -613,9 +613,12 @@ fn immediate_visible_stop() {
         )
     };
     tauri::async_runtime::block_on(async {
-        assert_eq!(recording::request_stop(&state).await, output.output_path);
+        assert_eq!(
+            recording::request_stop(&state, None).await,
+            output.output_path
+        );
         let first = *cutoff.get().unwrap();
-        recording::request_stop(&state).await;
+        recording::request_stop(&state, None).await;
         recording::save_before_window_quit(&state, completion)
             .await
             .unwrap();
@@ -765,7 +768,9 @@ fn saved_enhanced_visible_stop_60() {
     };
     sleep(Duration::from_millis(1150).saturating_sub(accepted.elapsed()));
     let (reply, saved) = tauri::async_runtime::block_on(async {
-        let reply = recording::stop_recording(app.state()).await.unwrap();
+        let reply = recording::stop_recording(app.state(), Some(id.into()))
+            .await
+            .unwrap();
         let saved =
             tokio::time::timeout(Duration::from_secs(8), completion.wait_for(Option::is_some))
                 .await

@@ -183,13 +183,18 @@ pub async fn recording_session_pending(
 #[tauri::command]
 pub async fn stop_recording(
     state: tauri::State<'_, model::SharedRecordingState>,
+    session_id: Option<String>,
 ) -> Result<String, String> {
-    Ok(request_stop(state.inner()).await)
+    Ok(request_stop(state.inner(), session_id.as_deref()).await)
 }
 
-async fn request_stop(state: &SharedRecordingState) -> String {
+async fn request_stop(state: &SharedRecordingState, session_id: Option<&str>) -> String {
     let (output_path, stop_tx) = {
         let mut recording_state = state.write().await;
+        // A delayed cancellation must not take the next session's cutoff or sender.
+        if session_id.is_some() && recording_state.session_id.as_deref() != session_id {
+            return String::new();
+        }
 
         // A pending start is cancellable before it has an output reservation.
         let output_path = recording_state
@@ -556,13 +561,17 @@ pub(crate) mod tests {
         tauri::async_runtime::block_on(async {
             let state = SharedRecordingState::default();
             let (stop_tx, mut stop_rx) = mpsc::channel(1);
-            state.write().await.stop_tx = Some(stop_tx);
+            *state.write().await = RecordingState {
+                session_id: Some("pending".into()),
+                stop_tx: Some(stop_tx),
+                ..RecordingState::default()
+            };
             let before = Instant::now();
-            assert!(request_stop(&state).await.is_empty());
+            assert!(request_stop(&state, Some("pending")).await.is_empty());
             let cutoff = state.read().await.stop_requested_at().unwrap();
             assert!((before..=Instant::now()).contains(&cutoff));
             assert_eq!(stop_rx.try_recv(), Ok(()));
-            assert!(request_stop(&state).await.is_empty());
+            assert!(request_stop(&state, None).await.is_empty());
             assert_eq!(state.read().await.stop_requested_at(), Some(cutoff));
             assert_eq!(
                 stop_rx.try_recv(),

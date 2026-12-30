@@ -138,7 +138,7 @@ pub(super) fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHan
                 data.clear();
             }
             if let Err(error) = std::io::copy(&mut pipe, &mut std::io::sink()) {
-                tracing::debug!(%error, "Probe pipe closed");
+                tracing::debug!(step = "probe_drain", kind = ?error.kind(), "Probe pipe closed");
             }
         }
         data
@@ -189,10 +189,10 @@ fn run_with_output(
     };
     if status.is_err() {
         if let Err(error) = child.kill() {
-            tracing::debug!(%error, "Probe already exited");
+            tracing::debug!(step = "probe_kill", kind = ?error.kind(), "Probe already exited");
         }
         if let Err(error) = child.wait() {
-            tracing::error!(%error, "Could not collect probe exit");
+            tracing::error!(step = "probe_wait", kind = ?error.kind(), "Could not collect probe exit");
         }
     }
     let data = stdout.join().map_err(|_| Failure::Unknown)?;

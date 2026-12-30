@@ -107,6 +107,7 @@ pub(crate) type RecordingCutoff = Arc<std::sync::OnceLock<Instant>>;
 #[derive(Default)]
 pub struct RecordingState {
     pub(super) diagnostics: super::session::diagnostics::DiagnosticState,
+    pub(super) session_id: Option<String>,
     pub(crate) is_recording: bool,
     pub(crate) is_stopping: bool,
     pub(crate) current_output_path: Option<String>,

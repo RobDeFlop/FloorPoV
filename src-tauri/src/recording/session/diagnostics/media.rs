@@ -51,7 +51,7 @@ pub(super) fn verify(
     deadline: Instant,
     report: &mut Report,
 ) -> Reason {
-    let decode = |options: &[&str]| {
+    let decode = |step: &'static str, options: &[&str]| {
         let mut command = Command::new(config.ffmpeg_binary_path);
         command
             .args(["-nostdin", "-v", "error", "-xerror", "-i"])
@@ -59,33 +59,41 @@ pub(super) fn verify(
             .args(["-abort_on", "empty_output+empty_output_stream"])
             .args(options)
             .arg("-");
-        probe::run(&mut command, stop, deadline).map(|(bytes, _)| bytes)
+        probe::run(&mut command, stop, deadline)
+            .inspect_err(|cause| tracing::warn!(step, ?cause, "GPU test decode failed"))
+            .map(|(bytes, _)| bytes)
     };
     let checks = &mut report.checks;
     checks.playback = Some(false);
     if !mp4::has_complete_segment_media(config.output_path) {
         return Reason::Playback;
     }
-    let Ok(video) = decode(&[
-        "-an",
-        "-vf",
-        "fps=60:start_time=0,format=rgb24,scale=16:1:flags=neighbor",
-        "-pix_fmt",
-        "rgb24",
-        "-f",
-        "rawvideo",
-    ]) else {
+    let Ok(video) = decode(
+        "decode_video",
+        &[
+            "-an",
+            "-vf",
+            "fps=60:start_time=0,format=rgb24,scale=16:1:flags=neighbor",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+        ],
+    ) else {
         return Reason::Playback;
     };
-    let Ok(audio) = decode(&[
-        "-vn",
-        "-af",
-        "aresample=8000:async=1:first_pts=0",
-        "-ac",
-        "1",
-        "-f",
-        "s16le",
-    ]) else {
+    let Ok(audio) = decode(
+        "decode_audio",
+        &[
+            "-vn",
+            "-af",
+            "aresample=8000:async=1:first_pts=0",
+            "-ac",
+            "1",
+            "-f",
+            "s16le",
+        ],
+    ) else {
         return Reason::Playback;
     };
     if config.transport == Transport::Direct {

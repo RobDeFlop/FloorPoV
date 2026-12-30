@@ -245,10 +245,10 @@ impl Drop for Writer {
     fn drop(&mut self) {
         if !matches!(self.0.try_wait(), Ok(Some(_))) {
             if let Err(error) = self.0.kill() {
-                tracing::debug!(%error, "GPU test writer already exited");
+                tracing::debug!(step = "writer_kill", kind = ?error.kind(), "GPU test writer already exited");
             }
             if let Err(error) = self.0.wait() {
-                tracing::error!(%error, "Could not reap GPU test writer");
+                tracing::error!(step = "writer_wait", kind = ?error.kind(), "Could not reap GPU test writer");
             }
         }
     }
@@ -484,17 +484,18 @@ mod tests {
 
     #[test]
     fn interrupted_writer_retains_only_positive_evidence() {
-        let mut report = Report::new(super::super::Options::parse("auto", "high", 30).unwrap());
         let standard = "Input #0, lavfi, from 'gfxcapture=hwnd=42:capture_cursor=0:hwdownload,format=bgra'\nVideo: wrapped_avframe, bgra\nframe=1";
-        for (logs, path, encoder) in [
-            ("", CapturePath::Unknown, "unknown"),
+        for (logs, path, encoder, rate) in [
+            ("", CapturePath::Unknown, "unknown", None),
             (
                 "-> h264 (h264_amf)\nframe=1",
                 CapturePath::Unknown,
                 "h264_amf",
+                Some(30),
             ),
-            (standard, CapturePath::Standard, "unknown"),
+            (standard, CapturePath::Standard, "unknown", None),
         ] {
+            let mut report = Report::new(super::super::Options::parse("auto", "high", 30).unwrap());
             assert_eq!(
                 writer_outcome(
                     &mut report,
@@ -508,6 +509,10 @@ mod tests {
                 Err(Failure::Timeout)
             );
             assert_eq!((report.path, report.encoder), (path, encoder));
+            let mut state = super::super::DiagnosticState::default();
+            state.begin("run".into()).unwrap();
+            assert!(matches!(state.finish("id".into(), report),
+                super::super::Terminal::Report { frame_rate, .. } if frame_rate == rate));
         }
     }
 

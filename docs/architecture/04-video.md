@@ -80,7 +80,9 @@ audio at the first Stop timestamp. Neither trial establishes a gameplay performa
 `FLOORPOV_WGC_4X=1` additionally requests a higher [input cap](../../src-tauri/src/recording/model.rs)
 for clocked NVENC windows on one verified NVIDIA SDR adapter. A visible, eligible start
 is required even on standard capture. A Direct device retry before media can keep the cap
-on the same eligible adapter. A change of device or loss of eligibility cannot grant 4×.
+on the same eligible adapter. [Device rechecks](../../src-tauri/src/recording/session/windows.rs)
+share one eligibility result between transport and sampling when needed. A change of
+device or loss of eligibility cannot grant 4×.
 A Direct 2× request excludes it, even on fallback. Only live window segments use 120/30
 or 240/60 input/output. At 240/60 only, [the filter](../../src-tauri/src/recording/ffmpeg.rs)
 selects the last sample in the output interval to avoid carrying an initial blank ahead
@@ -130,7 +132,11 @@ restore, not the recording session's black segment or publication machinery.
 The test checks the actual FFmpeg input format, HWND, encoder mapping and output progress
 separately. Missing evidence cannot pass. A confirmed failure before encoding reports
 `none`. An interrupted writer retains each confirmed value and reports `unknown` for
-missing evidence. A [lost worker result](../../src-tauri/src/recording/session/diagnostics/tests.rs)
+missing evidence. The [terminal result](../../src-tauri/src/recording/session/diagnostics/mod.rs)
+and [Settings](../../src/components/settings/GpuCaptureDiagnostics.tsx) show the 30 or
+60 FPS target only for a confirmed encoder, even if the path is unknown. The rate does
+not establish a path or a pass. See the [interrupted writer test](../../src-tauri/src/recording/session/diagnostics/fixture.rs).
+A [lost worker result](../../src-tauri/src/recording/session/diagnostics/tests.rs)
 leaves both unknown. A classified device, encoder or size failure can retry only before
 media, not merely because path or encoder evidence is missing. The [decoder](../../src-tauri/src/recording/session/diagnostics/media.rs)
 checks the MP4, video and audio spans, color patches, Direct color tag, distinct increasing
@@ -142,6 +148,13 @@ At each cue the absolute flash–click, flash–marker and click–marker offset
 be strictly below 50 ms. Both signals must precede minimize for the first cue and follow
 both restore and the decoded restore bit for the second. Only a confirmed post-restore
 flash–click mismatch gets the specific sync message.
+
+[Local failure traces](../../src-tauri/src/recording/session/diagnostics/mod.rs) identify
+target setup, probe, capture, video or audio decode, validation and deadline failures.
+They record bounded causes such as access loss or audio failure and whether an attempt
+can retry. They do not include raw errors, FFmpeg output, device or window identifiers,
+paths or report handles. See the [trace and retry test](../../src-tauri/src/recording/session/diagnostics/tests.rs).
+
 The [local report](09-storage.md) describes only this run. A standard fallback never
 counts as Direct. These checks do not qualify AMD hardware, gameplay, sustained sync,
 Windows audio devices or performance. For a driver change, use the [bundled binary](../ffmpeg.md)

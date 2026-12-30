@@ -86,6 +86,7 @@ fn setup(
     rate: u32,
 ) -> (Request<Selection>, WindowsRecorder) {
     let request = Request {
+        session_id: None,
         source: Source::Window(Some(Selection {
             hwnd: window.hwnd.clone(),
             title: window.title.clone(),

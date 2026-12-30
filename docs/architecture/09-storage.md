@@ -30,9 +30,15 @@ replacement and denied-delete tests in the workspace owner and [diagnostic tests
 Only the latest report stays in memory for the Settings visit.
 `release_gpu_capture_report` discards a matching handle.
 [Export](../../src-tauri/src/recording/session/diagnostics/export.rs) takes that opaque
-handle, not a path or a client-supplied payload. Native Save As chooses a local JSON
-path. Authorization keeps the local directory handle. The writer rejects redirection,
-checks the directory identity and pins it against rename before writing. For a new name,
+handle, not a path or a client-supplied payload. A detached owner keeps the export
+slot through worker termination, even if the invoking view disappears. It then releases
+admission and wakes [quit](02-desktop.md), including after a worker panic. Failure does
+not discard a retained report. Local failure traces use steps, categories and error
+codes, not selected paths, worker payloads or FFmpeg logs.
+
+Native Save As chooses a local JSON path. Authorization keeps the local directory handle.
+The writer rejects redirection, checks the directory identity and pins it against rename
+before writing. For a new name,
 creation and non-replacing publication both use single filenames relative to that handle.
 The writer flushes the file and rechecks the selected directory before publication.
 A changed destination or competing filename fails without replacing a file. The writer
@@ -80,8 +86,11 @@ remuxes monitor fragments and assembles window segments. Joining uses wall-clock
 durations to align segment boundaries. Ownership stamping is separate from media
 validity. A failed stamp can leave playable footage outside the automatic quota.
 
-The [NVENC window path with audio at 30 or 60 FPS](04-video.md) uses `delay_moov`
-with the same 500 ms fragment limit. The live file can remain empty until FFmpeg flushes its first
+[uses_nvenc_window_timing](../../src-tauri/src/recording/ffmpeg.rs) enables `delay_moov`
+for the [default writer and GPU test](04-video.md) on NVENC windows with audio at
+30 or 60 FPS. This covers Direct and standard capture, including fallback to standard
+with NVENC. It excludes black segments, probes, Direct 2× and the clocked writer.
+The fragment limit remains 500 ms. The live file can remain empty until FFmpeg flushes its first
 fragment, including on an early clean stop. An abrupt exit before any complete media
 fragment leaves nothing playable, even with an initial header. See the stop and recovery
 checks at [30 FPS](../spikes/001-nvenc-window-timing.md) and [60 FPS](../spikes/002-nvenc-60-fps.md).

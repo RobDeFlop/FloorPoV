@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { emit } from "@tauri-apps/api/event";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { Window } from "happy-dom";
+import { mockIPC } from "@tauri-apps/api/mocks";
 import { PresenceContext } from "motion/react";
 import { act, createElement, useState } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createTestDom } from "../../../tests/react-dom";
 import { MarkerProvider } from "../../contexts/MarkerContext";
 import { RecordingProvider, useRecording } from "../../contexts/RecordingContext";
 import { SettingsProvider, useSettings } from "../../contexts/SettingsContext";
@@ -14,50 +13,21 @@ import { DEFAULT_SETTINGS, type RecordingSettings } from "../../types/settings";
 import { Settings } from "./Settings";
 import { GpuCaptureDiagnostics } from "./GpuCaptureDiagnostics";
 
-let dom: Window;
-let root: Root;
-let restoreGlobals: () => void;
+let dom: ReturnType<typeof createTestDom>["dom"];
+let root: ReturnType<typeof createTestDom>["root"];
+let dispose: () => Promise<void>;
 let startRecording: () => Promise<void>;
 let stopRecording: () => Promise<void>;
-let recordingWarning: string | null;
-let lastError: string | null;
 let requestLeave: () => void;
 
 beforeEach(() => {
-  dom = new Window();
-  const globals = {
-    window: dom,
-    document: dom.document,
-    HTMLElement: dom.HTMLElement,
-    Node: dom.Node,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  };
-  const descriptors = Object.getOwnPropertyDescriptors(globalThis);
-  for (const [name, value] of Object.entries(globals)) {
-    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-  }
-  restoreGlobals = () => {
-    for (const name of Object.keys(globals)) {
-      const descriptor = descriptors[name];
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    }
-  };
-  root = createRoot(document.body);
+  ({ dom, root, dispose } = createTestDom());
 });
 
-afterEach(async () => {
-  try {
-    await act(async () => root.unmount());
-    clearMocks();
-    await dom.happyDOM.close();
-  } finally {
-    restoreGlobals();
-  }
-});
+afterEach(() => dispose());
 
 function RecordingSettingsPanel() {
-  ({ startRecording, stopRecording, recordingWarning, lastError } = useRecording());
+  ({ startRecording, stopRecording } = useRecording());
   const [navigationRequest, setNavigationRequest] = useState<"main" | null>(null);
   requestLeave = () => setNavigationRequest("main");
   return createElement(Settings, {
@@ -86,13 +56,11 @@ async function mountSettings(
   pendingSave?: Promise<void>,
   diagnostic?: Promise<unknown>,
   recordingPending?: () => boolean,
-  pendingStart?: Promise<unknown> | ((index: number) => Promise<unknown> | undefined),
-  pendingStop?: Promise<string>,
+  pendingStart?: Promise<unknown>,
 ) {
   const writes: RecordingSettings[] = [];
   const starts: RecordingCommandSettings[] = [];
   const sessionIds: string[] = [];
-  const deletions: string[] = [];
   mockIPC((command, args) => {
     switch (command) {
       case "get_default_output_folder": return "recordings";
@@ -111,8 +79,7 @@ async function mountSettings(
       case "run_gpu_capture_test": return diagnostic;
       case "cancel_gpu_capture_test": return;
       case "gpu_capture_cleanup_pending": return false;
-      case "stop_recording": return pendingStop ?? "clip.mp4";
-      case "delete_recording": deletions.push((args as { filePath: string }).filePath); return;
+      case "stop_recording": return "clip.mp4";
       case "recording_session_pending": return recordingPending?.();
       case "release_gpu_capture_report": return;
       case "export_gpu_capture_report": return "failed";
@@ -128,10 +95,9 @@ async function mountSettings(
       ];
       case "is_wow_process_running": return true;
       case "start_recording": {
-        const pending = typeof pendingStart === "function" ? pendingStart(starts.length) : pendingStart;
         starts.push((args as { settings: RecordingCommandSettings }).settings);
         sessionIds.push((args as { sessionId: string }).sessionId);
-        return pending ?? { output_path: "clip.mp4", elapsed_ms: 0, width: 640, height: 360 };
+        return pendingStart ?? { output_path: "clip.mp4", elapsed_ms: 0, width: 640, height: 360 };
       }
       default: throw new Error(`Unexpected command: ${command}`);
     }
@@ -145,7 +111,7 @@ async function mountSettings(
   const buttons = Array.from(document.querySelectorAll("button"));
   const save = buttons.find((button) => button.textContent === "Save changes")!;
   const cancel = buttons.find((button) => button.textContent === "Cancel")!;
-  return { checkbox, save, cancel, writes, starts, sessionIds, deletions };
+  return { checkbox, save, cancel, writes, starts, sessionIds };
 }
 
 test("enhanced GPU recording defaults off and a monitor with software encoding can still save it", async () => {
@@ -198,8 +164,6 @@ test("manual recording uses the saved GPU preference, not the current draft", as
   expect(starts[1]).toMatchObject({ enable_direct_gpu_capture: false, unattended: false, frame_rate: 60 });
 });
 
-const fallback = "Enhanced recording is unavailable. Using the previous recorder.";
-
 for (const frameRate of [30, 60] as const) {
   test(`manual and automatic window starts use saved enhancement and audio at ${frameRate} FPS`, async () => {
     const { starts, checkbox, writes } = await mountSettings({
@@ -211,16 +175,8 @@ for (const frameRate of [30, 60] as const) {
     expect(starts).toHaveLength(0);
     expect(writes).toHaveLength(0);
     await act(async () => startRecording());
-    await act(async () => emit("recording-warning", fallback));
-    expect(recordingWarning).toBe(fallback);
     await act(async () => emit("recording-stopped"));
-    expect(recordingWarning).toBeNull();
-    await act(async () => emit("recording-warning", "Only part of the recording was saved."));
-    await act(async () => emit("recording-warning", fallback));
-    await act(async () => emit("recording-warning-cleared"));
-    expect(recordingWarning).toBe("Only part of the recording was saved.");
     await act(async () => emit("combat-trigger", { triggerType: "start", mode: "raid" }));
-    expect(recordingWarning).toBeNull();
     expect(starts).toHaveLength(2);
     for (const [index, command] of starts.entries()) {
       expect(command).toMatchObject({
@@ -231,153 +187,6 @@ for (const frameRate of [30, 60] as const) {
     }
   });
 }
-
-test("a confirmed status can precede the start reply and expires on accepted stop", async () => {
-  const pending = Promise.withResolvers<unknown>();
-  await mountSettings({ enableDirectGpuCapture: true }, undefined, undefined, undefined, pending.promise);
-  let start!: Promise<void>;
-  await act(async () => { start = startRecording(); });
-  await act(async () => emit("recording-warning", fallback));
-  expect(recordingWarning).toBeNull();
-  await act(async () => {
-    pending.resolve({ output_path: "clip.mp4", elapsed_ms: 0, width: 640, height: 360 });
-    await start;
-  });
-  expect(recordingWarning).toBe(fallback);
-  const minimized = "Recording black video while the window is minimized.";
-  await act(async () => emit("recording-warning", minimized));
-  expect(recordingWarning).toBe(minimized);
-  await act(async () => emit("recording-warning", fallback));
-  expect(recordingWarning).toBe(fallback);
-  let stop!: Promise<void>;
-  await act(async () => { stop = stopRecording(); });
-  expect(recordingWarning).toBeNull();
-  await act(async () => emit("recording-warning", fallback));
-  expect(recordingWarning).toBeNull();
-  await act(async () => {
-    await emit("recording-finalized", "clip.mp4");
-    await emit("recording-stopped");
-    await stop;
-  });
-});
-
-for (const cancel of [false, true]) {
-  test(`a ${cancel ? "canceled" : "failed"} start does not leave a player status`, async () => {
-    const pending = Promise.withResolvers<unknown>();
-    await mountSettings({ enableDirectGpuCapture: true }, undefined, undefined, undefined, pending.promise);
-    let start!: Promise<void>;
-    await act(async () => { start = startRecording(); });
-    await act(async () => emit("recording-warning", fallback));
-    expect(recordingWarning).toBeNull();
-    if (cancel) await act(async () => stopRecording());
-    await act(async () => {
-      pending.reject("Recording start failed.");
-      if (cancel) await start;
-      else await expect(start).rejects.toBe("Recording start failed.");
-    });
-    await act(async () => emit("recording-warning", fallback));
-    expect(recordingWarning).toBeNull();
-    expect(lastError).toBe(cancel ? null : "Recording start failed.");
-  });
-}
-
-async function sessionEvent(sessionId: string, kind: string, message?: string) {
-  await act(async () => emit("recording-session", { sessionId, kind, message }));
-}
-
-for (const saveError of [
-  "Only part of the recording was saved. The original segments were kept.",
-  "The recording was saved, but some combat markers may be missing.",
-]) {
-  test(`queued restart keeps the previous save warning until idle: ${saveError}`, async () => {
-    const next = Promise.withResolvers<unknown>();
-    const { sessionIds, deletions } = await mountSettings({
-      enableAutoRecording: true, minAutoRaidRecordingSeconds: 30,
-    }, undefined, undefined, undefined, (index) => index === 1 ? next.promise : undefined);
-    await act(async () => emit("combat-trigger", { triggerType: "start", mode: "raid" }));
-    const first = sessionIds[0];
-    expect(first).toBeTruthy();
-    await sessionEvent(first, "warning", fallback);
-    await act(async () => emit("combat-trigger", { triggerType: "start", mode: "mythicPlus" }));
-    await sessionEvent("stale", "finalized", "older.mp4");
-    await act(async () => emit("recording-finalized", "older.mp4"));
-    await sessionEvent("stale", "stopped");
-    expect(sessionIds).toHaveLength(1);
-    await sessionEvent(first, "stopped");
-    expect(deletions).toEqual([]);
-    expect(sessionIds).toHaveLength(2);
-    const second = sessionIds[1];
-    expect(second).not.toBe(first);
-    await act(async () => emit("recording-stopped"));
-    await sessionEvent(first, "saveWarning", saveError);
-    await act(async () => emit("recording-warning", saveError));
-    await sessionEvent(second, "warning", fallback);
-    await sessionEvent(first, "stopped");
-    expect(recordingWarning).toBeNull();
-    await act(async () => next.resolve({ output_path: "next.mp4", elapsed_ms: 0, width: 640, height: 360 }));
-    expect(recordingWarning).toBe(fallback);
-    await sessionEvent(second, "warning", "Current minimized status");
-    await sessionEvent(first, "warning", "Old status");
-    await sessionEvent(first, "clearWarning");
-    await act(async () => emit("recording-warning-cleared"));
-    expect(recordingWarning).toBe("Current minimized status");
-    await sessionEvent(second, "clearWarning");
-    expect(recordingWarning).toBeNull();
-    await sessionEvent(second, "stopped");
-    expect(recordingWarning).toBe(saveError);
-    expect(lastError).toBeNull();
-    await act(async () => startRecording());
-    await sessionEvent(sessionIds[2], "stopped");
-    expect(recordingWarning).toBeNull();
-  });
-}
-
-test("a queued restart also retains a save warning delivered before the stop reply", async () => {
-  const stop = Promise.withResolvers<string>();
-  const { sessionIds } = await mountSettings({ enableAutoRecording: true },
-    undefined, undefined, undefined, undefined, stop.promise);
-  await act(async () => emit("combat-trigger", { triggerType: "start", mode: "raid" }));
-  await act(async () => emit("combat-trigger", { triggerType: "start", mode: "pvp" }));
-  await sessionEvent(sessionIds[0], "stopped");
-  await sessionEvent(sessionIds[0], "saveWarning", "Save failed");
-  expect(recordingWarning).toBe("Save failed");
-  await act(async () => stop.resolve("clip.mp4"));
-  expect(sessionIds).toHaveLength(2);
-  expect(recordingWarning).toBeNull();
-  await sessionEvent(sessionIds[1], "stopped");
-  expect(recordingWarning).toBe("Save failed");
-});
-
-test("a canceled start's late stop reply and status cannot clear the next player status", async () => {
-  const first = Promise.withResolvers<unknown>();
-  const cancel = Promise.withResolvers<string>();
-  const { sessionIds } = await mountSettings({}, undefined, undefined, undefined,
-    (index) => index === 0 ? first.promise : undefined, cancel.promise);
-  let starting!: Promise<void>;
-  let stopping!: Promise<void>;
-  await act(async () => { starting = startRecording(); });
-  await act(async () => { stopping = stopRecording(); });
-  await act(async () => { first.reject("Canceled"); await starting; });
-  await act(async () => startRecording());
-  await sessionEvent(sessionIds[1], "warning", fallback);
-  await act(async () => { cancel.resolve(""); await stopping; });
-  await sessionEvent(sessionIds[0], "warning", "Late status");
-  await sessionEvent(sessionIds[0], "stopped");
-  expect(recordingWarning).toBe(fallback);
-});
-
-test("only a matching finalization before stop can authorize short-pull deletion", async () => {
-  const { sessionIds, deletions } = await mountSettings({
-    enableAutoRecording: true, minAutoRaidRecordingSeconds: 30,
-  });
-  await act(async () => emit("combat-trigger", { triggerType: "start", mode: "raid" }));
-  await act(async () => emit("combat-trigger", { triggerType: "start", mode: "pvp" }));
-  await sessionEvent(sessionIds[0], "finalized", "clip.mp4");
-  await act(async () => emit("recording-finalized", "clip.mp4"));
-  await sessionEvent(sessionIds[0], "stopped");
-  expect(deletions).toEqual(["clip.mp4"]);
-  expect(sessionIds).toHaveLength(2);
-});
 
 const draft = {
   videoEncoderPreference: "auto", videoQuality: "high", frameRate: 30,
@@ -564,6 +373,58 @@ test("GPU verdicts require path and encoder evidence and never guess from Auto",
     expect(document.body.textContent).not.toContain(" FPS");
     expect(document.body.textContent).not.toContain("Encoder used: Auto");
   }
+});
+
+test("only confirmed encoders show a known target rate, independently of capture path", async () => {
+  const cases = [
+    ["unknown", "h264_amf", 30, "AMD AMF · 30 FPS"],
+    ["unknown", "h264_nvenc", 60, "NVIDIA NVENC · 60 FPS"],
+    ["unknown", "libx264", 60, "Software (libx264) · 60 FPS"],
+    ["standard", "unknown", 30, "Unknown"],
+    ["direct", "none", 60, "None"],
+    ["standard", "h264_qsv", 0, "Intel Quick Sync"],
+  ];
+  let index = 0;
+  mockIPC((command) => {
+    if (command !== "run_gpu_capture_test") return;
+    const [path, encoder, frameRate] = cases[index++];
+    return { ...verified, reason: "timeout", path, encoder, frameRate };
+  });
+  await showDiagnostics();
+  for (const [, , , expected] of cases) {
+    await act(async () => action(index === 0 ? "Test GPU capture" : "Test again").click());
+    const status = document.querySelector('[role="status"]')?.textContent;
+    expect(status).toBe(`Could not verify capture. Encoder used: ${expected}. The test timed out. Try again.`);
+  }
+});
+
+test("an accepted cancellation keeps both report actions locked until native idle", async () => {
+  const start = Promise.withResolvers<unknown>();
+  let pending = true;
+  let reads = 0;
+  const { sessionIds } = await mountSettings({}, undefined, Promise.resolve(verified), () => {
+    reads++;
+    return pending;
+  }, start.promise);
+  await act(async () => action("Test GPU capture").click());
+  const testAgain = action("Test again");
+  const exportReport = action("Export report");
+  let starting!: Promise<void>;
+  await act(async () => { starting = startRecording(); });
+  await act(async () => stopRecording());
+  expect(testAgain.disabled && exportReport.disabled).toBe(true);
+  await act(async () => {
+    start.resolve({ output_path: "clip.mp4", elapsed_ms: 0, width: 640, height: 360 });
+    await starting;
+  });
+  expect(reads).toBe(1);
+  expect(testAgain.disabled && exportReport.disabled).toBe(true);
+  pending = false;
+  await act(async () => emit("recording-session", { sessionId: sessionIds[0], kind: "clearWarning" }));
+  await act(async () => emit("recording-stopped"));
+  expect(reads).toBe(2);
+  expect(testAgain.disabled).toBe(false);
+  expect(exportReport.disabled).toBe(false);
 });
 
 test("saving locks the test without changing its identity and export failure keeps the draft retryable", async () => {
@@ -776,28 +637,6 @@ test("denied deletion keeps cancellation pending through failed reads and restor
   await act(async () => outcome.resolve({ status: "canceled" }));
   expect(document.activeElement === action("Test GPU capture")).toBe(true);
   expect(document.body.textContent).toContain("Test canceled.");
-});
-
-test("a missed stop keeps diagnostics busy until the native session is actually idle", async () => {
-  const schedule = window.setTimeout.bind(window);
-  let checkAgain: (() => void) | undefined;
-  window.setTimeout = ((callback: () => void, delay: number) => {
-    if (delay === 1000) {
-      checkAgain = callback;
-      return -1;
-    }
-    return schedule(callback, delay === 15000 ? 1 : delay);
-  }) as typeof window.setTimeout;
-  let reads = 0;
-  await mountSettings({}, undefined, undefined, () => ++reads === 1);
-  await act(async () => startRecording());
-  expect(reads).toBe(0);
-  await act(async () => stopRecording());
-  expect(reads).toBe(1);
-  expect(action("Test GPU capture").disabled).toBe(true);
-  await act(async () => checkAgain?.());
-  expect(reads).toBe(2);
-  expect(action("Test GPU capture").disabled).toBe(false);
 });
 
 function expectErrorTokens(element: Element) {

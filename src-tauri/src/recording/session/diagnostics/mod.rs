@@ -128,6 +128,7 @@ impl Report {
 
     fn from_worker(worker: tauri::Result<Result<Self, ()>>, options: Options) -> Result<Self, ()> {
         worker.unwrap_or_else(|_| {
+            tracing::warn!(step = "worker_join", "GPU test worker result unavailable");
             Ok(Self {
                 path: CapturePath::Unknown,
                 encoder: "unknown",
@@ -227,8 +228,9 @@ impl DiagnosticState {
             report_id: report_id.clone(),
             path: report.path,
             encoder: report.encoder,
-            frame_rate: matches!(report.path, CapturePath::Direct | CapturePath::Standard)
-                .then_some(report.requested.frame_rate),
+            frame_rate: (ffmpeg::ENCODERS.contains(&report.encoder)
+                && matches!(report.requested.frame_rate, 30 | 60))
+            .then_some(report.requested.frame_rate),
             reason: report.reason,
         };
         self.latest = Some((report_id, report));
@@ -245,7 +247,13 @@ impl DiagnosticState {
 fn unique_id() -> Result<String, ()> {
     windows::core::GUID::new()
         .map(|id| format!("{id:?}"))
-        .map_err(|_| ())
+        .map_err(|error| {
+            tracing::warn!(
+                step = "id",
+                code = error.code().0,
+                "GPU diagnostic ID unavailable"
+            )
+        })
 }
 
 #[tauri::command]
@@ -258,18 +266,29 @@ pub(crate) async fn run_gpu_capture_test(
     frame_rate: u32,
 ) -> Result<Terminal, ()> {
     let started = Instant::now();
-    let options = Options::parse(&video_encoder_preference, &video_quality, frame_rate).ok_or(())?;
+    let options = Options::parse(&video_encoder_preference, &video_quality, frame_rate)
+        .ok_or_else(|| tracing::warn!(step = "options", "Invalid GPU test options"))?;
     if run_id.is_empty() || run_id.len() > 64 {
+        tracing::warn!(step = "nonce", "Invalid GPU test nonce");
         return Err(());
     }
     let report_id = unique_id()?;
-    let cache = app.path().app_cache_dir().map_err(|_| ())?;
-    let binary = ffmpeg::resolve_ffmpeg_binary_path(&app).map_err(|_| ())?;
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| tracing::warn!(step = "cache", "GPU test cache unavailable"))?;
+    let binary = ffmpeg::resolve_ffmpeg_binary_path(&app)
+        .map_err(|_| tracing::warn!(step = "binary", "GPU test FFmpeg unavailable"))?;
     let state = state.inner().clone();
     let (stop, done) = {
         let mut gate = state.write().await;
-        crate::recording::ensure_recording_can_start(&gate).map_err(|_| ())?;
-        let Some(worker) = gate.diagnostics.begin(run_id)? else {
+        crate::recording::ensure_recording_can_start(&gate)
+            .map_err(|_| tracing::warn!(step = "admission", "Recording or quit blocks GPU test"))?;
+        let Some(worker) = gate
+            .diagnostics
+            .begin(run_id)
+            .inspect_err(|_| tracing::warn!(step = "admission", "GPU diagnostics busy"))?
+        else {
             return Ok(Terminal::Canceled);
         };
         worker
@@ -279,11 +298,16 @@ pub(crate) async fn run_gpu_capture_test(
     tauri::async_runtime::spawn(async move {
         let folder = cache.clone();
         let worker = tauri::async_runtime::spawn_blocking(move || {
-            let workspace = Workspace::create(&folder).map_err(|_| ())?;
+            let workspace = Workspace::create(&folder).map_err(|error| {
+                tracing::warn!(step = "workspace", kind = ?error.kind(), code = error.raw_os_error(), "GPU test workspace unavailable");
+            })?;
             let mut report = Report::new(options);
             let deadline = started + TIMEOUT;
             report.reason = match run(&binary, &workspace, &stop, deadline, &mut report) {
-                _ if Instant::now() >= deadline => Reason::Timeout,
+                _ if Instant::now() >= deadline => {
+                    tracing::warn!(step = "deadline", cause = ?Reason::Timeout, "GPU test timed out");
+                    Reason::Timeout
+                }
                 reason => reason,
             };
             Ok::<_, ()>(report)
@@ -307,7 +331,7 @@ pub(crate) async fn run_gpu_capture_test(
         Ok(complete(state, cache, report_id, report, done).await)
     })
     .await
-    .map_err(|_| ())?
+    .map_err(|_| tracing::warn!(step = "owner_join", "GPU test owner disconnected"))?
 }
 
 async fn complete(
@@ -380,11 +404,34 @@ fn run(
     if cancelled(stop) || Instant::now() >= deadline {
         return Reason::Timeout;
     }
-    let Ok(target) = fixture::Target::open() else {
-        return Reason::Capture;
+    let target = match fixture::Target::open() {
+        Ok(target) => target,
+        Err(cause) => {
+            tracing::warn!(step = "target_open", ?cause, "GPU test target unavailable");
+            return Reason::Capture;
+        }
     };
     report.sdr_eligible = Some(adapter.sdr_window(target.hwnd()));
     capture(binary, workspace, stop, deadline, &target, &adapter, report)
+}
+
+// Only probes and confirmed pre-media failures can return a retryable cause.
+fn failed_attempt(step: &'static str, cause: Failure, report: &Report) -> Option<Reason> {
+    let reason = match cause {
+        Failure::Timeout => Some(Reason::Timeout),
+        Failure::Device | Failure::Encoder | Failure::Size => None,
+        _ if report.path == CapturePath::Unknown || report.encoder == "unknown" => {
+            Some(Reason::Unknown)
+        }
+        _ => Some(Reason::Capture),
+    };
+    tracing::warn!(
+        step,
+        ?cause,
+        retryable = reason.is_none(),
+        "GPU test attempt failed"
+    );
+    reason
 }
 
 fn capture(
@@ -445,21 +492,20 @@ fn capture(
             report.checks.capture_ms += started.elapsed().as_millis() as u64;
             result
         });
-        match attempt {
-            Ok(()) => {
-                let started = Instant::now();
-                let reason = media::verify(&config, stop, deadline, report);
-                report.checks.decode_ms = Some(started.elapsed().as_millis() as u64);
+        if let Err(cause) = attempt {
+            let step = if probe.is_err() { "probe" } else { "capture" };
+            if let Some(reason) = failed_attempt(step, cause, report) {
                 return reason;
             }
-            Err(Failure::Timeout) => return Reason::Timeout,
-            // Only probes and confirmed pre-media failures return retryable errors.
-            Err(Failure::Device | Failure::Encoder | Failure::Size) => continue,
-            Err(_) if report.path == CapturePath::Unknown || report.encoder == "unknown" => {
-                return Reason::Unknown
-            }
-            Err(_) => return Reason::Capture,
+            continue;
         }
+        let started = Instant::now();
+        let reason = media::verify(&config, stop, deadline, report);
+        report.checks.decode_ms = Some(started.elapsed().as_millis() as u64);
+        if reason != Reason::Passed {
+            tracing::warn!(step = "validation", cause = ?reason, "GPU test validation failed");
+        }
+        return reason;
     }
     if report.path == CapturePath::Unknown {
         Reason::Unknown

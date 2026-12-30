@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useIsPresent } from "motion/react";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { KeyCode } from "../../types/key-code";
-import type { FrameRate, RecordingSettings, VideoEncoderPreference } from "../../types/settings";
+import type { FrameRate, RecordingSettings } from "../../types/settings";
 
 interface Props extends Pick<RecordingSettings, "videoEncoderPreference" | "videoQuality" | "frameRate"> {
   expanded: boolean;
@@ -11,34 +11,74 @@ interface Props extends Pick<RecordingSettings, "videoEncoderPreference" | "vide
   modalOpen: boolean;
 }
 
-interface Report {
-  status: "report";
-  reportId: string;
-  path: "direct" | "standard" | "none" | "unknown";
-  encoder: Exclude<VideoEncoderPreference, "auto"> | "none" | "unknown";
-  frameRate: FrameRate | null;
-  reason: "passed" | "unavailable" | "encoder" | "unknown" | "timeout" | "capture" | "playback"
-    | "color" | "motion" | "restore" | "sync" | "syncAfterRestore";
+enum TestStatus {
+  Report = "report",
+  Canceled = "canceled",
 }
 
-type Terminal = Report | { status: "canceled" };
+enum CapturePath {
+  Direct = "direct",
+  Standard = "standard",
+  None = "none",
+  Unknown = "unknown",
+}
+
+enum Encoder {
+  Nvenc = "h264_nvenc",
+  Amf = "h264_amf",
+  QuickSync = "h264_qsv",
+  Software = "libx264",
+  None = "none",
+  Unknown = "unknown",
+}
+
+enum Reason {
+  Passed = "passed",
+  Unavailable = "unavailable",
+  Encoder = "encoder",
+  Unknown = "unknown",
+  Timeout = "timeout",
+  Capture = "capture",
+  Playback = "playback",
+  Color = "color",
+  Motion = "motion",
+  Restore = "restore",
+  Sync = "sync",
+  SyncAfterRestore = "syncAfterRestore",
+}
+
+enum ExportResult {
+  Saved = "saved",
+  Canceled = "canceled",
+  Failed = "failed",
+}
+
+interface Report {
+  status: TestStatus.Report;
+  reportId: string;
+  path: CapturePath;
+  encoder: Encoder;
+  frameRate: FrameRate | null;
+  reason: Reason;
+}
+
+type Terminal = Report | { status: TestStatus.Canceled };
 type Phase = "ready" | "running" | "canceling" | "canceled" | "rejected";
-type ExportResult = "saved" | "canceled" | "failed";
 
 const ENCODERS = {
-  h264_nvenc: "NVIDIA NVENC",
-  h264_amf: "AMD AMF",
-  h264_qsv: "Intel Quick Sync",
-  libx264: "Software (libx264)",
-  none: "None",
-  unknown: "Unknown",
+  [Encoder.Nvenc]: "NVIDIA NVENC",
+  [Encoder.Amf]: "AMD AMF",
+  [Encoder.QuickSync]: "Intel Quick Sync",
+  [Encoder.Software]: "Software (libx264)",
+  [Encoder.None]: "None",
+  [Encoder.Unknown]: "Unknown",
 };
 const EXPORT_NOTICE = {
   idle: "The anonymous report stays on this device.",
   pending: "Exporting the anonymous report…",
-  saved: "Report saved.",
-  canceled: "Export canceled.",
-  failed: "Could not save the report. Try another location.",
+  [ExportResult.Saved]: "Report saved.",
+  [ExportResult.Canceled]: "Export canceled.",
+  [ExportResult.Failed]: "Could not save the report. Try another location.",
 };
 const PHASE_HELP = {
   ready: "Opens a test window with generated video and audio. Nothing is uploaded.",
@@ -53,30 +93,35 @@ const PENDING = `${ACTION} bg-black/20 text-neutral-400`;
 const WARNING = "text-amber-200";
 const FAILURE = "text-rose-300 [.theme-light_&]:text-rose-200";
 
+function confirmedEncoder(encoder: Encoder): boolean {
+  return Object.prototype.hasOwnProperty.call(ENCODERS, encoder)
+    && encoder !== Encoder.Unknown && encoder !== Encoder.None;
+}
+
 function verdict({ reason, path, encoder }: Report) {
   const unknown = "Could not verify capture";
-  if (reason === "timeout") {
+  if (reason === Reason.Timeout) {
     return { title: unknown, detail: "The test timed out. Try again.", color: WARNING };
   }
-  if (reason === "unavailable") {
+  if (reason === Reason.Unavailable) {
     return {
       title: "Direct capture unavailable",
       detail: "Use one NVIDIA GPU with NVENC or one AMD GPU with AMF. Auto can select either encoder. Only SDR is supported.",
       color: WARNING,
     };
   }
-  const direct = path === "direct";
-  const confirmed = Object.prototype.hasOwnProperty.call(ENCODERS, encoder) && encoder !== "unknown" && encoder !== "none";
-  if (reason === "unknown" || path === "unknown" || (path !== "none" && !confirmed)
-    || (direct && encoder !== "h264_nvenc" && encoder !== "h264_amf")
-    || (reason === "passed" && !direct && path !== "standard")) {
+  const direct = path === CapturePath.Direct;
+  if (reason === Reason.Unknown || path === CapturePath.Unknown
+    || (path !== CapturePath.None && !confirmedEncoder(encoder))
+    || (direct && encoder !== Encoder.Nvenc && encoder !== Encoder.Amf)
+    || (reason === Reason.Passed && !direct && path !== CapturePath.Standard)) {
     return {
       title: unknown,
       detail: "The test did not confirm the capture path and encoder. Try again.",
       color: WARNING,
     };
   }
-  if (reason === "passed") {
+  if (reason === Reason.Passed) {
     return direct ? {
       title: "Direct capture passed",
       detail: "Playback, colors, distinct frames, audio sync and restore passed.",
@@ -88,15 +133,15 @@ function verdict({ reason, path, encoder }: Report) {
     };
   }
   let detail = "The test recording did not pass all checks. Try again.";
-  if (reason === "encoder" && path === "none") {
+  if (reason === Reason.Encoder && path === CapturePath.None) {
     detail = "The selected encoder could not start. Check Video encoder and try again.";
-  } else if (reason === "syncAfterRestore" && direct) {
+  } else if (reason === Reason.SyncAfterRestore && direct) {
     detail = "Audio did not match the video after restore. Try the test again.";
-  } else if (reason === "playback" && path === "standard") {
+  } else if (reason === Reason.Playback && path === CapturePath.Standard) {
     detail = "Direct capture could not start. The standard recording did not play back. Try the test again.";
   }
   return {
-    title: direct ? "Direct capture failed" : path === "standard" ? "Standard capture failed" : "Capture failed",
+    title: direct ? "Direct capture failed" : path === CapturePath.Standard ? "Standard capture failed" : "Capture failed",
     detail,
     color: FAILURE,
   };
@@ -240,10 +285,10 @@ function DiagnosticVisit({
         runId: run.runId, videoEncoderPreference, videoQuality, frameRate,
       });
       if (active.current !== run) {
-        if (terminal.status === "report") void release(terminal.reportId);
+        if (terminal.status === TestStatus.Report) void release(terminal.reportId);
         return;
       }
-      if (terminal.status === "report") {
+      if (terminal.status === TestStatus.Report) {
         latest.current = terminal.reportId;
         setReport(terminal);
         setPhase("ready");
@@ -267,14 +312,14 @@ function DiagnosticVisit({
       const result = await invoke<ExportResult>("export_gpu_capture_report", { reportId: report.reportId });
       if (latest.current === report.reportId) setFeedback(result);
     } catch {
-      if (latest.current === report.reportId) setFeedback("failed");
+      if (latest.current === report.reportId) setFeedback(ExportResult.Failed);
     } finally {
       if (operationOwner === visit) setOperationOwner(null);
     }
   }
 
   const result = cleaning || !report ? null : verdict(report);
-  const rate = report?.frameRate;
+  const rate = report && confirmedEncoder(report.encoder) ? report.frameRate : null;
   const encoder = report && `Encoder used: ${ENCODERS[report.encoder] ?? "Unknown"}${rate === 30 || rate === 60 ? ` · ${rate} FPS` : ""}`;
   const help = cleaning ? "Could not remove test files. FloorPoV will try again."
     : recordingBusy ? "Wait for recording to finish." : saving ? "Saving changes…" : PHASE_HELP[phase];
@@ -284,10 +329,12 @@ function DiagnosticVisit({
   const message = result ? `${result.title}. ${encoder}. ${result.detail}` : help;
   const announcement = feedback === "idle" || cleaning ? message : notice;
   const rejected = phase === "rejected" && !saving && !recordingBusy;
-  const alert = cleaning || feedback === "failed" || (feedback === "idle" && (result?.color === FAILURE || rejected));
+  const alert = cleaning || feedback === ExportResult.Failed
+    || (feedback === "idle" && (result?.color === FAILURE || rejected));
   const helpColor = cleaning || rejected ? FAILURE
     : running && !saving && !recordingBusy ? "text-neutral-200" : "";
-  const noticeColor = feedback === "failed" ? FAILURE : feedback === "saved" ? "text-emerald-300" : "";
+  const noticeColor = feedback === ExportResult.Failed ? FAILURE
+    : feedback === ExportResult.Saved ? "text-emerald-300" : "";
 
   return (
     <div className="text-xs text-neutral-400">

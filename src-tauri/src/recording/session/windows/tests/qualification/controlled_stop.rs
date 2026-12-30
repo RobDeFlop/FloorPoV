@@ -475,7 +475,10 @@ fn exercise(encoder: &str, transport: Transport, rate: u32, audio: Audio, scenar
     let result = tauri::async_runtime::block_on(async {
         if matches!(scenario, Scenario::Immediate | Scenario::Switching) {
             let completion = state.read().await.completion.clone().unwrap();
-            assert_eq!(recording::request_stop(&state).await, output.output_path);
+            assert_eq!(
+                recording::request_stop(&state, None).await,
+                output.output_path
+            );
             // Quit while the manually stopped recording is still saving.
             recording::save_before_window_quit(&state, completion).await
         } else {

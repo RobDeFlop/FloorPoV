@@ -842,7 +842,7 @@ fn clocked_app_commands() {
             } else {
                 let completion = state.read().await.completion.clone().unwrap();
                 assert_eq!(
-                    recording::stop_recording(app.state()).await.unwrap(),
+                    recording::stop_recording(app.state(), None).await.unwrap(),
                     output.output_path
                 );
                 recording::save_before_window_quit(&state, completion)

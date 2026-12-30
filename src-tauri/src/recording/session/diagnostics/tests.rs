@@ -25,6 +25,48 @@ fn report() -> Report {
 }
 
 #[test]
+fn failed_attempts_trace_only_the_step_category_and_retry_policy() {
+    use tracing_subscriber::fmt::MakeWriter;
+
+    static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_target(false)
+        .with_level(false)
+        .with_writer(|| LOG.make_writer())
+        .finish();
+    let mut finding = report();
+    tracing::subscriber::with_default(subscriber, || {
+        let denied = Failure::classify(r"access denied: C:\private\clip.mp4");
+        assert_eq!(
+            failed_attempt("probe", denied, &finding),
+            Some(Reason::Capture)
+        );
+        for cause in [Failure::Device, Failure::Encoder, Failure::Size] {
+            assert_eq!(failed_attempt("probe", cause, &finding), None);
+        }
+        finding.path = CapturePath::Unknown;
+        finding.encoder = "private device";
+        let audio = Failure::classify("error opening audio: private pipe");
+        assert_eq!(
+            failed_attempt("capture", audio, &finding),
+            Some(Reason::Unknown)
+        );
+        assert_eq!(
+            failed_attempt("capture", Failure::Timeout, &finding),
+            Some(Reason::Timeout)
+        );
+    });
+    let lines = String::from_utf8(std::mem::take(&mut *LOG.lock().unwrap())).unwrap();
+    assert_eq!(lines.lines().count(), 6);
+    assert!(lines.contains(r#"step="probe" cause=Access retryable=false"#));
+    assert!(lines.contains(r#"step="probe" cause=Device retryable=true"#));
+    assert!(lines.contains(r#"step="capture" cause=Audio retryable=false"#));
+    assert!(!lines.contains("private"));
+}
+
+#[test]
 fn lost_worker_result_reports_unknown_instead_of_no_encoder() {
     let worker = tauri::async_runtime::spawn_blocking(|| panic!("lost test worker"));
     let result = tauri::async_runtime::block_on(worker);
@@ -42,6 +84,40 @@ fn lost_worker_result_reports_unknown_instead_of_no_encoder() {
             ..
         }
     ));
+}
+
+#[test]
+fn only_confirmed_encoders_show_the_known_test_rate_even_without_a_path() {
+    for (path, encoder, rate, expected) in [
+        (CapturePath::Unknown, "h264_amf", 30, Some(30)),
+        (CapturePath::Unknown, "h264_nvenc", 60, Some(60)),
+        (CapturePath::Unknown, "libx264", 30, Some(30)),
+        (CapturePath::Standard, "h264_qsv", 60, Some(60)),
+        (CapturePath::Direct, "unknown", 60, None),
+        (CapturePath::Standard, "none", 30, None),
+        (CapturePath::Standard, "libx264", 0, None),
+    ] {
+        let mut state = DiagnosticState::default();
+        state.begin("run".into()).unwrap();
+        let mut finding = report();
+        finding.path = path;
+        finding.encoder = encoder;
+        finding.requested.frame_rate = rate;
+        finding.reason = Reason::Timeout;
+        let Terminal::Report {
+            frame_rate,
+            path: actual_path,
+            reason,
+            ..
+        } = state.finish("id".into(), finding)
+        else {
+            panic!("missing report");
+        };
+        assert_eq!(
+            (frame_rate, actual_path, reason),
+            (expected, path, Reason::Timeout)
+        );
+    }
 }
 
 #[test]
@@ -642,6 +718,84 @@ fn owned_window_cleanup_after_cancel_and_deadline() {
         assert!(!output.exists());
         assert!(start.elapsed() < Duration::from_secs(5));
     }
+}
+
+#[test]
+fn a_panicking_export_worker_releases_the_same_report_for_retry() {
+    use export::{run_export, Export};
+    let state = SharedRecordingState::default();
+    let expected = serde_json::to_vec_pretty(&report()).unwrap();
+    let mut gate = state.blocking_write();
+    gate.diagnostics.begin("test".into()).unwrap();
+    gate.diagnostics.finish("opaque".into(), report());
+    drop(gate);
+    tauri::async_runtime::block_on(async {
+        let result = run_export(state.clone(), "opaque", |_| panic!("worker failed")).await;
+        assert!(matches!(result, Export::Failed));
+        for (outcome, wire) in [
+            (Export::Failed, "failed"),
+            (Export::Canceled, "canceled"),
+            (Export::Saved, "saved"),
+        ] {
+            let bytes = expected.clone();
+            let result = run_export(state.clone(), "opaque", move |report| {
+                assert_eq!(report, bytes);
+                outcome
+            })
+            .await;
+            assert_eq!(serde_json::to_value(result).unwrap(), wire);
+            assert!(state.read().await.diagnostics.export_cleanup.is_none());
+        }
+        state
+            .write()
+            .await
+            .diagnostics
+            .begin("next".into())
+            .unwrap();
+    });
+}
+
+#[test]
+fn quit_waits_for_a_panicking_export_even_if_the_caller_disappears() {
+    use crate::recording::{self, RecordingOnQuit};
+    let state = SharedRecordingState::default();
+    let mut gate = state.blocking_write();
+    gate.diagnostics.begin("test".into()).unwrap();
+    gate.diagnostics.finish("opaque".into(), report());
+    drop(gate);
+    let (started, running) = std::sync::mpsc::channel();
+    let (release, blocked) = std::sync::mpsc::channel();
+    let limit = Duration::from_secs(3);
+    let caller =
+        tauri::async_runtime::spawn(export::run_export(state.clone(), "opaque", move |_| {
+            started.send(()).unwrap();
+            blocked.recv_timeout(limit).unwrap();
+            panic!("worker failed during quit");
+        }));
+    running.recv_timeout(limit).unwrap();
+    caller.abort();
+    assert!(tauri::async_runtime::block_on(caller).is_err());
+    let mut gate = state.blocking_write();
+    assert!(gate.diagnostics.begin_export("opaque").is_none());
+    assert!(gate.diagnostics.begin("next".into()).is_err());
+    let cleanup = gate.diagnostics.export_cleanup.clone().unwrap();
+    gate.diagnostics.release("opaque");
+    drop(gate);
+    tauri::async_runtime::block_on(async {
+        let mut quit = std::pin::pin!(recording::prepare_for_window_quit(&state));
+        assert!(tokio::time::timeout(Duration::from_millis(20), &mut quit)
+            .await
+            .is_err());
+        assert!(state.read().await.starts_blocked_for_quit);
+        assert!(!*cleanup.borrow());
+        release.send(()).unwrap();
+        assert!(matches!(
+            tokio::time::timeout(limit, quit).await.unwrap(),
+            RecordingOnQuit::Idle
+        ));
+        assert!(*cleanup.borrow());
+        assert!(state.read().await.diagnostics.export_cleanup.is_none());
+    });
 }
 
 #[test]

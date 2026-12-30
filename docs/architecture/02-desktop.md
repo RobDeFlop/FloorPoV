@@ -7,6 +7,12 @@ change the shell; Rust saves and restores native placement in
 [playback_window.rs](../../src-tauri/src/playback_window.rs). The tray generation prevents
 a delayed fullscreen entry from undoing a restore.
 
+[Sidebar](../../src/components/app/Sidebar.tsx) keeps Start cancellable during startup.
+Once canceled, the same button shows disabled **Stopping…** until [recording recovery](03-recording.md)
+finishes. A missing window changes the tint and detail, not the recovery label. If Stop
+fails with capture still live, the button offers Stop again. See the [interaction spec](../design/specs/recording-stop-recovery.md)
+and [mounted Sidebar tests](../../src/contexts/RecordingContext.test.ts).
+
 ## Three different settings states
 
 - **Form:** the user can edit without committing. A pending navigation request is not a save.
@@ -64,9 +70,13 @@ leaves capture running. Tray Quit requests an exit even if a hide is in progress
 The quit path blocks new starts, cancels pending startup and asks before stopping
 active capture. It retains the recording completion receiver before waiting for a GPU
 test or native report export, even if the session clears its slot during that wait.
-It waits for a pending save without asking again. Cancellation releases the start gate. A
-[save error](03-recording.md) keeps the app open.
+[Quit preparation](../../src-tauri/src/recording/mod.rs) waits for the
+[export owner](09-storage.md) to join the worker even if the caller disappears or the
+worker panics. It waits for a pending save without asking again. Cancellation releases
+the start gate. A [save error](03-recording.md) keeps the app open.
 
 Run the [Windows lifecycle checks](../windows-window-lifecycle.md) for changes to
 single-instance launch, tray or fullscreen behavior. The Rust tests cover queued quit
 and stale fullscreen requests; they do not establish foreground behavior on every desktop.
+[Trial 004](../spikes/004-quit-during-export.md) records automated quit results and the
+outstanding native checks.

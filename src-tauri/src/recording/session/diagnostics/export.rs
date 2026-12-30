@@ -48,7 +48,9 @@ impl DiagnosticState {
             return None;
         }
         let (_, report) = self.latest.as_ref().filter(|(id, _)| id == report_id)?;
-        let bytes = serde_json::to_vec_pretty(report).ok()?;
+        let bytes = serde_json::to_vec_pretty(report)
+            .inspect_err(|error| tracing::warn!(step = "serialize", kind = ?error.classify(), "GPU report serialization failed"))
+            .ok()?;
         let (done, cleanup) = watch::channel(false);
         self.export_cleanup = Some(cleanup);
         Some((bytes, done))
@@ -62,35 +64,72 @@ pub(crate) async fn export_gpu_capture_report(
     report_id: String,
 ) -> Result<Export, ()> {
     let Ok(owner) = window.hwnd() else {
+        tracing::warn!(step = "owner", "GPU report dialog owner unavailable");
         return Ok(Export::Failed);
     };
     let owner = owner.0 as usize;
-    let state = state.inner().clone();
-    let (bytes, done) = {
-        let mut gate = state.write().await;
-        if crate::recording::ensure_recording_can_start(&gate).is_err() {
-            return Ok(Export::Failed);
-        }
-        let Some(export) = gate.diagnostics.begin_export(&report_id) else {
-            return Ok(Export::Failed);
-        };
-        export
-    };
-    Ok(tauri::async_runtime::spawn_blocking(move || {
-        let outcome = match choose_destination(owner) {
+    Ok(run_export(
+        state.inner().clone(),
+        &report_id,
+        move |bytes| match choose_destination(owner) {
             Ok(None) => Export::Canceled,
             Ok(Some(destination)) => match destination.write(|file| file.write_all(&bytes)) {
                 Ok(()) => Export::Saved,
-                Err(_) => Export::Failed,
+                Err(error) => {
+                    log_io_failure("write", &error);
+                    Export::Failed
+                }
             },
-            _ => Export::Failed,
+            Err(()) => Export::Failed,
+        },
+    )
+    .await)
+}
+
+pub(super) async fn run_export(
+    state: SharedRecordingState,
+    report_id: &str,
+    worker: impl FnOnce(Vec<u8>) -> Export + Send + 'static,
+) -> Export {
+    let (bytes, done) = {
+        let mut gate = state.write().await;
+        if crate::recording::ensure_recording_can_start(&gate).is_err() {
+            tracing::warn!(
+                step = "admission",
+                "Recording or quit blocks GPU report export"
+            );
+            return Export::Failed;
+        }
+        let Some(export) = gate.diagnostics.begin_export(report_id) else {
+            tracing::warn!(
+                step = "admission",
+                "GPU report unavailable or diagnostics busy"
+            );
+            return Export::Failed;
         };
-        state.blocking_write().diagnostics.export_cleanup = None;
+        export
+    };
+    // Only this detached owner releases admission. Losing the caller cannot
+    // interrupt an authorized write, and a panicking worker still gets joined.
+    tauri::async_runtime::spawn(async move {
+        let result = tauri::async_runtime::spawn_blocking(move || worker(bytes)).await;
+        let mut gate = state.write().await;
+        gate.diagnostics.export_cleanup = None;
         done.send_replace(true);
-        outcome
+        result.unwrap_or_else(|_| {
+            tracing::warn!(step = "worker_join", "GPU report worker disconnected");
+            Export::Failed
+        })
     })
     .await
-    .unwrap_or(Export::Failed))
+    .unwrap_or_else(|_| {
+        tracing::warn!(step = "owner_join", "GPU report owner disconnected");
+        Export::Failed
+    })
+}
+
+fn log_io_failure(step: &'static str, error: &io::Error) {
+    tracing::warn!(step, kind = ?error.kind(), code = error.raw_os_error(), "GPU report export failed");
 }
 
 fn choose_destination(owner: usize) -> Result<Option<Destination>, ()> {
@@ -119,13 +158,17 @@ fn choose_destination(owner: usize) -> Result<Option<Destination>, ()> {
     // SAFETY: the owner is the invoking native window. The dialog borrows the
     // writable UTF-16 buffer synchronously and reports dismissal separately.
     if unsafe { GetSaveFileNameW(&mut picker) } == 0 {
-        return if unsafe { CommDlgExtendedError() } == 0 {
-            Ok(None)
-        } else {
-            Err(())
-        };
+        let code = unsafe { CommDlgExtendedError() };
+        if code == 0 {
+            return Ok(None);
+        }
+        tracing::warn!(step = "picker", code, "GPU report dialog failed");
+        return Err(());
     }
-    let end = buffer.iter().position(|unit| *unit == 0).ok_or(())?;
+    let end = buffer
+        .iter()
+        .position(|unit| *unit == 0)
+        .ok_or_else(|| tracing::warn!(step = "picker", "Invalid GPU report dialog response"))?;
     let path = PathBuf::from(OsString::from_wide(&buffer[..end]));
     // OFN_OVERWRITEPROMPT doesn't tell the caller which file, if any, was
     // confirmed. Ask explicitly after identifying the selected file instead.
@@ -149,7 +192,7 @@ fn choose_destination(owner: usize) -> Result<Option<Destination>, ()> {
             _ => Err(io::Error::last_os_error()),
         }
     })
-    .map_err(|_| ())
+    .map_err(|error| log_io_failure("authorize", &error))
 }
 
 fn local_drive(path: &Path) -> bool {
@@ -345,7 +388,7 @@ impl Destination {
             .and_then(|_| publish_new(&file, &self.directory, &self.path));
         if result.is_err() {
             if let Err(cleanup) = storage::discard_output_reservation(file) {
-                tracing::warn!(%cleanup, "Could not remove partial GPU report");
+                log_io_failure("partial_cleanup", &cleanup);
             }
         }
         result
