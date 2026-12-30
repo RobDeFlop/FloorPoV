@@ -10,7 +10,12 @@ If the task is empty, ask for it and stop. You coordinate, make no design or sou
 and retain final acceptance. Follow `AGENTS.md` and the `pi-subagents` skill. Use `subagent`
 with fresh context in this checkout, one child at a time. Wait for each result. Pass paths,
 criteria and prior decisions explicitly. Relay questions to the user and resume only after
-answers. Don't commit, publish or release without explicit authorization.
+answers. Follow the agent workflow in `AGENTS.md`. Only you manage branches, commits,
+pushes and PRs. Tell each child to use Git and GitHub only for reading.
+
+For large tasks, run steps 1–6 separately for each independently testable change.
+Allow at most three reviewer rounds per change, including visual fixes. Stop and report
+if another edit would require a fourth review.
 
 1. **Brief.** Read the relevant code and record the baseline, including untracked files and
    pre-existing diffs in scope. Protect unrelated work. Summarize scope, acceptance criteria,
@@ -60,6 +65,9 @@ answers. Don't commit, publish or release without explicit authorization.
    sizes, states and the spec to `designer` in read-only visual check mode. On FIX,
    return to implementation, re-review and capture fresh evidence. Missing evidence means
    visual verification is pending, not passed.
-6. **Close.** Allow at most three reviewer rounds total, including visual fixes. Stop before
-   further edits if no review round remains. Report changed files, checks, review verdict and
-   rounds, visual evidence or skipped stages, unresolved issues and next action.
+6. **Close.** Require reviewer approval and any applicable visual verification. Rerun the
+   relevant checks yourself. If a check fails, return to implementation and review.
+   Commit and push the verified change, then open or update the PR and monitor CI as
+   specified in `AGENTS.md`. Route CI fixes through the same review process. Report
+   changed files, checks, review rounds and verdict, visual evidence or skipped stages,
+   outstanding issues and the PR status.
