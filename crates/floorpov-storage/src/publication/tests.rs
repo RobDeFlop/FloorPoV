@@ -43,7 +43,9 @@ fn discards_only_the_renamed_publication_and_its_sidecars() {
         }"#,
         )
         .unwrap();
-        recording.rename_if_named(|| panic!("expected timestamp from filename"));
+        recording
+            .rename_if_named(|| panic!("expected timestamp from filename"))
+            .unwrap();
         let final_path = folder.join("arena-12-20260908-1518-2.mp4");
         assert_eq!(recording.path(), final_path);
         assert!(final_path.with_extension("meta.json").exists());
@@ -69,7 +71,7 @@ fn delayed_marker_edit_follows_the_rename_while_the_stamp_writer_is_open() {
             .write(&original, &sidecar)
             .unwrap();
         metadata::append_manual_marker(&original, 3.0).unwrap();
-        recording.rename_if_named(|| unreachable!());
+        recording.rename_if_named(|| unreachable!()).unwrap();
         assert_eq!(recording.path(), folder.join("arena-12-20260908-1518.mp4"));
         assert!(!original.exists());
         assert!(!metadata::metadata_sidecar_path(&original).exists());
@@ -246,7 +248,7 @@ fn metadata_failure_revokes_discard_without_losing_the_published_path() {
         let mut recording = publish(folder);
         let original = recording.path().to_owned();
         fs::write(original.with_extension("meta.json"), b"invalid").unwrap();
-        recording.rename_if_named(|| unreachable!());
+        recording.rename_if_named(|| unreachable!()).unwrap();
         assert_eq!(recording.path(), original);
         expect_retained(recording);
     });

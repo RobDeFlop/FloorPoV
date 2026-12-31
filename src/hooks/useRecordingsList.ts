@@ -70,22 +70,33 @@ export function useRecordingsList(): UseRecordingsListResult {
   }, []);
 
   useEffect(() => {
-    void loadRecordings();
-  }, [loadRecordings, outputFolder]);
-
-  useEffect(() => {
-    const unlistenRecordingStopped = listen("recording-stopped", () => {
-      void loadRecordings();
-    });
-    const unlistenCombatLogImported = listen("combat-log-imported", () => {
-      void loadRecordings();
-    });
-
-    return () => {
-      unlistenRecordingStopped.then((unsubscribe) => unsubscribe());
-      unlistenCombatLogImported.then((unsubscribe) => unsubscribe());
+    let disposed = false;
+    const refresh = () => {
+      if (!disposed) void loadRecordings();
     };
-  }, [loadRecordings]);
+    // A verification result can arrive while a view is mounting, after recording-stopped.
+    const subscriptions = Promise.allSettled([
+      listen("recording-stopped", refresh),
+      listen("combat-log-imported", refresh),
+      listen<number | null>("save-warnings-changed", ({ payload }) => {
+        if (payload !== null) refresh();
+      }),
+    ]);
+    void subscriptions.then((results) => {
+      for (const result of results) {
+        if (result.status === "rejected") console.warn("Library subscription failed:", result.reason);
+      }
+      refresh();
+    });
+    return () => {
+      disposed = true;
+      void subscriptions.then((results) => {
+        for (const result of results) {
+          if (result.status === "fulfilled") result.value();
+        }
+      });
+    };
+  }, [loadRecordings, outputFolder]);
 
   return { recordings, isLoading, error, loadRecordings, setRecordings };
 }

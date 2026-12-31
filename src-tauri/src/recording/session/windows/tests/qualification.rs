@@ -774,6 +774,11 @@ fn clocked_app_commands() {
     let hwnd = target.1.hwnd.parse::<usize>().unwrap();
     let state = SharedRecordingState::default();
     let app = recording_app(&state);
+    recording::controller::run(
+        app.handle(),
+        recording::warnings::Warnings::new(folder.path(), |_| {}),
+        recording::applied::Applied::parse(serde_json::json!({"outputFolder": folder.path()})),
+    );
     // The app's screenshot command still uses the bundled binary, not the trial writer.
     let binary = ffmpeg::resolve_ffmpeg_binary_path(app.handle()).unwrap();
     assert_ne!(binary, ffmpeg::clocked_binary_path(app.handle()).unwrap());
@@ -810,11 +815,11 @@ fn clocked_app_commands() {
         settings.unattended = case != Case::Manual;
         assert!(!settings.enable_system_audio);
         let output = tauri::async_runtime::block_on(recording::start_recording(
-            app.handle().clone(),
             app.state(),
-            settings,
-            request.folder.to_string_lossy().into_owned(),
-            u64::MAX,
+            Some(settings),
+            Some(request.folder.to_string_lossy().into_owned()),
+            Some(u64::MAX),
+            None,
             None,
         ))
         .unwrap();

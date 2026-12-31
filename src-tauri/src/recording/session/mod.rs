@@ -2,7 +2,7 @@
 pub(crate) mod diagnostics;
 mod events;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 mod windows;
 
 use std::path::{Path, PathBuf};
@@ -15,8 +15,11 @@ use floorpov_capture::recorder::AudioStart;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::model::{RecordingSaveError, RecordingStartedPayload, SharedRecordingState};
-use super::{segments, storage};
-use crate::combat_log::watch::{attach_recording, finish_combat_watch_recording};
+use super::{segments, storage, RecordingState};
+use crate::combat_log::watch::{
+    attach_recording, detach_combat_watch_recording, persist_final_metadata,
+};
+use storage::save_warnings::EntryWarnings;
 
 pub(super) use windows::start_windows_recording;
 
@@ -35,6 +38,7 @@ enum Audio {
 }
 
 struct Request<S> {
+    #[cfg(test)]
     session_id: Option<String>,
     source: Source<S>,
     audio: Audio,
@@ -82,6 +86,8 @@ trait Recorder: Send + 'static {
         stop: &Stop,
     ) -> Result<Ready<Self::Plan>, StartError>;
     fn record(&self, plan: &mut Self::Plan, session: &mut Session) -> Result<(), String>;
+    #[cfg(test)]
+    fn before_save(&self, _output: &Path) {}
     fn publication_tool(_plan: &Self::Plan) -> Option<&Path> {
         None
     }
@@ -98,9 +104,27 @@ enum Event<'a> {
     Stopped,
 }
 
-type StartResult = Result<RecordingStartedPayload, String>;
+pub(super) type StartResult = Result<RecordingStartedPayload, String>;
 
-struct Session {
+pub(super) struct SavedVideo {
+    pub publication: storage::PublishedRecording,
+    pub flags: EntryWarnings,
+    metadata_error: Option<String>,
+}
+
+impl SavedVideo {
+    fn result(&self) -> Result<(), RecordingSaveError> {
+        if self.flags.incomplete_video {
+            return Err(RecordingSaveError::Partial);
+        }
+        if let Some(error) = &self.metadata_error {
+            return Err(RecordingSaveError::Metadata(error.clone()));
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Session {
     state: SharedRecordingState,
     stop: Stop,
     started: Option<oneshot::Sender<StartResult>>,
@@ -149,20 +173,24 @@ impl Session {
             state.started_at = Some(origin);
             state.current_output_path = Some(self.output.output_path.clone());
             self.output.elapsed_ms = origin.elapsed().as_millis() as u64;
-            if let Err(error) = attach_recording(
+            let activity = attach_recording(
+                &state.combat_watch,
                 Path::new(&self.output.output_path),
                 origin,
                 state.cutoff.clone(),
-            ) {
+            )
+            .unwrap_or_else(|error| {
                 tracing::warn!(%error, "Could not attach the combat watcher");
-            }
+                None
+            });
             tracing::info!(
                 startup_ms = self.requested_at.elapsed().as_millis(),
                 "Recording started"
             );
-            started
-                .send(Ok(self.output.clone()))
-                .map_err(|_| CANCELLED.to_owned())?;
+            state.media_started(origin, &self.output, activity);
+            if started.send(Ok(self.output.clone())).is_err() {
+                tracing::debug!("Recording start caller disconnected");
+            }
         } else if let (Some(start), Some((last, previous))) =
             (state.started_at, self.durations.split_last_mut())
         {
@@ -183,7 +211,7 @@ impl Session {
         recorder: R,
         request: Request<R::Selection>,
         file_tool: &Path,
-    ) -> Result<storage::PublishedRecording, RecordingSaveError> {
+    ) -> Result<SavedVideo, RecordingSaveError> {
         let ready = recorder.prepare(&request, &self.stop).map_err(|error| RecordingSaveError::Video(match error {
             StartError::ActionRequired if request.unattended => "Automatic recording needs access. Choose the source again in Settings before the next encounter.".into(),
             StartError::ActionRequired => "Choose the recording source again in Settings or renew capture access.".into(),
@@ -238,17 +266,11 @@ impl Session {
         mut plan: R::Plan,
         file_tool: &Path,
         identity: storage::RecordingFileIdentity,
-    ) -> Result<storage::PublishedRecording, RecordingSaveError> {
+    ) -> Result<SavedVideo, RecordingSaveError> {
         self.workspace = segments::create_segment_workspace(&self.output.output_path)
             .map_err(RecordingSaveError::Video)?;
         // Keep the plan's verified executable handle alive through recovery and publication.
         let capture = recorder.record(&mut plan, self);
-        let cutoff = {
-            let mut gate = self.state.blocking_write();
-            gate.is_stopping = true;
-            gate.stop_requested_at()
-        };
-        let output = &self.output.output_path;
         if self.paths.is_empty() && self.started.is_some() {
             // A failed attempt can contain data even when no segment was confirmed.
             if let Err(error) = std::fs::remove_dir(&self.workspace) {
@@ -259,7 +281,19 @@ impl Session {
             ));
         }
         let finalizing = Instant::now();
-        let metadata = finish_combat_watch_recording(Path::new(output));
+        let output = Path::new(&self.output.output_path);
+        let (cutoff, snapshot) = {
+            let mut gate = self.state.blocking_write();
+            // An interrupted writer has no Stop cutoff. Freeze its metadata before
+            // a live boundary can queue the next session and reset the roster.
+            let snapshot = detach_combat_watch_recording(&gate.combat_watch, output);
+            gate.is_stopping = true;
+            gate.capture_ended();
+            (gate.stop_requested_at(), snapshot)
+        };
+        #[cfg(test)]
+        recorder.before_save(output);
+        let metadata = snapshot.and_then(|snapshot| persist_final_metadata(output, snapshot));
         if self.paths.is_empty() {
             // Separate raw tracks are recovery material, not a publishable recording.
             let reason = capture
@@ -273,7 +307,7 @@ impl Session {
             &self.workspace,
             &self.paths,
             &self.durations,
-            Path::new(output),
+            output,
             Some(identity),
             self.retain_parts || capture.is_err(),
         );
@@ -287,19 +321,71 @@ impl Session {
             "Recording publication"
         );
         let publication = publication.map_err(RecordingSaveError::Video)?;
+        let incomplete_video = capture.is_err() || !publication.is_complete();
         if let Err(reason) = capture {
             tracing::warn!(%reason, "Recording interrupted; retained original segments");
-            return Err(RecordingSaveError::Partial);
         }
-        let segments::Publication::Complete(mut recording) = publication else {
-            return Err(RecordingSaveError::Partial);
+        let mut publication = match publication {
+            segments::Publication::Complete(video)
+            | segments::Publication::Partial(Some(video)) => video,
+            _ => {
+                return Err(RecordingSaveError::Video(
+                    "Missing library publication".into(),
+                ))
+            }
         };
-        metadata.map_err(RecordingSaveError::Metadata)?;
-        recording.rename_if_named(super::library_timestamp);
-        Ok(recording)
+        let metadata = if incomplete_video {
+            metadata
+        } else {
+            metadata.and_then(|()| publication.rename_if_named(super::library_timestamp))
+        };
+        Ok(SavedVideo {
+            publication,
+            flags: EntryWarnings {
+                incomplete_video,
+                missing_combat_metadata: metadata.is_err(),
+            },
+            metadata_error: metadata.err(),
+        })
     }
 }
 
+pub(super) struct Admission {
+    pub session_id: Option<String>,
+    stop: Stop,
+    cleanup: Option<watch::Receiver<bool>>,
+    completion: watch::Sender<Option<Result<(), RecordingSaveError>>>,
+}
+
+impl Admission {
+    pub(super) fn reserve(gate: &mut RecordingState, session_id: Option<String>) -> Self {
+        let (stop_tx, stop) = mpsc::channel(1);
+        let (completion, completion_rx) = watch::channel(None);
+        gate.session_id = session_id.clone();
+        gate.stop_tx = Some(stop_tx);
+        gate.completion = Some(completion_rx);
+        Self {
+            session_id,
+            stop,
+            completion,
+            cleanup: gate.diagnostics.preempt(),
+        }
+    }
+
+    pub(super) async fn reject(self, state: &SharedRecordingState, error: String) -> StartResult {
+        let mut gate = state.write().await;
+        gate.session_finished(
+            &self.completion.subscribe(),
+            None,
+            &Err(RecordingSaveError::Video(error.clone())),
+            false,
+        );
+        self.completion.send_replace(Some(Ok(())));
+        Err(error)
+    }
+}
+
+#[cfg(test)]
 async fn start<R: Recorder>(
     state: SharedRecordingState,
     request: Request<R::Selection>,
@@ -307,17 +393,29 @@ async fn start<R: Recorder>(
     file_tool: PathBuf,
     emit: impl Fn(Event) + Send + 'static,
 ) -> StartResult {
-    let (stop_tx, stop) = mpsc::channel(1);
-    let (completion, completion_rx) = watch::channel(None);
-    let (started, result) = oneshot::channel();
-    let cleanup = {
+    let admission = {
         let mut gate = state.write().await;
         super::ensure_recording_can_start(&gate)?;
-        gate.session_id = request.session_id.clone();
-        gate.stop_tx = Some(stop_tx);
-        gate.completion = Some(completion_rx);
-        gate.diagnostics.preempt()
+        Admission::reserve(&mut gate, request.session_id.clone())
     };
+    launch(state, admission, request, recorder, file_tool, emit).await
+}
+
+async fn launch<R: Recorder>(
+    state: SharedRecordingState,
+    admission: Admission,
+    request: Request<R::Selection>,
+    recorder: R,
+    file_tool: PathBuf,
+    emit: impl Fn(Event) + Send + 'static,
+) -> StartResult {
+    let Admission {
+        stop,
+        completion,
+        cleanup,
+        ..
+    } = admission;
+    let (started, result) = oneshot::channel();
     // Reserve the recording first, then release the lock while the isolated writer exits.
     if let Some(mut cleanup) = cleanup {
         if cleanup.wait_for(|done| *done).await.is_err() {
@@ -345,17 +443,26 @@ async fn start<R: Recorder>(
             writer_interrupted: Default::default(),
             visible_warning: None,
         };
-        let save = session.run(recorder, request, &file_tool).map(|recording| {
-            // React still controls automatic recording. Only the path crosses IPC.
-            (session.emit)(Event::Finalized(&recording.path().to_string_lossy()));
-        });
+        let (saved, save) = match session.run(recorder, request, &file_tool) {
+            Ok(saved) => {
+                let result = saved.result();
+                if result.is_ok() {
+                    (session.emit)(Event::Finalized(
+                        &saved.publication.path().to_string_lossy(),
+                    ));
+                }
+                (Some(saved), result)
+            }
+            Err(error) => (None, Err(error)),
+        };
         let mut gate = state.blocking_write();
         let was_recording = gate.is_recording;
-        *gate = super::RecordingState {
-            starts_blocked_for_quit: gate.starts_blocked_for_quit,
-            diagnostics: std::mem::take(&mut gate.diagnostics),
-            ..Default::default()
-        };
+        gate.session_finished(
+            &completion.subscribe(),
+            saved,
+            &save,
+            was_recording || !session.paths.is_empty(),
+        );
         if let Some(started) = session.started {
             let error = save
                 .as_ref()

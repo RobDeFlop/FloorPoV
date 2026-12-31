@@ -1,13 +1,15 @@
-use floorpov_combat_log::{extract_combat_trigger_event, extract_log_timestamp, LogTimestamp};
+use floorpov_combat_log::{
+    extract_combat_trigger_event, extract_log_timestamp, may_trigger_activity, LogTimestamp,
+};
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -17,7 +19,9 @@ use crate::recording::metadata::{
 };
 use crate::recording::{RecordingCutoff, SharedRecordingState};
 
-use super::metadata::{persist_recording_metadata_snapshot, RecordingMetadataAccumulator};
+use super::metadata::{
+    persist_recording_metadata_snapshot, BoundActivity, RecordingMetadataAccumulator,
+};
 use super::tail::{
     complete_log_end_offset, complete_log_end_offset_at, open_log_tail, read_complete_log_line,
     seek_log_tail,
@@ -35,7 +39,7 @@ struct WatchState {
 }
 
 #[derive(Default)]
-struct WatchLifecycle {
+pub(crate) struct WatchLifecycle {
     generation: u64,
     running: Option<WatchState>,
 }
@@ -47,7 +51,7 @@ impl WatchLifecycle {
     }
 }
 
-static WATCH_STATE: LazyLock<Mutex<WatchLifecycle>> = LazyLock::new(Mutex::default);
+pub(crate) type CombatWatch = Arc<Mutex<WatchLifecycle>>;
 
 struct PreparedWatch {
     logs_directory: PathBuf,
@@ -87,23 +91,65 @@ struct SeedStatus {
     message: String,
 }
 
-#[tauri::command]
-pub async fn start_combat_watch(app_handle: AppHandle, wow_folder: String) -> Result<(), String> {
-    let generation = WATCH_STATE
-        .lock()
-        .map_err(|error| error.to_string())?
-        .generation;
-    tokio::task::spawn_blocking(move || {
-        start_watch(
-            &WATCH_STATE,
-            generation,
-            || prepare_watch(&wow_folder),
-            |_| emit_combat_watch_status(&app_handle, "info", "Combatlog watcher active!", None),
-            |prepared| activate_watch(&app_handle, prepared),
-        )
+pub(crate) async fn configure(
+    watch: &CombatWatch,
+    app: AppHandle,
+    generation: u64,
+    folder: Option<String>,
+) -> Result<(), String> {
+    let state = app.state::<SharedRecordingState>().inner().clone();
+    let emitter = app.clone();
+    configure_with(
+        watch,
+        &state,
+        generation,
+        folder,
+        move || emit_combat_watch_status(&emitter, "info", "Combatlog watcher stopped", None),
+        move |prepared| activate_watch(&app, generation, prepared),
+    )
+    .await
+}
+
+async fn configure_with(
+    watch: &CombatWatch,
+    state: &SharedRecordingState,
+    generation: u64,
+    folder: Option<String>,
+    stopped: impl FnOnce() + Send + 'static,
+    activate: impl FnOnce(PreparedWatch) -> WatchState + Send + 'static,
+) -> Result<(), String> {
+    let watch = watch.clone();
+    let status = tokio::task::spawn_blocking(move || {
+        let token = {
+            let mut state = watch.lock().map_err(|error| error.to_string())?;
+            if let Some(previous) = state.stop() {
+                if let Some(handle) = previous.handle.as_ref() {
+                    handle.abort();
+                }
+                persist_watch_metadata_if_configured(&previous);
+                stopped();
+            }
+            state.generation
+        };
+        let Some(folder) = folder else {
+            return Ok(None);
+        };
+        if folder.is_empty() {
+            return Ok(Some("Auto recording: set WoW folder in Settings.".into()));
+        }
+        let started = start_watch(&watch, token, || prepare_watch(&folder), |_| {}, activate);
+        if started.is_err() && !validate_wow_folder(folder) {
+            return Ok(Some("Auto recording: WoW folder is invalid.".into()));
+        }
+        started?;
+        Ok::<_, String>(None)
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())??;
+    if let Some(message) = status {
+        state.write().await.watcher_unavailable(generation, message);
+    }
+    Ok(())
 }
 
 fn start_watch<T>(
@@ -219,7 +265,7 @@ fn probe_watch_tail(
     )
 }
 
-fn activate_watch(app_handle: &AppHandle, prepared: PreparedWatch) -> WatchState {
+fn activate_watch(app_handle: &AppHandle, generation: u64, prepared: PreparedWatch) -> WatchState {
     let PreparedWatch {
         logs_directory,
         log_path,
@@ -236,7 +282,8 @@ fn activate_watch(app_handle: &AppHandle, prepared: PreparedWatch) -> WatchState
     let metadata_accumulator_clone = Arc::clone(&metadata_accumulator);
     let handle = tokio::spawn(async move {
         if let Err(error) = watch_combat_log(
-            app_handle_clone,
+            &app_handle_clone,
+            generation,
             logs_directory,
             log_path_clone,
             initial_offset,
@@ -246,6 +293,11 @@ fn activate_watch(app_handle: &AppHandle, prepared: PreparedWatch) -> WatchState
         .await
         {
             tracing::error!("Combat log watcher stopped: {error}");
+            app_handle_clone
+                .state::<SharedRecordingState>()
+                .write()
+                .await
+                .watcher_failed(generation);
         }
     });
 
@@ -268,69 +320,37 @@ fn activate_watch(app_handle: &AppHandle, prepared: PreparedWatch) -> WatchState
     }
 }
 
-#[tauri::command]
-pub async fn stop_combat_watch(app_handle: AppHandle) -> Result<(), String> {
-    let mut state = WATCH_STATE.lock().map_err(|error| error.to_string())?;
-
-    if let Some(watch_state) = state.stop() {
-        if let Some(handle) = watch_state.handle.as_ref() {
-            handle.abort();
-        }
-
-        persist_watch_metadata_if_configured(&watch_state);
-    }
-
-    emit_combat_watch_status(&app_handle, "info", "Combatlog watcher stopped", None);
-
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn set_combat_watch_recording_output(
-    recording_output_path: String,
-    recording_state: tauri::State<'_, SharedRecordingState>,
-) -> Result<(), String> {
-    // Keep finalization from passing between the active-path check and attachment.
-    let recording = recording_state.read().await;
-    if recording.is_stopping
-        || recording.current_output_path.as_deref() != Some(recording_output_path.as_str())
-    {
-        return Ok(());
-    }
-
-    if let Some(origin) = recording.started_at {
-        attach_recording(
-            Path::new(&recording_output_path),
-            origin,
-            recording.cutoff.clone(),
-        )?;
-    }
-    Ok(())
-}
-
 pub(crate) fn attach_recording(
+    watch: &CombatWatch,
     output: &Path,
     origin: Instant,
     cutoff: RecordingCutoff,
-) -> Result<(), String> {
-    let mut state = WATCH_STATE.lock().map_err(|error| error.to_string())?;
+) -> Result<Option<BoundActivity>, String> {
+    let mut state = watch.lock().map_err(|error| error.to_string())?;
     let Some(watch_state) = state.running.as_mut() else {
-        return Ok(());
+        return Ok(None);
     };
-    if watch_state.recording_output_path.as_deref() != Some(output) {
-        begin_watch_recording_session(watch_state, output.to_path_buf(), origin, cutoff);
+    if watch_state.recording_output_path.as_deref() == Some(output) {
+        return Ok(None);
     }
-    Ok(())
+    begin_watch_recording_session(watch_state, output.to_path_buf(), origin, cutoff)
 }
 
-pub(crate) fn finish_combat_watch_recording(output_path: &Path) -> Result<(), String> {
-    let snapshot = {
-        let mut state = WATCH_STATE.lock().map_err(|error| error.to_string())?;
-        let Some(watch_state) = state.running.as_mut() else {
-            return Ok(());
-        };
-        take_watch_recording_snapshot(watch_state, output_path)?
+pub(crate) fn detach_combat_watch_recording(
+    watch: &CombatWatch,
+    output_path: &Path,
+) -> Result<Option<RecordingMetadataSnapshot>, String> {
+    let mut state = watch.lock().map_err(|error| error.to_string())?;
+    let Some(watch_state) = state.running.as_mut() else {
+        return Ok(None);
     };
+    take_watch_recording_snapshot(watch_state, output_path)
+}
+
+pub(crate) fn persist_final_metadata(
+    output_path: &Path,
+    snapshot: Option<RecordingMetadataSnapshot>,
+) -> Result<(), String> {
     if let Some(snapshot) = snapshot {
         retry_final_metadata_write(|| {
             write_recording_metadata_snapshot(output_path, snapshot.clone())
@@ -350,9 +370,8 @@ fn take_watch_recording_snapshot(
         .metadata_accumulator
         .lock()
         .map_err(|error| error.to_string())?;
-    accumulator.finish_recording_session();
     watch_state.recording_output_path = None;
-    Ok(Some(accumulator.snapshot()))
+    Ok(Some(accumulator.take_final_snapshot()))
 }
 
 fn retry_final_metadata_write(mut write: impl FnMut() -> Result<(), String>) -> Result<(), String> {
@@ -371,22 +390,17 @@ fn begin_watch_recording_session(
     output_path: PathBuf,
     origin: Instant,
     cutoff: RecordingCutoff,
-) {
+) -> Result<Option<BoundActivity>, String> {
     watch_state.recording_output_path = Some(output_path);
     let elapsed_seconds =
         watch_state.start_time.elapsed().as_secs_f64() - origin.elapsed().as_secs_f64();
 
-    match watch_state.metadata_accumulator.lock() {
-        Ok(mut metadata_accumulator) => {
-            metadata_accumulator.begin_media_session(elapsed_seconds, cutoff)
-        }
-        Err(error) => {
-            tracing::warn!(
-                metadata_error = %error,
-                "Failed to lock metadata accumulator while starting recording session"
-            );
-        }
-    }
+    let mut accumulator = watch_state
+        .metadata_accumulator
+        .lock()
+        .map_err(|error| error.to_string())?;
+    accumulator.begin_media_session(elapsed_seconds, cutoff);
+    Ok(accumulator.current_activity())
 }
 
 fn seed_metadata_context_from_log_tail(
@@ -536,7 +550,8 @@ fn wow_folder_is_valid(path: &Path) -> bool {
 }
 
 async fn watch_combat_log(
-    app_handle: AppHandle,
+    app_handle: &AppHandle,
+    generation: u64,
     logs_directory: PathBuf,
     initial_log_path: Option<PathBuf>,
     initial_offset: WatchLogOffset,
@@ -557,6 +572,16 @@ async fn watch_combat_log(
         .watch(&logs_directory, RecursiveMode::NonRecursive)
         .map_err(|error| error.to_string())?;
 
+    let status = if initial_log_path.is_some() {
+        "Combatlog watcher active!"
+    } else {
+        "Combatlog watcher waiting for WoWCombatLog*.txt"
+    };
+    app_handle
+        .state::<SharedRecordingState>()
+        .write()
+        .await
+        .watcher_status(generation, Some(status.into()));
     let mut current_log_path = initial_log_path;
     let mut file_offset = initial_offset;
     let mut retired_log_paths = HashSet::new();
@@ -566,24 +591,28 @@ async fn watch_combat_log(
             find_latest_combat_log_excluding(&logs_directory, &retired_log_paths)?
         {
             apply_latest_combat_log_path(
-                &app_handle,
+                (app_handle, generation),
                 &mut current_log_path,
                 &mut file_offset,
                 &mut retired_log_paths,
                 latest_log_path,
                 start_time,
                 &metadata_accumulator,
-            )?;
+            )
+            .await?;
         }
 
         if let Some(log_path) = current_log_path.as_ref() {
             if let Err(error) = read_and_emit_new_events(
-                &app_handle,
+                app_handle,
+                generation,
                 log_path,
                 &mut file_offset,
                 start_time,
                 &metadata_accumulator,
-            ) {
+            )
+            .await
+            {
                 tracing::warn!("Failed to parse combat log update: {error}");
             }
         }
@@ -599,8 +628,8 @@ async fn watch_combat_log(
     }
 }
 
-fn apply_latest_combat_log_path(
-    app_handle: &AppHandle,
+async fn apply_latest_combat_log_path(
+    (app_handle, generation): (&AppHandle, u64),
     current_log_path: &mut Option<PathBuf>,
     file_offset: &mut WatchLogOffset,
     retired_log_paths: &mut HashSet<PathBuf>,
@@ -619,11 +648,14 @@ fn apply_latest_combat_log_path(
     if let Some(old_log_path) = current_log_path.take() {
         if let Err(error) = read_and_emit_new_events(
             app_handle,
+            generation,
             &old_log_path,
             file_offset,
             start_time,
             metadata_accumulator,
-        ) {
+        )
+        .await
+        {
             tracing::warn!(
                 old_log = %old_log_path.display(),
                 "Failed to drain combat log before switching files: {error}"
@@ -631,16 +663,11 @@ fn apply_latest_combat_log_path(
         }
 
         retired_log_paths.insert(old_log_path);
-        let abandoned_end = {
-            let mut accumulator = metadata_accumulator
-                .lock()
-                .map_err(|error| error.to_string())?;
-            accumulator.take_abandoned_auto_session_end_trigger()
-        };
-        if let Some(trigger_event) = abandoned_end {
+        let state = app_handle.state::<SharedRecordingState>();
+        for trigger_event in retire_log(&state, generation, metadata_accumulator).await? {
             tracing::info!(
                 mode = %trigger_event.mode,
-                "Combat log rotated while an auto session was still active; emitting end trigger"
+                "Combat log rotated with an open activity; emitting end trigger"
             );
             emit_combat_trigger_event(app_handle, &trigger_event);
         }
@@ -648,8 +675,30 @@ fn apply_latest_combat_log_path(
 
     *current_log_path = Some(latest_log_path);
     *file_offset = WatchLogOffset::default();
+    app_handle
+        .state::<SharedRecordingState>()
+        .write()
+        .await
+        .watcher_status(generation, Some("Combatlog watcher active!".into()));
     emit_combat_watch_status(app_handle, "info", "Combatlog watcher active!", None);
     Ok(())
+}
+
+async fn retire_log(
+    state: &SharedRecordingState,
+    generation: u64,
+    metadata: &Mutex<RecordingMetadataAccumulator>,
+) -> Result<Vec<CombatTriggerEvent>, String> {
+    // Completion must not admit a queued activity between detecting its abandonment
+    // and applying the end. A log can contain both a key and a match without ends.
+    let mut gate = state.write().await;
+    let mut accumulator = metadata.lock().map_err(|error| error.to_string())?;
+    let mut ends = Vec::new();
+    while let Some(end) = accumulator.take_abandoned_auto_session_end_trigger() {
+        gate.combat_trigger(generation, &end);
+        ends.push(end);
+    }
+    Ok(ends)
 }
 
 fn is_relevant_notification(event: &Event) -> bool {
@@ -666,8 +715,9 @@ fn is_relevant_notification(event: &Event) -> bool {
     })
 }
 
-fn read_and_emit_new_events(
+async fn read_and_emit_new_events(
     app_handle: &AppHandle,
+    generation: u64,
     log_path: &Path,
     file_offset: &mut WatchLogOffset,
     start_time: Instant,
@@ -677,15 +727,19 @@ fn read_and_emit_new_events(
         .open(log_path)
         .map_err(|error| error.to_string())?;
     let mut buffer = Vec::new();
+    let state = app_handle.state::<SharedRecordingState>();
 
     while let Some(line) = read_complete_log_line(&mut reader, &mut buffer, &mut file_offset.bytes)
         .map_err(|error| error.to_string())?
     {
-        let (trigger, event) = consume_live_line(
+        let (trigger, event) = apply_live_line(
+            &state,
+            generation,
             metadata_accumulator,
             line,
             start_time.elapsed().as_secs_f64(),
-        )?;
+        )
+        .await?;
         if let Some(trigger) = trigger {
             emit_combat_trigger_event(app_handle, &trigger);
         }
@@ -695,6 +749,28 @@ fn read_and_emit_new_events(
     }
 
     Ok(())
+}
+
+pub(crate) async fn apply_live_line(
+    state: &SharedRecordingState,
+    generation: u64,
+    metadata: &Mutex<RecordingMetadataAccumulator>,
+    line: &str,
+    elapsed_seconds: f64,
+) -> Result<(Option<CombatTriggerEvent>, Option<CombatEvent>), String> {
+    if !may_trigger_activity(line) {
+        let result = consume_live_line(metadata, line, elapsed_seconds)?;
+        debug_assert!(result.0.is_none());
+        return Ok(result);
+    }
+    // As at rotation, lock the gate before the accumulator. Stop and completion
+    // must see the context change and its policy input together.
+    let mut gate = state.write().await;
+    let (trigger, event) = consume_live_line(metadata, line, elapsed_seconds)?;
+    if let Some(trigger) = &trigger {
+        gate.combat_trigger(generation, trigger);
+    }
+    Ok((trigger, event))
 }
 
 pub(super) fn consume_live_line(
@@ -727,6 +803,60 @@ pub(super) fn consume_live_line(
         None
     };
     Ok((trigger, event))
+}
+
+#[cfg(test)]
+pub(crate) async fn configure_without_events(
+    watch: &CombatWatch,
+    state: &SharedRecordingState,
+    generation: u64,
+    folder: Option<String>,
+) -> Result<bool, String> {
+    configure_with(
+        watch,
+        state,
+        generation,
+        folder,
+        || {},
+        |prepared| WatchState {
+            handle: None,
+            start_time: prepared.start_time,
+            recording_output_path: None,
+            metadata_accumulator: prepared.metadata_accumulator,
+        },
+    )
+    .await?;
+    let active = watch.lock().unwrap().running.is_some();
+    Ok(active)
+}
+
+#[cfg(test)]
+pub(crate) async fn synthetic_rotation(
+    state: &SharedRecordingState,
+    watch: &CombatWatch,
+    generation: u64,
+) -> Vec<CombatTriggerEvent> {
+    let metadata = watch
+        .lock()
+        .unwrap()
+        .running
+        .as_ref()
+        .unwrap()
+        .metadata_accumulator
+        .clone();
+    retire_log(state, generation, &metadata).await.unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn synthetic_metadata(watch: &CombatWatch) -> Arc<Mutex<RecordingMetadataAccumulator>> {
+    let mut lifecycle = watch.lock().unwrap();
+    let state = lifecycle.running.get_or_insert_with(|| WatchState {
+        handle: None,
+        start_time: Instant::now(),
+        recording_output_path: None,
+        metadata_accumulator: Default::default(),
+    });
+    state.metadata_accumulator.clone()
 }
 
 #[cfg(test)]

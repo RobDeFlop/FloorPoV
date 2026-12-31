@@ -75,7 +75,7 @@ impl PublicationProof {
         let opened = if self.can_discard {
             quota::open_owned_recording(path, options)?
         } else {
-            file::open_regular_recording(path, options)?
+            file::open_library_recording(path, options)?
         };
         let (video, _) =
             opened.ok_or_else(|| io::Error::other("Unverified published recording"))?;
@@ -91,9 +91,7 @@ pub fn publish_recording(
 ) -> Result<PublishedRecording, String> {
     #[cfg(windows)]
     let proof = PublicationProof::capture(source);
-    let released = file::discard_empty_recording(destination, reservation)
-        .map_err(|error| error.to_string())?;
-    file::publish_new(source, destination)
+    let released = file::replace_reservation(source, destination, reservation)
         .map_err(|error| format!("Could not publish recording: {error}"))?;
     #[cfg(not(windows))]
     tracing::warn!(
@@ -127,16 +125,25 @@ impl PublishedRecording {
         &self.path
     }
 
-    pub fn rename_if_named(&mut self, fallback_timestamp: impl FnOnce() -> String) {
-        let (path, metadata_ok) = metadata::rename_for_library(&self.path, fallback_timestamp);
+    /// A naming failure alone revokes discard. Report loss only if the video moved
+    /// without its sidecar, keeping the publication bound to the new video path.
+    pub fn rename_if_named(
+        &mut self,
+        fallback_timestamp: impl FnOnce() -> String,
+    ) -> Result<(), String> {
+        let (path, naming) = metadata::rename_for_library(&self.path, fallback_timestamp);
         self.path = path;
-        if !metadata_ok {
+        if !matches!(naming, metadata::Naming::Complete) {
             tracing::warn!(path = %self.path.display(), "Disabled discard after library naming error");
             #[cfg(windows)]
             if let Some(proof) = &mut self.proof {
                 proof.can_discard = false;
             }
         }
+        if matches!(naming, metadata::Naming::SidecarLost) {
+            return Err("Could not move combat metadata with the recording.".into());
+        }
+        Ok(())
     }
 
     /// Only for a confirmed loss. Move the publication to a blocking worker first;
@@ -159,14 +166,10 @@ impl PublishedRecording {
         let expected = VideoVersion::digest(&proof.pin)?;
         // Keep the ID live while Windows finalizes the writer's modification time.
         // The bridge shares writes, so identity alone cannot verify this handoff.
-        let _bridge = proof.verify_path(&self.path)?;
-        let identity = proof.identity;
+        let bridge = proof.verify_path(&self.path)?;
         drop(proof);
         after_release();
-        let (video, published) = file::open_recording_source(&self.path)?;
-        if published != identity {
-            return Err(io::Error::other("Published recording was replaced"));
-        }
+        let video = file::pin_recording_source(&bridge, &self.path)?;
         VideoVersion::verify(&video, expected)
     }
 

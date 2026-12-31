@@ -15,7 +15,7 @@ an entry and link the replacement.
 | D-03 | Keep source segments after partial recovery or a failed publish. This uses additional space so the remaining footage is available for recovery. | [publish_segments](../../src-tauri/src/recording/segments.rs), [#64](https://github.com/RobDeFlop/FloorPoV/pull/64) |
 | D-04 | Run the Warcraft Logs parser in a restricted Node process. The app must ship a compatible runtime rather than rely on the user's PATH. | [Parser boundary](10-warcraft-logs.md), [#63](https://github.com/RobDeFlop/FloorPoV/pull/63) |
 | D-05 | Explicit live stop attempts a final drain instead of cancelling the current upload. The reply confirms stop, not successful delivery. | [Live report](10-warcraft-logs.md), [#65](https://github.com/RobDeFlop/FloorPoV/pull/65) |
-| D-06 | Preserve manual recordings during normal automatic triggers. A raid repull during grace continues one video; a new key splits an automatic session. | [Policy tests](../../src/utils/auto-record-policy.test.ts) |
+| D-06 | Preserve manual recordings during normal automatic triggers. A raid repull during grace continues one video; a new key splits an automatic session. | [Policy tests](../../crates/floorpov-recording/tests/decisions.rs) |
 | D-07 | Require reselection for stale windows. Never capture the desktop as a substitute. This resolves Q-02. | [Video capture](04-video.md), [#69](https://github.com/RobDeFlop/FloorPoV/pull/69) |
 | D-08 | Reserve successful finalization for complete saves. A playable partial MP4 must not trigger automatic deletion. | [Session](03-recording.md) |
 | D-09 | Test GPU capture on an owned synthetic window, not the selected source. Real recording preempts the test. A pass describes the fixture, not the user’s window, audio devices or gameplay. [Failed file deletion](09-storage.md) delays test results and retries, not recording. | [Approved scope](../design/specs/gpu-capture-diagnostics.md), [isolation and arbitration](03-recording.md), [checks](04-video.md) |
@@ -28,7 +28,9 @@ an entry and link the replacement.
 ## Target decisions
 
 [ADR 0001](../adr/0001-recording-workspace.md) records the owner's acceptance of T-01 through
-T-13. T-07 through T-10, T-12 and T-13 are implemented. T-06 has a standalone implementation.
+T-13. The [native controller](07-auto-recording.md) implements T-01, T-02 and T-04 through T-06.
+T-03 has [native persistence and IPC](09-storage.md#save-warnings), not the warning visuals.
+T-07 through T-13 are implemented.
 For T-10, `floorpov-capture` owns [Windows targets and adapter checks](04-video.md#resolving-a-target),
 [encoder selection, probes and segment commands](04-video.md#encoder-and-timing),
 [writer selection and fallback](../../crates/floorpov-capture/src/recorder.rs),
@@ -41,9 +43,7 @@ The desktop coordinates [test admission and preemption](03-recording.md#recordin
 For T-11, `floorpov-storage` owns [sidecars and naming](09-storage.md#metadata-updates),
 [discovery and explicit deletion](09-storage.md#library-operations),
 [reservations, ownership and quota cleanup](09-storage.md#reserving-space) and the
-[exact-file guard](09-storage.md#short-pull-discard). The running app does not yet connect
-that guard to T-06.
-The other IDs remain targets for the running app.
+[exact-file guard](09-storage.md#short-pull-discard). The controller connects the guard to T-06.
 Keep the IDs and add implementation evidence as changes land. See the
 [target architecture](13-target-architecture.md) for how the decisions fit together.
 
@@ -88,8 +88,9 @@ The [save-error revision](../adr/0001-recording-workspace.md#follow-up-keep-reco
 replaces the pause and confirmation rules in T-02 through T-05. See the
 [reporting rules](13-target-architecture.md#after-a-save-error). The T-06
 [policy](../../crates/floorpov-recording/src/lib.rs) and [sequence tests](../../crates/floorpov-recording/tests/decisions.rs)
-cover these decisions with simulated native results. React still controls automatic recording.
-The tests do not establish renderer independence or warning persistence.
+cover these decisions with simulated native results. [Desktop adapter tests](../../src-tauri/src/recording/controller/tests.rs)
+exercise listener loss, publication, restart and replacement with synthetic inputs. They do
+not establish Windows renderer or hardware behavior.
 
 For T-06 and T-11, the owner confirmed the [short-pull deletion rule](13-target-architecture.md#short-raid-recordings).
 Keep the existing filenames. If storage cannot verify the saved file, keep it without

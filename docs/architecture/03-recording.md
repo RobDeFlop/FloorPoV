@@ -5,18 +5,23 @@ file, and the session stops. Only a successful save produces a finalized path.
 
 ## Start
 
-[RecordingContext](../../src/contexts/RecordingContext.tsx) builds a command snapshot from
-the current settings. It sends a bitrate in bits per second and converts the storage limit
-to bytes. [start_recording](../../src-tauri/src/recording/mod.rs) delegates to the
-[Windows recorder](../../src-tauri/src/recording/session/windows.rs). The session claims
-the start gate and installs stop and completion channels before probing. Another start
-cannot enter during preparation, capture or publication. Stop can cancel a pending start.
+[RecordingContext](../../src/contexts/RecordingContext.tsx) sends `start_recording` with a
+fresh `sessionId` and the displayed [settings revision](02-desktop.md#three-different-settings-states).
+Under the gate Rust rejects a stale revision rather than capturing a different source.
+Legacy callers can still supply all capture options. The
+[native controller](../../src-tauri/src/recording/controller.rs) supplies the applied settings
+otherwise. Both manual and automatic starts claim the same gate. `Admission::reserve`
+installs the stop and completion channels before watcher preparation or GPU test preemption.
+A detached native task owns the startup receiver. Losing a command reply or a webview
+does not cancel capture. After 15 seconds without a reply, the webview releases its command
+guard and checks the native snapshot. It never treats a timeout as an idle transition or
+replays Start. Another start cannot enter during preparation, capture or save.
 
 The worker checks the source, encoder and requested audio, then reserves the output and
 applies [retention](09-storage.md). Video progress and the requested audio handoff must
 succeed before the command returns `output_path`, `width`, `height` and `elapsed_ms`.
 The media clock excludes probing. Rust attaches an available [combat log watch](06-combat-log.md)
-at the media origin. The frontend can also bind the watch after startup.
+at the media origin.
 
 The [desktop adapter](../../src-tauri/src/recording/session/windows.rs) passes the selected
 source and audio scope to [capture](../../crates/floorpov-capture/src/recorder.rs). Capture
@@ -28,36 +33,17 @@ The session rejects late media under the stop lock. After confirmation and any r
 reply, the [desktop](../../src-tauri/src/recording/session/windows.rs) emits one effective
 `recording-warning`: a minimized message on
 black, then the fallback again on restore. Without a fallback, visible media emits
-`recording-warning-cleared`. The status expires on a failed start, successful cancellation,
-Stop or the next start. While cancellation is pending, the webview keeps accepting
-status for that session. If Stop fails, the live recording retains its latest warning,
-including when combat watch setup failed. See the [regression tests](../../src/contexts/RecordingContext.test.ts)
-and [player notice priority](08-playback.md).
+`recording-warning-cleared`. The status expires on Stop, cancellation or a new session.
+See [player notice priority](08-playback.md) and the [player tests](../../src/components/playback/VideoPlayer.test.ts).
 
-The webview supplies a fresh `sessionId` with each `start_recording`. For callers that
-supply it, Rust emits [recording-session](../../src-tauri/src/recording/session/events.rs)
-first, with `sessionId`, `kind` and a `message` for payload-bearing events. The original
-events and their payloads remain available. Once the webview receives scoped events, it
-ignores the unscoped status, save and finalization copies. A legacy stop can prompt a
-native completion check but cannot end the scoped session. After a Stop timeout or
-recovery by native idle, the same restriction applies even if no scoped event arrived:
-a late untagged stop, finalization, player status or status clear could belong to the
-previous pull. Only a scoped finalization can then authorize deletion. Until scoped
-events arrive, legacy save warnings still reach the separate idle notice. Storage
-cleanup still uses `storage-cleanup`.
-
-[RecordingContext](../../src/contexts/RecordingContext.tsx) accepts `warning`, `clearWarning`,
-`finalized` and `stopped` only for the current attempt. A stale finalization cannot authorize
-short-pull deletion. `saveWarning` can arrive after `stopped`, even across an automatic
-restart. It stays separate from live status and appears when idle, below `lastError` in
-priority. A new independent start clears it. See the [restart and cancellation tests](../../src/contexts/RecordingContext.test.ts).
-
-The [standalone Rust policy](../../crates/floorpov-recording/src/lib.rs) differs from this
-webview behavior. `Completed` means the native result is known and the recorder is free.
-The policy keeps partial-video, metadata and missing-video warnings by session in memory
-across starts. Reading warnings or dismissing missing-video failures cannot start or stop
-a recording. The [sequence tests](../../crates/floorpov-recording/tests/decisions.rs) do not
-exercise desktop integration, display or [persistence](13-target-architecture.md#after-a-save-error).
+The controller publishes `recording-snapshot` with process-local recording and settings revisions, session ID,
+phase, origin, mode, media dimensions, path and elapsed time, pending mode, grace remaining,
+watcher status, startup error and live warning. The webview subscribes before reading
+`get_recording_snapshot`, ignores old revisions and reconciles missed updates once a second.
+It never infers a save from a timeout. [Session-tagged and legacy events](../../src-tauri/src/recording/session/events.rs)
+remain for compatibility. Neither copy drives the controller. The library still refreshes on
+`recording-stopped`. [Save notices](09-storage.md#save-warnings) use a separate persistent revision
+so a content check cannot delay a session snapshot.
 
 ## Recording priority over a GPU test
 
@@ -93,67 +79,51 @@ known failure visible. A clear status alone never establishes a run outcome. See
 | `recording-stopped` | An active recording ended, even if saving failed. A rejected start need not emit this event. |
 | Completion watch | Native result used by [quit](02-desktop.md) to distinguish a save from a video or metadata error. |
 
-[RecordingState::take_stop_signal](../../src-tauri/src/recording/model.rs) sets the shared
+[RecordingState::take_stop_at](../../src-tauri/src/recording/model.rs) sets the shared
 cutoff and marks the session stopping under one lock, before delivering the signal. A Stop
 during [writer fallback](13-target-architecture.md#stop-during-a-writer-switch) cancels the
 replacement even if its probe returns a cached result. `Session::media_started` checks
 cancellation before opening audio and again under the lock before accepting media.
 
-When capture returns, the [session thread](../../src-tauri/src/recording/session/mod.rs)
-marks the session stopping even on failure. It flushes combat metadata under the original
-path before publishing usable segments. On combined success it attempts a
-[metadata-based rename](../../crates/floorpov-storage/src/metadata/naming.rs). Only then does
-`Session::run` return the final path with any [publication evidence](09-storage.md#short-pull-discard).
-The thread emits only the path and drops the evidence. No native controller requests discard yet.
-On failure it logs the error and tries to remove only an empty reservation with the expected identity. See the
-[event payloads](../../src-tauri/src/recording/session/events.rs).
+If a writer exits before media acceptance, [capture](../../crates/floorpov-capture/src/recorder.rs)
+can still return a flushed segment. The snapshot then reports `saving` without media, not
+a successful start. The [Sidebar](../../src/components/app/Sidebar.tsx) keeps the action
+disabled as **Stopping…** while [playback](08-playback.md) retains its timeline. A canceled
+start stays `cancelling` even if it saves footage. Without acceptance or footage, the worker
+rejects the start without a save attempt.
 
-[Partial recovery](09-storage.md) returns a save error even if the MP4 plays. Rust
-retains the original segments and warns the user. It does not emit `recording-finalized`,
-so automatic short-pull deletion cannot treat a partial save as complete.
+When capture ends with a save attempt, the [session thread](../../src-tauri/src/recording/session/mod.rs)
+detaches the [combat snapshot](06-combat-log.md) and marks capture ended under the same
+gate. An interruption does not create a Stop timestamp. After releasing the gate, the worker
+writes metadata under the original path before publishing usable segments. If both succeed,
+it attempts a [metadata-based rename](../../crates/floorpov-storage/src/metadata/naming.rs).
+If the video moves but the sidecar does not, completion reports a metadata failure and the
+warning follows the renamed video. Only a complete result emits `recording-finalized`.
+The worker passes the publication to `session_finished` under the gate. The original
+completion channel identifies the admission. A [short-pull discard](09-storage.md#short-pull-discard)
+requires a matching policy action and a complete save. The worker transfers a partial
+publication or a video with missing metadata to the [warning worker](09-storage.md#save-warnings)
+instead. Both flags can apply. It retains recovery segments after a partial or failed
+publication and removes only an empty reservation with the expected identity.
 
-The webview sends the start's `sessionId` on every `stop_recording` call. Rust stores
-it when [claiming the gate](../../src-tauri/src/recording/session/mod.rs). Under the same
+Stop and Cancel use the `sessionId` of the rendered controls. If a newer snapshot already
+identifies another session, the [handler](../../src/contexts/RecordingContext.tsx) returns
+without sending a command. Rust stores the start's `sessionId` when
+[claiming the gate](../../src-tauri/src/recording/session/mod.rs). Under the same
 lock, [request_stop](../../src-tauri/src/recording/mod.rs) ignores a mismatched ID before
 reading the path or taking the stop sender. Omitting the ID preserves the legacy command.
 See the [delayed Stop test](../../src-tauri/src/recording/session/tests.rs).
 
-The frontend starts waiting for both events before invoking stop. It races finalization
-against stop, then waits for stop. The command reply and event waits each have a
-15-second UI bound, not a cancellation of native work. An unconfirmed request leaves
-a live recording stoppable. After an acknowledged request with missing events, Rust
-may still reject a new start.
+The native controller accepts Stop under the same lock as media startup. A matching
+request moves `starting` to `cancelling` or `recording` to `saving`. These states keep
+controls and diagnostics busy until native completion. A failed or unanswered IPC request
+does not prove a stop. The webview can retry against the current session ID. An earlier
+reply cannot unlock a later recording. Only an attempted save can produce a missing-video
+notice. A failed Start reply alone cannot.
 
-After native acceptance, [RecordingContext](../../src/contexts/RecordingContext.tsx)
-checks [recording_session_pending](../../src-tauri/src/recording/mod.rs) every second
-even without a Stop request. A lost terminal event can otherwise leave capture active
-in the UI. The check defers to the explicit Stop wait. After a timeout, an accepted
-canceled start or a stop for failed combat watch setup, the UI keeps diagnostics busy
-while it checks for completion. Cancellation before sending `start_recording` needs no
-native Stop. Once sent, the webview signals immediately. If that canceled start is
-accepted and still current, it signals again without waiting for the earlier reply.
-Even a nonempty legacy path can describe the previous session. Failure of the second
-signal leaves the recording stoppable. A rejected start alone needs no stop event.
-
-Only a matching stop or a confirmed empty native completion slot ends that wait.
-Pending, failed and indeterminate reads retry. Replacement invalidates the old timer
-and replies. Idle never confirms a save or authorizes deletion. The same completion
-boundary protects the [combat watch](06-combat-log.md) during metadata finalization. See the
-[session regressions](../../src/contexts/RecordingContext.test.ts) and
-[report action locks](../../src/components/settings/Settings.test.ts).
-
-`stopAction` distinguishes startup cancellation from a manual Stop of a live recording.
-Cancellation during a pending start or watch binding, and Stop after a watch setup failure,
-block restart until native completion. The webview pauses window checks during normal
-capture but resumes them on startup cancellation, even before Stop replies. A rejected
-start clears the block. A failed Stop after acceptance restores live controls.
-The [Sidebar](../../src/components/app/Sidebar.tsx)
-does not use the wider `isFinalizing` diagnostics lock: a normal acknowledged Stop with
-missing events still permits a manual or [queued](07-auto-recording.md) start attempt.
-
-For regression coverage see the quit, reservation and manual marker tests in
-[recording/tests.rs](../../src-tauri/src/recording/tests.rs) and the publish failure cases in
-[segments.rs](../../src-tauri/src/recording/segments.rs).
+See the [desktop sequence tests](../../src-tauri/src/recording/controller/tests.rs),
+[session regressions](../../src/contexts/RecordingContext.test.ts), [report action locks](../../src/components/settings/Settings.test.ts)
+and [reservation and marker tests](../../src-tauri/src/recording/tests.rs).
 
 ### Diagnosing a visible clocked Stop
 

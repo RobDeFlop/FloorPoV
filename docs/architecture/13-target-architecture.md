@@ -1,17 +1,15 @@
 # 13. Target architecture
 
-**The workspace rules and combat log boundary apply today. Native automatic control remains a target.**
+**The native controller and workspace rules apply today. Save warning visuals remain a target.**
 [T-01 through T-13](12-decisions.md#target-decisions)
 record the owner's decisions. The [system map](01-system.md) describes the running app.
 The [migration plan](14-migration-plan.md) proposes how to get from one to the other.
 
 ## Recording control
 
-Today [RecordingContext](../../src/contexts/RecordingContext.tsx) listens for triggers, manages
-timers and issues commands. [Rust](../../src-tauri/src/recording/session/mod.rs) admits one
-recording at a time and reports the save result. The target moves automatic decisions into Rust
-as well. With auto-recording enabled, the next eligible pull must start,
-stop and save even if the webview reloads or crashes.
+The [controller](../../src-tauri/src/recording/controller.rs) feeds native inputs to
+[RecordingPolicy](../../crates/floorpov-recording/src/lib.rs) and admits one session under
+the recording gate. The [webview](../../src/contexts/RecordingContext.tsx) displays snapshots.
 
 React sends user commands and displays native state. Losing the renderer is neither Stop nor Quit.
 The native app must still be running. This does not require a Windows service or promise recovery
@@ -25,7 +23,7 @@ after a native process crash.
    The policy remembers the eligible start. A UI timeout cannot release the recorder.
 3. Once A finishes saving, whether it succeeds or fails, start B once if the recorder is
    available and B is still eligible. Do not ask whether to join B. If B has ended, the user
-   disabled auto-recording or the app is quitting, do not start B.
+   disabled auto-recording, the watch source changed or the app is quitting, do not start B.
 4. Record the rest of B as an automatic Mythic+ recording. Stop five seconds after its
    matching end unless the user stops earlier. Without a new eligible start, stay idle.
 
@@ -71,7 +69,7 @@ reason without notifying the user. This does not suppress [save warnings](#after
 ### Stop during a writer switch
 
 Only the native recording controller puts the session into the stopping phase.
-[RecordingState::take_stop_signal](../../src-tauri/src/recording/model.rs) accepts Stop.
+[RecordingState::take_stop_at](../../src-tauri/src/recording/model.rs) accepts Stop.
 [Session::capture_and_publish](../../src-tauri/src/recording/session/mod.rs) also marks
 capture as over when the recorder returns, without inventing a Stop time on failure.
 The [clocked writer](../../crates/floorpov-capture/src/recorder/clocked.rs) interrupts
@@ -89,9 +87,9 @@ The [virtual workspace](../../Cargo.toml) has six members sharing one [lockfile]
 The [desktop package](../../src-tauri/Cargo.toml) depends on
 [floorpov-capture](../../crates/floorpov-capture/Cargo.toml),
 [floorpov-combat-log](../../crates/floorpov-combat-log/Cargo.toml),
+[floorpov-recording](../../crates/floorpov-recording/Cargo.toml),
 [floorpov-storage](../../crates/floorpov-storage/Cargo.toml) and
 [floorpov-wcl](../../crates/floorpov-wcl/Cargo.toml).
-[floorpov-recording](../../crates/floorpov-recording/Cargo.toml) remains standalone.
 The tree below shows the target layout.
 
 ```text
@@ -111,7 +109,7 @@ src-tauri/
 
 | Target owner | Responsibility | Current code |
 | --- | --- | --- |
-| `floorpov-recording` | Recording state machine, automatic rules, deadlines, pending starts, save outcomes and short-pull decisions. No Tauri, FFmpeg or Windows dependencies. | [Standalone decisions](../../crates/floorpov-recording/src/lib.rs); running app: [policy](../../src/utils/auto-record-policy.ts), [recording context](../../src/contexts/RecordingContext.tsx) |
+| `floorpov-recording` | Recording state machine, automatic rules, deadlines, pending starts, save outcomes and short-pull decisions. No Tauri, FFmpeg or Windows dependencies. | [Standalone decisions](../../crates/floorpov-recording/src/lib.rs); running app: [controller](../../src-tauri/src/recording/controller.rs), [recording context](../../src/contexts/RecordingContext.tsx) |
 | `floorpov-combat-log` | Interpret complete lines, track activity context, classify events and calculate log-time differences. No file watcher or recording commands. | [Parser and activity context](../../crates/floorpov-combat-log/src/lib.rs), [clock](../../crates/floorpov-combat-log/src/clock.rs) |
 | `floorpov-wcl` | Authentication state, scan sessions, fight selection, API requests, file uploads, live reports and final drain. | [Authentication state](../../crates/floorpov-wcl/src/auth_service.rs), [scan sessions](../../crates/floorpov-wcl/src/scan.rs), [activity selection](../../crates/floorpov-wcl/src/selection.rs), [API client](../../crates/floorpov-wcl/src/client.rs), [payloads](../../crates/floorpov-wcl/src/payload.rs), [file uploads and segment delivery](../../crates/floorpov-wcl/src/upload.rs), [live reports and final drain](../../crates/floorpov-wcl/src/live.rs); desktop: [log I/O and worker dispatch](../../src-tauri/src/wcl_upload/core.rs), [saved login storage](../../src-tauri/src/wcl_upload/auth.rs) |
 | `floorpov-capture` | Window and display capture, FFmpeg, encoder probes, WASAPI, segments and GPU diagnostics. Audio and video share a media timeline and stop cutoff. | [Windows targets and Direct eligibility](../../crates/floorpov-capture/src/window_capture.rs), [encoders and segment commands](../../crates/floorpov-capture/src/ffmpeg.rs), [encoder probes and startup hints](../../crates/floorpov-capture/src/probe.rs), [single-segment execution](../../crates/floorpov-capture/src/segment_runner.rs), [WASAPI capture and the PCM queue](../../crates/floorpov-capture/src/audio_pipeline.rs), [MP4 probes and flags](../../crates/floorpov-capture/src/mp4.rs), [packet timing and verification](../../crates/floorpov-capture/src/packets.rs), [writer selection and fallback](../../crates/floorpov-capture/src/recorder.rs), [clocked audio and black writers](../../crates/floorpov-capture/src/recorder/clocked.rs), [GPU test execution and results](../../crates/floorpov-capture/src/diagnostics.rs); desktop: [test admission](03-recording.md#recording-priority-over-a-gpu-test), [cleanup and reports](09-storage.md#gpu-test-reports), [recovery](09-storage.md#publication-and-recovery) |
@@ -143,21 +141,14 @@ The [combat log readers](06-combat-log.md) already use separate parser state. Th
 handles partial lines, rotation, media alignment and live event caps. Only the live watcher
 feeds policy. [Raw header inspection](10-warcraft-logs.md) does not advance parser state.
 
-## Proposed interfaces
+## Desktop interfaces
 
-These interfaces illustrate one way to implement the decisions. They do not define new IPC
-commands or change the [sidecar format](09-storage.md).
-
-- **Policy and time.** Feed one native controller ordered inputs and monotonic time. The policy
-  returns actions and deadlines. The app wakes it at a deadline and reports the result of each
-  action. Only the native session can admit a start. Load validated saved settings without
-  React; apply committed updates, never form drafts. Keep the native start receiver alive even
-  if the UI disconnects. In [`media_started`](../../src-tauri/src/recording/session/mod.rs),
-  a dropped Rust receiver can cancel startup. That alone does not establish what a webview
-  reload does.
-- **Reconnect.** Subscribe before requesting a snapshot. Include a revision, session identity,
-  phase, origin, mode, elapsed time, pending action, watcher health and undismissed save failures.
-  Ignore older updates. A reconnect must not replay Start or reset a deadline.
+- **Policy and time.** The desktop serializes admission, media acceptance, native deadlines,
+  first Stop and completion under one gate. It retains the start receiver independently of
+  any caller. Only [applied settings](02-desktop.md) update automatic recording.
+- **Reconnect.** Subscribe before requesting the [session snapshot](03-recording.md).
+  Read [durable notices](09-storage.md#save-warnings) separately. Neither read issues recording
+  commands, replaces a watcher or resets a deadline.
 - **Capture and publication.** The app passes a validated request, output reservation and
   cancellation to capture. Capture reports the media origin and usable segments. The session
   flushes markers before a rename and combines video and metadata results. Apply the

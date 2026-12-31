@@ -127,7 +127,7 @@ async fn quit_app(app: AppHandle) {
     let state = app.state::<SharedRecordingState>();
     let completion = match recording::prepare_for_window_quit(&state).await {
         RecordingOnQuit::Idle => {
-            schedule_close_action(&app, CloseAction::Quit);
+            finish_quit(&app).await;
             return;
         }
         RecordingOnQuit::Capturing(completion) => {
@@ -142,7 +142,7 @@ async fn quit_app(app: AppHandle) {
     };
 
     match recording::save_before_window_quit(&state, completion).await {
-        Ok(()) => schedule_close_action(&app, CloseAction::Quit),
+        Ok(()) => finish_quit(&app).await,
         Err(error) => {
             tracing::error!("Cannot quit after recording save failed: {error}");
             cancel_quit(&app).await;
@@ -163,6 +163,18 @@ async fn quit_app(app: AppHandle) {
             show_close_error(app, message, title);
         }
     }
+}
+
+async fn finish_quit(app: &AppHandle) {
+    // Wait for earlier background hashes and give queued losses one more persistence attempt.
+    if let Err(error) = app
+        .state::<recording::warnings::Warnings>()
+        .snapshot()
+        .await
+    {
+        tracing::error!(%error, "Could not flush save warnings before quit");
+    }
+    schedule_close_action(app, CloseAction::Quit);
 }
 
 fn close_dialog(app: &AppHandle, message: &str) -> MessageDialogBuilder<tauri::Wry> {

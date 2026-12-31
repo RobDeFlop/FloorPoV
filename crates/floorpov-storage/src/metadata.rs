@@ -1,7 +1,7 @@
 mod naming;
 mod notes;
 pub use naming::rename_finalized_recording_if_named;
-pub(crate) use naming::rename_for_library;
+pub(crate) use naming::{rename_for_library, Naming};
 pub use notes::{delete_recording_note, upsert_recording_note};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -45,7 +45,7 @@ impl RecentRecordingRename {
             // writer but exclude rename and deletion until the edit finishes.
             options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
         }
-        let (file, _) = crate::file::open_regular_recording(&self.finalized, options).ok()??;
+        let (file, _) = crate::file::open_library_recording(&self.finalized, options).ok()??;
         let identity = crate::file::recording_file_identity(&file).ok()?;
         (identity == self.identity).then_some(file)
     }

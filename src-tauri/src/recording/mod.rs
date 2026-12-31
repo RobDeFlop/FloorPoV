@@ -1,5 +1,8 @@
+pub(crate) mod applied;
 #[cfg(test)]
 mod audio_pipeline;
+pub(crate) mod controller;
+pub(crate) mod warnings;
 #[cfg(not(test))]
 use floorpov_capture::audio_pipeline;
 mod ffmpeg;
@@ -15,6 +18,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use tauri::{AppHandle, Emitter, Manager};
+#[cfg(test)]
 use tokio::sync::mpsc;
 #[cfg(test)]
 use tokio::sync::watch;
@@ -86,22 +90,30 @@ pub async fn get_available_video_encoders(
 
 #[tauri::command]
 pub async fn start_recording(
-    app_handle: AppHandle,
     state: tauri::State<'_, model::SharedRecordingState>,
-    settings: crate::settings::RecordingSettings,
-    output_folder: String,
-    max_storage_bytes: u64,
+    settings: Option<crate::settings::RecordingSettings>,
+    output_folder: Option<String>,
+    max_storage_bytes: Option<u64>,
     session_id: Option<String>,
+    settings_revision: Option<u64>,
 ) -> Result<model::RecordingStartedPayload, String> {
-    session::start_windows_recording(
-        app_handle,
-        state.inner().clone(),
-        settings,
-        output_folder,
-        max_storage_bytes,
-        session_id,
-    )
-    .await
+    // Legacy callers supply the complete capture request. New callers send intent only.
+    let capture = match (settings, output_folder, max_storage_bytes) {
+        (None, None, None) => None,
+        (Some(settings), Some(folder), Some(max_bytes)) => Some(applied::Capture {
+            settings,
+            folder,
+            max_bytes,
+        }),
+        _ => return Err("Incomplete recording request.".into()),
+    };
+    let result = state
+        .write()
+        .await
+        .manual_start(session_id, capture, settings_revision)?;
+    result
+        .await
+        .map_err(|_| "Recording startup disconnected.".to_string())?
 }
 
 fn library_timestamp() -> String {
@@ -140,7 +152,7 @@ pub async fn stop_recording(
 }
 
 async fn request_stop(state: &SharedRecordingState, session_id: Option<&str>) -> String {
-    let (output_path, stop_tx) = {
+    let output_path = {
         let mut recording_state = state.write().await;
         // A delayed cancellation must not take the next session's cutoff or sender.
         if session_id.is_some() && recording_state.session_id.as_deref() != session_id {
@@ -153,12 +165,9 @@ async fn request_stop(state: &SharedRecordingState, session_id: Option<&str>) ->
             .clone()
             .unwrap_or_default();
 
-        (output_path, recording_state.take_stop_signal())
+        recording_state.manual_stop();
+        output_path
     };
-
-    if let Some(stop_tx) = stop_tx {
-        signal_stop(stop_tx).await;
-    }
 
     output_path
 }
@@ -204,6 +213,7 @@ fn record_manual_marker(recording: &RecordingState) -> Result<Option<CombatEvent
     }))
 }
 
+#[cfg(test)]
 async fn signal_stop(stop_tx: mpsc::Sender<()>) {
     if let Err(error) = stop_tx.send(()).await {
         tracing::warn!("Failed to send stop signal to recording task: {error}");
@@ -228,7 +238,7 @@ pub(crate) enum RecordingOnQuit {
 
 pub(crate) async fn prepare_for_window_quit(state: &SharedRecordingState) -> RecordingOnQuit {
     let mut gate = state.write().await;
-    gate.starts_blocked_for_quit = true;
+    gate.quitting(true);
     // An export can outlive a whole recording. Retain the result even if the
     // session clears its slot while the native picker still owns the window.
     let completion = gate.completion.clone();
@@ -262,17 +272,14 @@ pub(crate) async fn prepare_for_window_quit(state: &SharedRecordingState) -> Rec
 }
 
 pub(crate) async fn cancel_window_quit(state: &SharedRecordingState) {
-    state.write().await.starts_blocked_for_quit = false;
+    state.write().await.quitting(false);
 }
 
 pub(crate) async fn save_before_window_quit(
     state: &SharedRecordingState,
     mut completion: RecordingCompletion,
 ) -> Result<(), RecordingSaveError> {
-    let stop_tx = state.write().await.take_stop_signal();
-    if let Some(stop_tx) = stop_tx {
-        signal_stop(stop_tx).await;
-    }
+    state.write().await.manual_stop();
 
     let result = completion
         .wait_for(Option::is_some)

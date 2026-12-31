@@ -747,6 +747,11 @@ fn saved_enhanced_visible_stop_60() {
     let target = fixture_target(folder.path(), true, 30, true);
     let state = SharedRecordingState::default();
     let app = recording_app(&state);
+    recording::controller::run(
+        app.handle(),
+        recording::warnings::Warnings::new(folder.path(), |_| {}),
+        recording::applied::Applied::parse(serde_json::json!({"outputFolder": folder.path()})),
+    );
     let binary = ffmpeg::resolve_ffmpeg_binary_path(app.handle()).unwrap();
     let (request, recorder) = setup(
         folder.path(),
@@ -781,12 +786,12 @@ fn saved_enhanced_visible_stop_60() {
     let job = isolated_stop_job();
     let id = "visible-60";
     let output = tauri::async_runtime::block_on(recording::start_recording(
-        app.handle().clone(),
         app.state(),
-        settings,
-        request.folder.to_string_lossy().into_owned(),
-        u64::MAX,
+        Some(settings),
+        Some(request.folder.to_string_lossy().into_owned()),
+        Some(u64::MAX),
         Some(id.into()),
+        None,
     ))
     .unwrap();
     let accepted = Instant::now();

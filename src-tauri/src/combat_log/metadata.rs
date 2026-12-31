@@ -9,6 +9,7 @@ use floorpov_combat_log::{
     should_reset_player_roster_for_event, ActivityContext, CombatAmountKind, CombatAmountSample,
     ImportantCombatEvent, LogTimestamp,
 };
+use floorpov_recording::Mode;
 
 use crate::recording::metadata::{
     write_recording_metadata_snapshot, RecordingEncounterSnapshot, RecordingImportantEventMetadata,
@@ -20,6 +21,11 @@ use super::{
     CombatTriggerEvent, EVENT_ENCOUNTER_END, EVENT_ENCOUNTER_START, EVENT_MANUAL_MARKER,
     MAX_PERSISTED_HIGH_VOLUME_EVENTS,
 };
+
+pub(crate) struct BoundActivity {
+    pub(crate) mode: Mode,
+    pub(crate) encounter_name: Option<String>,
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct RecordingMetadataAccumulator {
@@ -177,13 +183,29 @@ impl RecordingMetadataAccumulator {
     }
 
     pub(crate) fn take_abandoned_auto_session_end_trigger(&mut self) -> Option<CombatTriggerEvent> {
-        if !self.recording_active {
-            return None;
-        }
-
+        // The live activity may already belong to the next recording, even while the
+        // previous video's metadata is frozen at its cutoff.
+        let encounter = self.context.encounter_name().map(str::to_owned);
+        let key_level = self.context.key_level();
         self.context
-            .take_abandoned_end(self.latest_encounter_name.as_deref(), self.key_level)
+            .take_abandoned_end(encounter.as_deref(), key_level)
             .map(Into::into)
+    }
+
+    pub(crate) fn current_activity(&self) -> Option<BoundActivity> {
+        let mode = if self.context.in_challenge_mode() {
+            Mode::MythicPlus
+        } else if self.context.in_pvp_match() {
+            Mode::Pvp
+        } else if self.context.encounter_category() == Some("raid") {
+            Mode::Raid
+        } else {
+            return None;
+        };
+        Some(BoundActivity {
+            mode,
+            encounter_name: self.context.encounter_name().map(str::to_owned),
+        })
     }
 
     pub(crate) fn current_context_zone_name(&self) -> Option<String> {
@@ -452,6 +474,27 @@ impl RecordingMetadataAccumulator {
         self.high_volume_events_in_buffer = self.high_volume_events_in_buffer.saturating_sub(1);
         self.important_events_dropped_count = self.important_events_dropped_count.saturating_add(1);
         true
+    }
+
+    /// Move the event buffers out under the recording gate without copying a long session.
+    /// Keep the live context and roster for the next recording.
+    pub(crate) fn take_final_snapshot(&mut self) -> RecordingMetadataSnapshot {
+        self.finish_recording_session();
+        RecordingMetadataSnapshot {
+            zone_name: self.zone_name.take(),
+            encounter_name: self.latest_encounter_name.take(),
+            encounter_category: self.latest_encounter_category.take(),
+            key_level: self.key_level.take(),
+            encounters: std::mem::take(&mut self.encounters),
+            important_events: std::mem::take(&mut self.important_events),
+            important_event_counts: std::mem::take(&mut self.important_event_counts),
+            important_events_dropped_count: std::mem::take(
+                &mut self.important_events_dropped_count,
+            ),
+            players: std::mem::take(&mut self.recording_players)
+                .into_values()
+                .collect(),
+        }
     }
 
     pub(crate) fn snapshot(&self) -> RecordingMetadataSnapshot {

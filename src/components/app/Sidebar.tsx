@@ -69,8 +69,8 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
   // When idle and the selected window is gone, shift the status box to amber.
   const idleTheme = isSelectedWindowAlive ? "emerald" : "amber";
   const isStopping = stopAction !== null;
-  const isCancellingStart = stopAction === "cancelStart";
-  const showLiveRecording = isRecording && !isCancellingStart;
+  const showLiveRecording = isRecording && stopAction !== "cancelStart";
+  const isStoppingBeforeMedia = isStopping && !showLiveRecording;
   const recordingAction = isStopping || isStarting;
   const recordingDisabled = isStopping || (!isStarting && !isRecording && !isSelectedWindowAlive);
 
@@ -301,7 +301,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
             <div className="min-w-0 flex-1">
               <div className="h-5 overflow-hidden">
                 {/* An in-progress exit must not keep an old action visible during recovery. */}
-                <AnimatePresence key={isCancellingStart ? "cancel" : "normal"} mode="wait" initial={false}>
+                <AnimatePresence key={isStoppingBeforeMedia ? "cancel" : "normal"} mode="wait" initial={false}>
                   {showLiveRecording ? (
                     <motion.div
                       key="recording-status"
@@ -324,7 +324,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
                       exit={{ opacity: 0 }}
                       transition={contentTransition}
                     >
-                      {isCancellingStart ? "Stopping…"
+                      {isStoppingBeforeMedia ? "Stopping…"
                         : isStarting ? "Starting… Cancel"
                         : idleTheme === "amber" ? "Window unavailable"
                         : "Ready to record."}

@@ -16,7 +16,10 @@ recording is not necessarily [eligible for cleanup](09-storage.md).
    not play.
 3. [RecordingContext](../../src/contexts/RecordingContext.tsx) guards metadata updates
    by request and path so that an earlier result does not populate a later selection.
-   Playback metadata must not replace live events during recording.
+   Only a `recording` or `saving` snapshot with accepted media owns the live timeline.
+   When a writer [flushes footage before acceptance](03-recording.md#stop-and-save),
+   playback metadata still loads and [marker edits](../../src/components/events/PlaybackEventList.tsx)
+   target the selected video, not the last capture. See the [mounted regression](../../src/contexts/RecordingContext.test.ts).
 4. `get_recording_metadata` can [rebase](../../src-tauri/src/combat_log/metadata.rs)
    event times in memory. With at least two parseable log times, it anchors to the
    greatest stored video time among them and recomputes offsets from the log clock.

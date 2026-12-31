@@ -53,13 +53,10 @@ async function mountLibrary(load: (folderPath: string) => Promise<RecordingInfo[
   mockIPC((command, args) => {
     switch (command) {
       case "get_recordings_list": return load((args as { folderPath: string }).folderPath);
-      case "get_default_output_folder": return "original";
-      case "plugin:store|load": return 1;
-      case "plugin:store|get": return (args as { key: string }).key === "recording-settings"
-        ? [{ ...DEFAULT_SETTINGS, outputFolder: "original", markerHotkey: "none" }, true]
-        : [true, true];
-      case "plugin:store|set":
-      case "plugin:store|save":
+      case "get_recording_settings": return {
+        revision: 0, settings: { ...DEFAULT_SETTINGS, outputFolder: "original", markerHotkey: "none" },
+      };
+      case "commit_recording_settings": return 1;
       case "allow_recordings_folder": return undefined;
       default: throw new Error(`Unexpected command: ${command}`);
     }
@@ -112,4 +109,18 @@ test("a previous folder's response cannot replace the selected folder's recordin
   expect(list.recordings).toEqual([newRecording]);
   await act(async () => old.resolve([recording("original.mp4")]));
   expect(list.recordings).toEqual([newRecording]);
+});
+
+test("a verified warning refresh replaces the pre-hash library response", async () => {
+  const old = Promise.withResolvers<RecordingInfo[]>();
+  const saved = recording("partial.mp4");
+  let first = true;
+  await mountLibrary(async () => {
+    if (!first) return [{ ...saved, incomplete_video: true, missing_combat_metadata: true }];
+    first = false;
+    return old.promise;
+  });
+  await act(async () => emit("save-warnings-changed", 5));
+  await act(async () => old.resolve([saved]));
+  expect(list.recordings).toEqual([{ ...saved, incomplete_video: true, missing_combat_metadata: true }]);
 });

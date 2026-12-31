@@ -9,6 +9,7 @@ dependencies = [
  "chrono",
  "floorpov-capture",
  "floorpov-combat-log",
+ "floorpov-recording",
  "floorpov-storage",
  "floorpov-wcl",
  "keyring",

@@ -106,8 +106,37 @@ impl SaveWarnings {
         self.attempts.iter().rev()
     }
 
-    /// On a blocking worker, use the library row's protected `open_recording_source`
-    /// handle. Only a matching metadata candidate needs a full content check.
+    /// Directory entries include reservations. Do not pin a path for verification until
+    /// a fully shared handle identifies a known video, even if the row is stale.
+    pub fn warnings_for_row(
+        &self,
+        row: &crate::library::RecordingInfo,
+    ) -> io::Result<EntryWarnings> {
+        if row.size_bytes == 0
+            || !self
+                .entries
+                .iter()
+                .any(|(key, _)| key.metadata.size == row.size_bytes)
+        {
+            return Ok(EntryWarnings::default());
+        }
+        let path = Path::new(&row.file_path);
+        let mut options = OpenOptions::new();
+        options.read(true);
+        let Some((probe, _)) = crate::file::open_library_recording(path, options)? else {
+            return Ok(EntryWarnings::default());
+        };
+        let metadata = VideoMetadata::read(&probe)?;
+        if !self.entries.iter().any(|(key, _)| key.metadata == metadata) {
+            return Ok(EntryWarnings::default());
+        }
+        #[cfg(windows)]
+        let probe = crate::file::pin_recording_source(&probe, path)?;
+        self.warnings_for(&probe)
+    }
+
+    /// Use a protected video handle on a blocking worker. Library scans must start
+    /// with `warnings_for_row` so that probing a stale name cannot block publication.
     pub fn warnings_for(&self, file: &File) -> io::Result<EntryWarnings> {
         if self.entries.is_empty() {
             return Ok(EntryWarnings::default());

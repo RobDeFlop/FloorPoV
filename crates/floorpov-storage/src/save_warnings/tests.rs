@@ -66,7 +66,7 @@ fn naming_error_does_not_erase_warning_evidence() {
         let mut publication = publish(folder, VIDEO);
         let path = publication.path().to_owned();
         fs::write(path.with_extension("meta.json"), b"invalid").unwrap();
-        publication.rename_if_named(|| unreachable!());
+        publication.rename_if_named(|| unreachable!()).unwrap();
         let published = publication.into_warning_version().unwrap();
         assert_eq!(version(&File::open(path).unwrap()), published);
     });
@@ -338,4 +338,162 @@ fn unreadable_history_is_not_treated_as_empty_or_overwritten() {
         fs::write(&path, saved).unwrap();
         assert_eq!(store.snapshot().unwrap().attempts().len(), 2);
     });
+}
+
+#[cfg(windows)]
+#[test]
+fn scanning_does_not_pin_reservations_or_other_recordings_during_publication() {
+    with_library(|folder| {
+        let saved = publish(folder, VIDEO);
+        let previous = saved.path().to_owned();
+        let warnings = SaveWarningStore::new(&folder.join("private"))
+            .record_entry(saved.into_warning_version().unwrap(), PARTIAL)
+            .unwrap();
+        let (path, reservation, _) =
+            quota::prepare_recording_storage(folder, "video", "next", u64::MAX, 0).unwrap();
+        let path = Path::new(&path);
+        let staged = folder.join("staged");
+        fs::write(&staged, VIDEO).unwrap();
+        let other = folder.join("other.mp4");
+        fs::copy(&previous, &other).unwrap();
+        let _writer = OpenOptions::new().write(true).open(&other).unwrap();
+        let rows = crate::library::read_recordings_list(folder).unwrap();
+        let reservation_row = rows.iter().find(|row| row.size_bytes == 0).unwrap();
+        let other_row = rows
+            .iter()
+            .find(|row| Path::new(&row.file_path) == other)
+            .unwrap();
+        assert_eq!(
+            warnings.warnings_for_row(other_row).unwrap(),
+            EntryWarnings::default()
+        );
+        let previous_row = rows
+            .iter()
+            .find(|row| Path::new(&row.file_path) == previous)
+            .unwrap();
+        assert_eq!(previous_row.size_bytes, other_row.size_bytes);
+        assert_eq!(warnings.warnings_for_row(previous_row).unwrap(), PARTIAL);
+        // Check a stale directory entry as well as fresh scans on both sides of the move.
+        // Exclusive access makes even a short-lived open of the reservation observable.
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _reservation = OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(path)
+                .unwrap();
+            assert_eq!(
+                warnings.warnings_for_row(reservation_row).unwrap(),
+                EntryWarnings::default()
+            );
+        }
+        std::thread::scope(|scope| {
+            let (started, scanning) = std::sync::mpsc::channel();
+            let (stop, done) = std::sync::mpsc::channel();
+            let warnings = &warnings;
+            let scan = scope.spawn(move || {
+                let scan = || {
+                    for row in crate::library::read_recordings_list(folder).unwrap() {
+                        let expected = if row.file_path == previous_row.file_path {
+                            PARTIAL
+                        } else {
+                            EntryWarnings::default()
+                        };
+                        assert_eq!(warnings.warnings_for_row(&row).unwrap(), expected);
+                    }
+                };
+                scan();
+                started.send(()).unwrap();
+                while matches!(done.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
+                    scan();
+                }
+            });
+            scanning.recv().unwrap();
+            let published = publish_recording(&staged, path, reservation).unwrap();
+            assert_eq!(
+                warnings.warnings_for_row(reservation_row).unwrap(),
+                EntryWarnings::default()
+            );
+            stop.send(()).unwrap();
+            scan.join().unwrap();
+            assert_eq!(published.path(), path);
+        });
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn a_name_reused_for_a_reservation_cannot_be_pinned_as_the_previous_video() {
+    with_library(|folder| {
+        let path = folder.join("video_recording_next.mp4");
+        fs::write(&path, VIDEO).unwrap();
+        let mut options = OpenOptions::new();
+        options.read(true);
+        let (probe, _) = crate::file::open_library_recording(&path, options)
+            .unwrap()
+            .unwrap();
+        fs::rename(&path, folder.join("kept")).unwrap();
+        let (reserved, identity, _) =
+            quota::prepare_recording_storage(folder, "video", "next", u64::MAX, 0).unwrap();
+        assert_eq!(Path::new(&reserved), path);
+        assert!(crate::file::pin_recording_source(&probe, &path).is_err());
+        let staged = folder.join("next");
+        fs::write(&staged, VIDEO).unwrap();
+        assert_eq!(
+            publish_recording(&staged, &path, identity).unwrap().path(),
+            path
+        );
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn publication_waits_for_stale_warning_and_quota_probes_of_a_reused_name() {
+    use std::{sync::mpsc, time::Duration};
+    for quota_scan in [false, true] {
+        with_library(|folder| {
+            let saved = publish(folder, VIDEO);
+            let path = saved.path().to_owned();
+            let warnings = SaveWarningStore::new(&folder.join("private"))
+                .record_entry(saved.into_warning_version().unwrap(), PARTIAL)
+                .unwrap();
+            let row = crate::library::read_recordings_list(folder)
+                .unwrap()
+                .remove(0);
+            assert!(row.size_bytes > 0);
+            fs::rename(&path, folder.join("kept")).unwrap();
+            let (reserved, identity, _) =
+                quota::prepare_recording_storage(folder, "video", "20261001_120000", u64::MAX, 0)
+                    .unwrap();
+            assert_eq!(Path::new(&reserved), path);
+            let staged = folder.join("next");
+            fs::write(&staged, VIDEO).unwrap();
+            std::thread::scope(|scope| {
+                let (opened, held) = mpsc::channel();
+                let (release, wait) = mpsc::channel();
+                let scan = scope.spawn(move || {
+                    crate::file::EMPTY_PROBE.set(Some(Box::new(move || {
+                        opened.send(()).unwrap();
+                        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                    })));
+                    if quota_scan {
+                        assert_eq!(quota::measure_recording_storage(folder).unwrap(), 0);
+                    } else {
+                        assert_eq!(
+                            warnings.warnings_for_row(&row).unwrap(),
+                            EntryWarnings::default()
+                        );
+                    }
+                });
+                held.recv_timeout(Duration::from_secs(5)).unwrap();
+                // The publisher must encounter the held probe at the reservation gate, not
+                // release the name while the scan still has the Windows handle open.
+                crate::file::PUBLISH_WAITING.set(Some(Box::new(move || release.send(()).unwrap())));
+                let published = publish_recording(&staged, &path, identity).unwrap();
+                scan.join().unwrap();
+                assert_eq!(published.path(), path);
+                assert!(published.into_warning_version().is_ok());
+            });
+        });
+    }
 }

@@ -22,15 +22,15 @@ still reports success. See the [library tests](../../crates/floorpov-storage/src
 
 ## Save warnings
 
-The standalone [save warning store](../../crates/floorpov-storage/src/save_warnings.rs)
-implements persistence for the [approved outcomes](13-target-architecture.md#after-a-save-error).
-The desktop does not use it yet. It changes neither existing library responses nor sidecars.
+The [desktop worker](../../src-tauri/src/recording/warnings.rs) owns one
+[save warning store](../../crates/floorpov-storage/src/save_warnings.rs) in app data.
+It receives only confirmed native losses. The sidecar format is unchanged.
 
-Only for a confirmed partial video or metadata loss, move the [publication](#short-pull-discard)
-to a blocking worker after any library rename. Do not hold the recording gate or delay the
-next automatic start for hashing or persistence. `PublishedRecording::into_warning_version`
-consumes the publication, so it cannot also authorize discard. Normal saves do not hash
-video content.
+For partial video or metadata loss, `session_finished` hands the [publication](#short-pull-discard)
+to the worker after any library rename. `PublishedRecording::into_warning_version` consumes
+the publication, so it cannot also authorize discard. Normal saves do not hash video content.
+[Holding verification](../../src-tauri/src/recording/controller/tests.rs) does not block the
+next automatic admission or media start.
 
 On Windows, the worker hashes the entire pinned video with SHA-256. Closing the stamp
 writer can finalize the modification time. Storage keeps the file ID live across that
@@ -40,20 +40,31 @@ video written in place during the handoff. If the file cannot be pinned or verif
 the platform lacks support, the method returns an error. Do not guess from the path or
 report a missing video instead.
 
-Pass the resulting `VideoVersion` and confirmed flags to `record_entry`. Incomplete video
-and missing combat metadata accumulate independently. On a blocking worker, pass the
-library row's [open_recording_source](../../crates/floorpov-storage/src/file.rs) handle to
-`SaveWarnings::warnings_for`. It compares volume and file ID, creation and modification
-times and size before hashing only matching candidates. A rename preserves the key.
-An equal-size overwrite with a restored timestamp still needs matching bytes. The store
-keeps old keys because a missing path can mean a rename or an offline library.
+`record_entry` accumulates `incomplete_video` and `missing_combat_metadata` independently.
+[Library scans](../../src-tauri/src/settings.rs) expose both booleans. The worker seeds the
+library cache before processing publication hashes. Readers can use the last confirmed data
+during verification or a persistence retry.
 
-Use one `SaveWarningStore` on a blocking worker with a private app data directory, not
-the recording folder. Call `record_missing` once per confirmed attempt without video.
-Time in Unix milliseconds, activity and a classified reason are optional. Keep diagnostics
-out of these fields. `snapshot` returns the persisted revision and `attempts()` yields all
-remaining attempts newest first. `dismiss` removes only the submitted IDs. Each attempt
-uses its insertion revision as its ID. The counter survives dismissal of the last attempt.
+On a blocking worker, `warnings_for_row` skips zero-byte reservations and sizes absent from
+the warning store. A fully shared handle checks volume, file ID, timestamps and size. On Windows,
+[pin_recording_source](../../crates/floorpov-storage/src/file.rs) reopens only a matching file
+by handle, not a path that could now name a reservation. It verifies the name again before
+`warnings_for` checks the pinned metadata and content. An equal-size overwrite with a restored
+timestamp still needs matching bytes. See the [publication races](../../crates/floorpov-storage/src/save_warnings/tests.rs).
+
+For each attempted save without a video, `record_missing` stores the attempt time in Unix
+milliseconds, a safe activity when available and an optional classified reason. No raw
+failure text crosses this boundary. For manual recordings the [controller](../../src-tauri/src/recording/controller.rs)
+uses the activity at [watch attachment](06-combat-log.md) or an activity start before the
+cutoff. It records `Mythic+`, `PvP` or a validated raid boss name with `Raid` as the fallback.
+An unknown activity stays absent. A start during the save cannot relabel the failed attempt.
+
+`get_save_notices` returns `{revision, attempts}` newest first. `dismiss_save_notices`
+takes `ids` and returns the updated snapshot. The insertion revision is the ID and survives
+dismissal. `save-warnings-changed` carries the new revision or `null` on an initial read
+failure or failed addition. Subscribe before reading and reconcile by revision. See
+[TypeScript payloads](../../src/types/recording.ts). The persistent notice and row visuals
+remain separate UI work.
 
 Under `save-warnings.lock`, storage rereads `save-warnings-v1.json` before each update,
 flushes a temporary file and replaces the snapshot by rename. Only an absent file starts
@@ -125,6 +136,13 @@ file identity **before** automatic deletion. A failed reservation cannot evict o
 recordings. If identity lookup or cleanup fails, storage attempts to discard only the
 reservation by handle. The empty reservation has no ownership marker.
 
+On Windows even a reader that shares deletion can keep a file pending deletion and prevent
+an immediate move into its name. The [reservation lock](../../crates/floorpov-storage/src/file.rs)
+serializes release and the no-replace move with short named probes. Warning and quota scans
+close any empty handle before releasing the read lock, even when a stale row described a
+nonempty file. Marker inspection and full-video hashing run outside the lock. See the
+[overlapping probe tests](../../crates/floorpov-storage/src/save_warnings/tests.rs).
+
 [cleanup_recording_storage](../../crates/floorpov-storage/src/quota.rs) aims for the quota minus the
 requested space, floored at zero. Capture estimates one hour at the effective bitrate plus
 10%. That estimate is not a disk-space guarantee. Cleanup sorts owned files oldest first
@@ -165,8 +183,8 @@ or the platform lacks support, storage logs the reason and leaves the video and 
 alone. Sidecar cleanup errors after deletion are logged separately.
 
 The [storage tests](../../crates/floorpov-storage/src/publication/tests.rs) exercise this guard.
-The [session](03-recording.md#stop-and-save) drops the evidence without requesting discard.
-[React](07-auto-recording.md) still uses explicit deletion until the controller switch.
+The [controller](07-auto-recording.md) passes only the matching complete publication to this
+guard. Explicit library deletion still supports legacy recordings.
 
 ## Metadata updates
 
@@ -174,7 +192,10 @@ The [session](03-recording.md#stop-and-save) drops the evidence without requesti
 sidecars. One lock covers the full read, edit and replacement sequence for
 [combat imports](../../src-tauri/src/combat_log/import.rs), notes, manual markers,
 live snapshots and renames. Imports can back up the previous sidecar as `.meta.json.bak`.
-Explicit deletion and quota cleanup use this same lock.
+Explicit deletion and quota cleanup use this same lock. A naming error disables automatic
+discard. If the MP4 moved without its sidecar, `PublishedRecording::rename_if_named` also
+reports metadata loss while retaining the final video path and identity for the warning.
+A failed video rename alone does not establish metadata loss.
 
 A delayed marker name edit can follow one of the last 32 renames if the original video and
 sidecar paths are absent. Storage checks the [file identity](../../crates/floorpov-storage/src/file.rs)

@@ -63,8 +63,8 @@ impl ImportantCombatEvent {
     }
 }
 
-pub fn extract_combat_trigger_event(event: &ImportantCombatEvent) -> Option<CombatTrigger> {
-    let (trigger_type, mode, requires_raid_category) = (match event.effective_event_type.as_str() {
+fn trigger_kind(event_type: &str) -> Option<(&'static str, &'static str, bool)> {
+    match event_type {
         "CHALLENGE_MODE_START" => Some(("start", "mythicPlus", false)),
         "CHALLENGE_MODE_END" => Some(("end", "mythicPlus", false)),
         "ENCOUNTER_START" => Some(("start", "raid", true)),
@@ -76,8 +76,17 @@ pub fn extract_combat_trigger_event(event: &ImportantCombatEvent) -> Option<Comb
             Some(("end", "pvp", false))
         }
         _ => None,
-    })?;
+    }
+}
 
+/// Check the header without advancing context. A zone change can end an open key.
+pub fn may_trigger_activity(line: &str) -> bool {
+    extract_raw_event_type_from_line(line)
+        .is_some_and(|kind| trigger_kind(kind).is_some() || is_zone_context_event_type(kind))
+}
+
+pub fn extract_combat_trigger_event(event: &ImportantCombatEvent) -> Option<CombatTrigger> {
+    let (trigger_type, mode, requires_raid_category) = trigger_kind(&event.effective_event_type)?;
     if requires_raid_category && event.encounter_category.as_deref() != Some("raid") {
         return None;
     }

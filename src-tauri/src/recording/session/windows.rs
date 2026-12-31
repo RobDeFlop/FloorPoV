@@ -14,9 +14,11 @@ use super::super::{
     sanitize_for_filename, segments,
     window_capture::{self, availability},
 };
+#[cfg(test)]
+use super::start;
 use super::{
-    cancelled, events, start, Audio, Event, Ready, Recorder, Request, Session, Source, StartError,
-    StartResult, Stop,
+    cancelled, events, launch, Admission, Audio, Event, Ready, Recorder, Request, Session, Source,
+    StartError, StartResult, Stop,
 };
 use crate::settings::RecordingSettings;
 #[cfg(test)]
@@ -95,7 +97,12 @@ impl SegmentControl for Session {
     }
 
     fn update_warning(&self, mode: RuntimeCaptureMode, clocked: bool) {
-        (self.emit)(media_status(mode, clocked, self.visible_warning));
+        let event = media_status(mode, clocked, self.visible_warning);
+        self.state.blocking_write().player_status(match event {
+            Event::Warning(message) => Some(message.to_owned()),
+            _ => None,
+        });
+        (self.emit)(event);
     }
 }
 
@@ -145,75 +152,85 @@ pub(in crate::recording) async fn start_windows_recording(
     settings: RecordingSettings,
     folder: String,
     max_bytes: u64,
-    session_id: Option<String>,
+    admission: Admission,
 ) -> StartResult {
-    let source = match settings.capture_source.as_str() {
-        "monitor" => Source::Display,
-        "window" => Source::Window(
-            settings
-                .capture_window_hwnd
-                .clone()
-                .zip(settings.capture_window_title.clone())
-                .map(|(hwnd, title)| Selection {
-                    hwnd,
-                    title,
-                    identity: settings.capture_window_identity.clone(),
-                }),
-        ),
-        _ => return Err("Choose a capture source in Settings.".into()),
+    let session_id = admission.session_id.clone();
+    let prepare = || -> Result<_, String> {
+        let source = match settings.capture_source.as_str() {
+            "monitor" => Source::Display,
+            "window" => Source::Window(
+                settings
+                    .capture_window_hwnd
+                    .clone()
+                    .zip(settings.capture_window_title.clone())
+                    .map(|(hwnd, title)| Selection {
+                        hwnd,
+                        title,
+                        identity: settings.capture_window_identity.clone(),
+                    }),
+            ),
+            _ => return Err("Choose a capture source in Settings.".into()),
+        };
+        let audio = match (
+            settings.enable_system_audio,
+            settings.audio_capture_mode.as_str(),
+        ) {
+            (false, _) => Audio::Off,
+            (true, "desktop") => Audio::Desktop,
+            (true, "wow") => Audio::Game,
+            _ => return Err("Choose an audio source in Settings.".into()),
+        };
+        let writer = std::env::var_os("FLOORPOV_RECORDER");
+        let transport = std::env::var_os("FLOORPOV_WGC");
+        let sampling = std::env::var_os("FLOORPOV_WGC_4X");
+        let clocked = clocked_enabled(writer.as_deref().and_then(OsStr::to_str), &source);
+        let enhanced_binary = saved_enhancement(
+            settings.enable_direct_gpu_capture,
+            &source,
+            [writer.as_deref(), transport.as_deref(), sampling.as_deref()],
+        )
+        .then(|| ffmpeg::clocked_binary_path(&app));
+        let binary = if clocked {
+            ffmpeg::clocked_binary_path(&app)?
+        } else {
+            ffmpeg::resolve_ffmpeg_binary_path(&app)?
+        };
+        let request = Request {
+            #[cfg(test)]
+            session_id: session_id.clone(),
+            source,
+            audio,
+            rate: settings.frame_rate,
+            quality: settings.video_quality.clone(),
+            folder: folder.clone().into(),
+            max_bytes,
+            unattended: settings.unattended,
+        };
+        let requested =
+            Transport::requested(transport.as_deref(), settings.enable_direct_gpu_capture);
+        let recorder = WindowsRecorder {
+            options: CaptureOptions {
+                binary: binary.clone(),
+                encoder_preference: settings.video_encoder_preference.clone(),
+                diagnostics: settings.enable_recording_diagnostics,
+                capture_audio: audio_pipeline::run_system_audio_capture_to_queue,
+                requested,
+                clocked,
+                sampling_override: sampling.and_then(|value| value.into_string().ok()),
+                enhanced_binary,
+            },
+            settings,
+            #[cfg(test)]
+            fault: Default::default(),
+        };
+        Ok((request, recorder, binary))
     };
-    let audio = match (
-        settings.enable_system_audio,
-        settings.audio_capture_mode.as_str(),
-    ) {
-        (false, _) => Audio::Off,
-        (true, "desktop") => Audio::Desktop,
-        (true, "wow") => Audio::Game,
-        _ => return Err("Choose an audio source in Settings.".into()),
-    };
-    let writer = std::env::var_os("FLOORPOV_RECORDER");
-    let transport = std::env::var_os("FLOORPOV_WGC");
-    let sampling = std::env::var_os("FLOORPOV_WGC_4X");
-    let clocked = clocked_enabled(writer.as_deref().and_then(OsStr::to_str), &source);
-    let enhanced_binary = saved_enhancement(
-        settings.enable_direct_gpu_capture,
-        &source,
-        [writer.as_deref(), transport.as_deref(), sampling.as_deref()],
-    )
-    .then(|| ffmpeg::clocked_binary_path(&app));
-    let binary = if clocked {
-        ffmpeg::clocked_binary_path(&app)?
-    } else {
-        ffmpeg::resolve_ffmpeg_binary_path(&app)?
-    };
-    let request = Request {
-        session_id: session_id.clone(),
-        source,
-        audio,
-        rate: settings.frame_rate,
-        quality: settings.video_quality.clone(),
-        folder: folder.clone().into(),
-        max_bytes,
-        unattended: settings.unattended,
-    };
-    let requested = Transport::requested(transport.as_deref(), settings.enable_direct_gpu_capture);
-    let recorder = WindowsRecorder {
-        options: CaptureOptions {
-            binary: binary.clone(),
-            encoder_preference: settings.video_encoder_preference.clone(),
-            diagnostics: settings.enable_recording_diagnostics,
-            capture_audio: audio_pipeline::run_system_audio_capture_to_queue,
-            requested,
-            clocked,
-            sampling_override: sampling.and_then(|value| value.into_string().ok()),
-            enhanced_binary,
-        },
-        settings,
-        #[cfg(test)]
-        fault: Default::default(),
+    let (request, recorder, binary) = match prepare() {
+        Ok(prepared) => prepared,
+        Err(error) => return admission.reject(&state, error).await,
     };
     let emitter = app.clone();
-    let result = start(state, request, recorder, binary, move |event| {
+    let result = launch(state, admission, request, recorder, binary, move |event| {
         if let Some(id) = &session_id {
             events::emit_session_event(&emitter, id, &event);
         }

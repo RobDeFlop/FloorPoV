@@ -398,12 +398,12 @@ fn finalize_segmented_recording(
 pub(super) enum Publication {
     Complete(super::storage::PublishedRecording),
     Intermediate,
-    Partial,
+    Partial(Option<super::storage::PublishedRecording>),
 }
 
 impl Publication {
     pub(super) fn is_complete(&self) -> bool {
-        !matches!(self, Self::Partial)
+        !matches!(self, Self::Partial(_))
     }
 }
 
@@ -455,21 +455,24 @@ pub(super) fn publish_segments(
                     if complete {
                         video
                     } else {
-                        Publication::Partial
+                        Publication::Partial(match video {
+                            Publication::Complete(published) => Some(published),
+                            _ => None,
+                        })
                     },
                 ))
             })
         }
     };
     match result {
-        Ok((joined_segments, Publication::Partial)) => {
+        Ok((joined_segments, Publication::Partial(published))) => {
             tracing::warn!(
                 segment_workspace = %segment_workspace.display(),
                 joined_segments,
                 total_segments = segment_paths.len(),
                 "Saved a partial recording; kept all recording segments"
             );
-            Ok(Publication::Partial)
+            Ok(Publication::Partial(published))
         }
         Ok((_, video)) => {
             if !retain_parts {
@@ -684,7 +687,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn reserved_publication_only_returns_evidence_for_a_complete_save() {
+    fn reserved_publication_retains_evidence_for_complete_and_partial_saves() {
         use crate::recording::{prepare_recording_storage, tests::write_library_mp4_fixture};
 
         for (partial, competing_output) in [(false, false), (true, false), (false, true)] {
@@ -718,7 +721,7 @@ mod tests {
                 assert_eq!(fs::read(output).unwrap(), b"unrelated");
                 assert!(fs::read(&segments[0]).unwrap().starts_with(&original));
             } else if partial {
-                assert!(matches!(result, Ok(Publication::Partial)));
+                assert!(matches!(result, Ok(Publication::Partial(Some(_)))));
                 assert!(fs::read(output).unwrap().starts_with(&original));
                 assert_eq!(fs::read(&segments[0]).unwrap(), original);
                 assert_eq!(fs::read(&segments[1]).unwrap(), b"damaged");

@@ -85,13 +85,13 @@ Frontend unit tests use the built-in Bun test runner. Put `*.test.ts` next to th
 
 ```bash
 bun test
-bun test src/utils/auto-record-policy.test.ts
 ```
 
 Rust tests:
 
 ```bash
 cargo test --workspace --locked
+cargo test -p floorpov-recording --locked --test decisions
 cargo test -p FloorPoV --locked <pattern>
 cargo test -p FloorPoV --locked --lib
 ```

@@ -1,14 +1,14 @@
 # 01. System map
 
-FloorPoV runs a React webview inside a Windows Tauri process. React owns the visible
-session and automatic recording policy. Rust owns native resources and the lifetime of a
-recording. Leaving a page does not itself stop a recording or a live upload.
+FloorPoV runs a React webview inside a Windows Tauri process. Rust owns recording policy, the
+live watcher and capture through publication. React sends manual intent and displays native
+snapshots. Leaving a page does not itself stop a recording or a live upload.
 
 | Boundary | Caller → owner | What crosses it |
 | --- | --- | --- |
-| Capture | `RecordingContext` → `recording` → FFmpeg | Settings snapshot, target and storage limit in; provisional path and dimensions back |
+| Capture | Live watcher or manual intent → [native controller](../../src-tauri/src/recording/controller.rs) → session → FFmpeg | Applied capture settings and limits in; revisioned session state and native save results out |
 | GPU test | `GpuCaptureDiagnostics` → `recording::session::diagnostics` | Run nonce and three draft video options in; terminal findings and a local report handle back. No media crosses IPC. |
-| Combat log | WoW log files → `combat_log` → webview | Triggers for policy and events for display; Rust also writes metadata directly |
+| Combat log | WoW log files → `combat_log` → controller and webview | Native activity boundaries, display events and independently saved metadata |
 | Library | `useRecordingsList` → `settings` | Folder scan and recording summaries |
 | Playback | `RecordingContext.loadPlaybackMetadata` → `settings` | Metadata by path; the webview reads video via the asset protocol |
 | Warcraft Logs | `WclUploadContext` → `wcl_upload` | Scan and report commands, state and progress; a bundled Node process runs the parser |
@@ -19,6 +19,8 @@ recording. Leaving a page does not itself stop a recording or a live upload.
 The single-instance plugin handles another launch by showing the main window. Tauri manages
 recording state, playback placement, Warcraft Logs authentication and exit coordination.
 Setup starts [GPU test cleanup recovery](09-storage.md) before opening the test gate.
+It installs one [recording controller](07-auto-recording.md) and a private [save warning worker](09-storage.md#save-warnings)
+before showing the window. Neither depends on a mounted webview.
 It installs the tray, shows the initially hidden window and registers playback access
 to the configured output folder. Folder errors warn without aborting startup.
 

@@ -8,12 +8,25 @@ use floorpov_capture::recorder::CaptureControl;
 use std::fs;
 use std::sync::{Arc, Mutex};
 
-pub(super) enum Script {
+pub(in crate::recording) enum InterruptAt {
+    Recording,
+    Startup,
+    CancelledStartup,
+}
+
+pub(in crate::recording) enum Script {
     Picker,
     Cancel,
     Denied,
     Capture,
     Revoke,
+    ReplacePublished,
+    Hold(std::sync::mpsc::Receiver<()>, bool),
+    Interrupt {
+        at: InterruptAt,
+        saving: std::sync::mpsc::Sender<PathBuf>,
+        resume: std::sync::mpsc::Receiver<()>,
+    },
     Switch(fn(&mut Session) -> Result<(), String>),
     Wait,
     WaitingForMedia(std::sync::mpsc::Sender<()>),
@@ -61,8 +74,25 @@ impl Recorder for Script {
         }
         let path = session.workspace.join("native.mp4");
         write_library_mp4_fixture(&path, 1024);
+        if let Self::Interrupt { at, .. } = self {
+            match at {
+                InterruptAt::Recording => {
+                    session.media_started(Instant::now() - Duration::from_secs(2))?
+                }
+                InterruptAt::CancelledStartup => session.state.blocking_write().manual_stop(),
+                InterruptAt::Startup => {}
+            }
+            session.finished_segment(path, Duration::from_secs(1));
+            return Err("Writer exited after flushing frames".into());
+        }
         session.media_started(Instant::now() - Duration::from_secs(2))?;
         session.finished_segment(path, Duration::from_secs(3));
+        if let Self::Hold(release, failed) = self {
+            release.recv_timeout(Duration::from_secs(8)).unwrap();
+            if *failed {
+                return Err("Source access revoked".into());
+            }
+        }
         if matches!(self, Self::Revoke) {
             return Err("Source access revoked".into());
         }
@@ -71,6 +101,41 @@ impl Recorder for Script {
         }
         Ok(())
     }
+
+    fn before_save(&self, output: &Path) {
+        if let Self::Interrupt { saving, resume, .. } = self {
+            saving.send(output.to_owned()).unwrap();
+            resume.recv_timeout(Duration::from_secs(8)).unwrap();
+        }
+    }
+}
+
+pub(in crate::recording) async fn launch_scripted(
+    state: SharedRecordingState,
+    admission: Admission,
+    folder: &RecordingTestFolder,
+    script: Script,
+) -> StartResult {
+    let replace = matches!(script, Script::ReplacePublished);
+    launch(
+        state,
+        admission,
+        request(folder),
+        script,
+        PathBuf::new(),
+        move |event| {
+            if let Event::Finalized(path) = event {
+                if replace {
+                    let path = Path::new(path);
+                    fs::rename(path, path.with_extension("kept")).unwrap();
+                    write_library_mp4_fixture(path, 512);
+                    storage::stamp_recording_ownership(path).unwrap();
+                    fs::write(path.with_extension("meta.json"), b"replacement").unwrap();
+                }
+            }
+        },
+    )
+    .await
 }
 
 pub(super) fn request(folder: &RecordingTestFolder) -> Request<()> {

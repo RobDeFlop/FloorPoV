@@ -5,22 +5,35 @@ start can trigger capture, so the parser must retain context while the recorder 
 
 ## From file to session
 
-[activate_watch](../../src-tauri/src/combat_log/watch.rs) spawns `watch_combat_log`.
-Command success does not confirm a directory subscription. The worker logs asynchronous
-failure, and another start can reuse existing state without checking worker health.
-Stop the failed watch before restarting it.
+The [controller](../../src-tauri/src/recording/controller.rs) owns a single watch lifecycle.
+[configure](../../src-tauri/src/combat_log/watch.rs) starts the watch for an applied WoW
+folder when automatic recording is on, or before a manual capture. It serializes teardown,
+preparation and launch. The worker reports subscription health to the native snapshot.
+An invalid or empty folder cannot supply triggers and does not prevent manual recording.
+The controller marks the configuration unavailable so reapplying the same folder or starting
+manually can retry it. A delayed failure from an older generation cannot undo recovery.
 
 The worker subscribes to directory changes before catching up. Startup seeds context
 from complete lines. [tail.rs](../../src-tauri/src/combat_log/tail.rs)
 retains incomplete input for the next read, including split UTF-8. On rotation the watcher
-tries to drain the old file before retiring it. An active Mythic+ or PvP session can
-produce a synthetic end trigger on rotation; a raid does not get that synthetic end.
+tries to drain the old file before retiring it. [retire_log](../../src-tauri/src/combat_log/watch.rs)
+closes each open key or PvP match once under the recording gate. It uses live parser context,
+not the previous video's metadata. A synthetic end can cancel startup, clear a queued start
+or begin the usual grace period during capture. A raid can span multiple files. See the
+[rotation tests](../../src-tauri/src/recording/controller/tests.rs).
 
 [floorpov-combat-log](../../crates/floorpov-combat-log/src/lib.rs) interprets complete lines.
 The watcher, [import](../../src-tauri/src/combat_log/import.rs) and
 [debug reader](../../src-tauri/src/combat_log/debug.rs) each use a separate `ActivityContext`.
 A dungeon floor change keeps the key open. An outdoor zone change ends it locally but
 remains a raw zone change for [Warcraft Logs](10-warcraft-logs.md).
+
+[apply_live_line](../../src-tauri/src/combat_log/watch.rs) checks the header without changing
+context. For a possible activity boundary, including a zone change, it takes the recording
+gate before locking the accumulator. Parsing and applying the trigger happen under that
+same gate. Manual Stop and completion cannot run between them. The watcher reads the file,
+handles ordinary damage and roster lines and emits compatibility events outside the gate.
+See the [interleaving tests](../../src-tauri/src/recording/controller/tests.rs).
 
 Only the live watcher sends triggers. [Desktop adapters](../../src-tauri/src/combat_log/parse.rs)
 translate parser results to Tauri payloads. [RecordingMetadataAccumulator](../../src-tauri/src/combat_log/metadata.rs)
@@ -29,13 +42,14 @@ a death with the last damage to that target.
 
 | Output | Consumer | Lifetime |
 | --- | --- | --- |
-| `combat-trigger` | [Auto-record policy](07-auto-recording.md) | Can fire while idle |
+| Native trigger and compatibility `combat-trigger` event | [Native policy](07-auto-recording.md) receives the trigger directly before IPC | Can fire while idle |
 | `combat-event` | Recording and marker contexts | Live display during recording, also used by manual markers |
 | `.meta.json` snapshot | [Library and analysis](08-playback.md) | Saved by Rust independently of UI event delivery |
 
 At media start, `attach_recording` binds an available watch to the provisional MP4 path,
-media origin and stop cutoff. A later `set_combat_watch_recording_output` call ignores
-a stale path or a session already stopping. The session inherits the activity context.
+media origin and stop cutoff. It reads the current activity from the same context that
+seeds the metadata. A manual recording can therefore identify an already open key, match
+or raid in a [missing-video notice](09-storage.md#save-warnings).
 
 For live capture, [`begin_media_session`](../../src-tauri/src/combat_log/metadata.rs) clears
 the activity's log-clock anchor so that encoder startup time does not count as video time.
@@ -46,23 +60,19 @@ structural events bypass it. A dropped count means the saved list may be incompl
 Once the accumulator sees the stop cutoff, it keeps parsing for the next recording without
 adding events or roster changes to the stopped recording.
 
-[RecordingContext](../../src/contexts/RecordingContext.tsx) defers watch teardown and
-folder changes until [native completion](03-recording.md), including after startup
-cancellation, binding failure or a Stop timeout. `stop_combat_watch` removes the watch
-and only logs a write failure. Leaving it bound lets `finish_combat_watch_recording`
-retry the metadata write and return an error that prevents successful finalization.
+If the writer fails without Stop, [detach_combat_watch_recording](../../src-tauri/src/combat_log/watch.rs)
+freezes the recording under the gate before a new trigger can change its roster or key level.
+It moves the recorded event buffers into the final snapshot and leaves the live parser context
+for the next video. `persist_final_metadata` writes and retries outside the gate and watch
+locks. See the [interrupted writer test](../../src-tauri/src/recording/controller/tests.rs).
 
-The context tracks `start_combat_watch` through its reply independently of the recording
-that requested it. A late success still needs idle teardown when auto-recording is off,
-even if the next recording fails to start. A successor can share a pending start for
-the same folder, but only the current, uncanceled session can bind its output. A failed
-older watch start does not prevent a fresh attempt.
-
-Rust reuses a running watch without checking its folder. Before sending `start_recording`,
-the context waits for any teardown and stops a conflicting watch, including a pending
-start. If the previous recording may still be publishing, it first requires confirmed
-native idle. Cancellation abandons the wait, not the underlying watch operation. A failed
-teardown retains the watch for retry. See the [watch ordering tests](../../src/contexts/RecordingContext.test.ts).
+Watcher generations reject delayed triggers and status from a replaced folder. An active
+session defers teardown and folder changes through completion, even if the renderer
+disconnects or Stop was already acknowledged. This lets finalization report a failed
+metadata write before naming or discard. Changing the folder clears queued starts. The
+retained watcher can still end the original activity or continue a raid repull, but cannot
+schedule a replacement session. The next admission uses the latest
+applied settings. See [controller sequences](../../src-tauri/src/recording/controller/tests.rs).
 
 ## Other writers
 

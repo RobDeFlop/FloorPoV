@@ -37,7 +37,7 @@ fn storage_ignores_unrelated_and_legacy_videos_even_with_sidecars() {
     assert_eq!(cleanup.deleted_count, 0);
     assert_eq!(measure_folder_size(&folder), 0);
     assert!(unrelated.is_file() && legacy.is_file() && renamed_legacy.is_file());
-    let listed = tauri::async_runtime::block_on(get_recordings_list(folder.path_arg())).unwrap();
+    let listed = library_recordings(folder.path(), &Default::default()).unwrap();
     assert_eq!(listed.len(), 3);
 }
 
@@ -221,4 +221,53 @@ fn ignores_settings_without_output_folder() {
     });
 
     assert_eq!(output_folder_from_settings_value(&value), None);
+}
+
+#[test]
+fn library_reopens_both_warning_flags_and_does_not_transfer_them_to_a_replacement() {
+    use floorpov_storage::{
+        publish_recording,
+        quota::prepare_recording_storage,
+        save_warnings::{EntryWarnings, SaveWarningStore},
+    };
+    let folder = RecordingTestFolder::new();
+    let (path, identity, _) =
+        prepare_recording_storage(folder.path(), "test", "now", u64::MAX, 0).unwrap();
+    let path = Path::new(&path);
+    let staged = folder.path().join("staged.mp4");
+    write_library_mp4_fixture(&staged, 1024);
+    let version = publish_recording(&staged, path, identity)
+        .unwrap()
+        .into_warning_version()
+        .unwrap();
+    let directory = folder.path().join("private");
+    SaveWarningStore::new(&directory)
+        .record_entry(
+            version,
+            EntryWarnings {
+                incomplete_video: true,
+                missing_combat_metadata: true,
+            },
+        )
+        .unwrap();
+    let warnings = SaveWarningStore::new(&directory).snapshot().unwrap();
+    let row = || {
+        serde_json::to_value(
+            library_recordings(folder.path(), &warnings)
+                .unwrap()
+                .remove(0),
+        )
+        .unwrap()
+    };
+    let original = row();
+    assert_eq!(original["incomplete_video"], true);
+    assert_eq!(original["missing_combat_metadata"], true);
+    fs::rename(path, folder.path().join("kept")).unwrap();
+    write_library_mp4_fixture(path, 1024);
+    let replacement = row();
+    assert_eq!(replacement["file_path"], original["file_path"]);
+    assert_eq!(replacement["incomplete_video"], false);
+    assert_eq!(replacement["missing_combat_metadata"], false);
+    tauri::async_runtime::block_on(delete_recording(path.to_string_lossy().to_string())).unwrap();
+    assert!(!path.exists());
 }

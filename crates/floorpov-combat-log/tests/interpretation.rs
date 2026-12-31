@@ -1,12 +1,47 @@
 use floorpov_combat_log::{
     extract_combat_trigger_event, extract_log_timestamp, extract_raw_event_type_from_line,
-    log_clock_diff_seconds, log_clock_origin_seconds, parse_combat_amount_sample,
-    parse_combatant_info_snapshot, parse_important_combat_event,
+    log_clock_diff_seconds, log_clock_origin_seconds, may_trigger_activity,
+    parse_combat_amount_sample, parse_combatant_info_snapshot, parse_important_combat_event,
     parse_player_identities_from_log_line, ActivityContext, CombatAmountKind, LogTimestamp,
 };
 
 const KEY: &str = "2/22 20:15:10.000  CHALLENGE_MODE_START,\"Training Hall\",2805,557,14";
 const PULL: &str = "2/22 20:15:11.000  ENCOUNTER_START,1,\"Training Boss\",16";
+
+#[test]
+fn activity_headers_cover_trigger_aliases_and_remapped_key_ends() {
+    for kind in [
+        "ENCOUNTER_START",
+        "ENCOUNTER_END",
+        "CHALLENGE_MODE_START",
+        "CHALLENGE_MODE_END",
+        "ARENA_MATCH_START",
+        "ARENA_MATCH_END",
+        "PVP_MATCH_START",
+        "PVP_MATCH_COMPLETE",
+        "BATTLEGROUND_START",
+        "BATTLEGROUND_END",
+        "ZONE_CHANGE",
+        "ZONE_CHANGED",
+        "ZONE_CHANGE_NEW_AREA",
+    ] {
+        assert!(
+            may_trigger_activity(&format!("2/22 20:15:12.000  {kind},1")),
+            "{kind}"
+        );
+    }
+    for kind in [
+        "SPELL_DAMAGE",
+        "UNIT_DIED",
+        "COMBATANT_INFO",
+        "SPELL_CAST_SUCCESS",
+    ] {
+        assert!(
+            !may_trigger_activity(&format!("2/22 20:15:12.000  {kind},1")),
+            "{kind}"
+        );
+    }
+}
 
 #[test]
 fn readers_classify_the_same_pull_using_only_their_own_context() {

@@ -56,6 +56,8 @@ pub struct Settings {
 #[derive(Clone, Copy, Debug)]
 pub enum Input {
     SettingsApplied(Settings),
+    /// A queued activity cannot follow a different source of matching ends.
+    ActivitySourceChanged,
     Quitting(bool),
     ManualStart,
     ManualStop(SessionId),
@@ -69,6 +71,9 @@ pub enum Input {
     /// Native acceptance with the media origin, excluding startup probes.
     Started(SessionId, Duration),
     StartRejected(SessionId),
+    /// Capture ended with a save attempt, including footage flushed before acceptance.
+    /// A startup failure without footage uses StartRejected instead.
+    CaptureEnded(SessionId),
     /// A definitive rejection, not an unanswered request or a UI timeout.
     StopRejected(StopRequest),
     /// Native work has ended and the recorder is available, even on a save error.
@@ -100,6 +105,7 @@ enum Phase {
     Recording {
         media_start: Duration,
     },
+    Saving,
     Stopping {
         request: StopRequest,
         reason: StopReason,
@@ -154,6 +160,15 @@ impl RecordingPolicy {
         self.session.as_ref()?.wow_poll
     }
 
+    pub fn pending_start(&self) -> Option<Mode> {
+        self.session.as_ref()?.pending
+    }
+
+    /// Transfer new failures to durable storage without retaining a second history.
+    pub fn take_warnings(&mut self) -> Vec<SaveWarning> {
+        std::mem::take(&mut self.warnings)
+    }
+
     /// Replaying warnings does not replay the actions from completion.
     pub fn warnings(&self) -> &[SaveWarning] {
         &self.warnings
@@ -184,7 +199,7 @@ impl RecordingPolicy {
                 _ => vec![],
             };
         };
-        if !can_auto_start {
+        if !can_auto_start || matches!(input, Input::ActivitySourceChanged) {
             current.pending = None;
         }
         match (input, current.phase) {
@@ -200,6 +215,18 @@ impl RecordingPolicy {
             {
                 current.pending = Some(mode);
                 return self.stop(now, StopReason::Automatic);
+            }
+            (Input::CaptureEnded(id), Phase::Starting | Phase::Recording { .. })
+                if current.id == id =>
+            {
+                current.phase = Phase::Saving;
+                current.grace = None;
+                current.wow_poll = None;
+            }
+            (Input::ActivityStarted(mode), Phase::Saving)
+                if can_auto_start && mode != Mode::Raid =>
+            {
+                current.pending = Some(mode);
             }
             (Input::ActivityStarted(mode), Phase::Stopping { reason, .. })
                 if can_auto_start && reason != StopReason::CancelledStart && mode != Mode::Raid =>
@@ -288,8 +315,10 @@ impl RecordingPolicy {
             });
         }
         // A rejected Stop retains the pending mode only for a retry on that recording.
-        let Phase::Stopping { short_raid, .. } = session.phase else {
-            return vec![];
+        let short_raid = match session.phase {
+            Phase::Stopping { short_raid, .. } => short_raid,
+            Phase::Saving => false,
+            _ => return vec![],
         };
         let mut actions = Vec::new();
         if short_raid && result.is_ok() {

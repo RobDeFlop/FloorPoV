@@ -69,6 +69,66 @@ pub fn open_recording_source(path: &Path) -> io::Result<(File, RecordingFileIden
     Ok((file, identity))
 }
 
+// Even a delete-sharing probe can keep an empty file delete-pending on Windows.
+// Serialize just the named open and empty-handle drop with the no-replace move.
+#[cfg(windows)]
+static RESERVATIONS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+#[cfg(all(test, windows))]
+thread_local! {
+    pub(crate) static EMPTY_PROBE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    pub(crate) static PUBLISH_WAITING: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Only nonempty files can escape the reservation gate. Marker reads and content
+/// verification run on the returned handle without holding the gate.
+pub(crate) fn open_library_recording(
+    path: &Path,
+    options: OpenOptions,
+) -> io::Result<Option<(File, Metadata)>> {
+    #[cfg(windows)]
+    let _probe = RESERVATIONS
+        .read()
+        .map_err(|_| io::Error::other("Reservation lock poisoned"))?;
+    let Some((file, metadata)) = open_regular_recording(path, options)? else {
+        return Ok(None);
+    };
+    if metadata.len() == 0 {
+        #[cfg(all(test, windows))]
+        if let Some(hold) = EMPTY_PROBE.take() {
+            hold();
+        }
+        drop(file);
+        return Ok(None);
+    }
+    Ok(Some((file, metadata)))
+}
+
+/// Reopening by name could deny deletion of a replacement reservation. Pin the
+/// candidate itself, then check that the original name still identifies it.
+#[cfg(windows)]
+pub(crate) fn pin_recording_source(probe: &File, path: &Path) -> io::Result<File> {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::{Foundation::INVALID_HANDLE_VALUE, Storage::FileSystem::ReOpenFile};
+
+    // SAFETY: probe stays open for this call. ReOpenFile creates an independent handle.
+    let handle =
+        unsafe { ReOpenFile(probe.as_raw_handle(), FILE_GENERIC_READ, FILE_SHARE_READ, 0) };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the successful call returned a new handle owned only by video.
+    let video = unsafe { File::from_raw_handle(handle) };
+    let mut options = OpenOptions::new();
+    options.read(true);
+    if let Some((named, _)) = open_library_recording(path, options)? {
+        if recording_file_identity(&named)? == recording_file_identity(&video)? {
+            return Ok(video);
+        }
+    }
+    Err(io::Error::other("Recording changed during verification"))
+}
+
 /// Reject non-files and Windows reparse points. The caller selects access and sharing.
 pub fn open_regular_recording(
     path: &Path,
@@ -94,7 +154,29 @@ pub fn open_regular_recording(
     Ok(metadata.is_file().then_some((file, metadata)))
 }
 
-pub(crate) fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
+pub(crate) fn replace_reservation(
+    source: &Path,
+    destination: &Path,
+    expected: RecordingFileIdentity,
+) -> io::Result<bool> {
+    #[cfg(all(test, windows))]
+    if let Some(waiting) = PUBLISH_WAITING.take() {
+        assert!(matches!(
+            RESERVATIONS.try_write(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ));
+        waiting();
+    }
+    #[cfg(windows)]
+    let _publish = RESERVATIONS
+        .write()
+        .map_err(|_| io::Error::other("Reservation lock poisoned"))?;
+    let released = release_empty_recording(destination, expected)?;
+    publish_new(source, destination)?;
+    Ok(released)
+}
+
+fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -131,6 +213,14 @@ pub fn discard_synthetic_file(path: &Path, expected: RecordingFileIdentity) -> i
 }
 
 pub fn discard_empty_recording(path: &Path, expected: RecordingFileIdentity) -> io::Result<bool> {
+    #[cfg(windows)]
+    let _discard = RESERVATIONS
+        .write()
+        .map_err(|_| io::Error::other("Reservation lock poisoned"))?;
+    release_empty_recording(path, expected)
+}
+
+fn release_empty_recording(path: &Path, expected: RecordingFileIdentity) -> io::Result<bool> {
     #[cfg(windows)]
     {
         let mut options = OpenOptions::new();

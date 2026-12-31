@@ -206,7 +206,8 @@ fn finishing_a_recording_saves_its_markers_before_mythic_plus_rename() {
         output_path.clone(),
         std::time::Instant::now(),
         Default::default(),
-    );
+    )
+    .unwrap();
     {
         let mut accumulator = watch_state.metadata_accumulator.lock().unwrap();
         accumulator.consume_combat_log_line(

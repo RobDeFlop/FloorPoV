@@ -12,16 +12,22 @@ pub fn rename_finalized_recording_if_named(
         .into_owned()
 }
 
+pub(crate) enum Naming {
+    Complete,
+    Unverified,
+    SidecarLost,
+}
+
 pub(crate) fn rename_for_library(
     output_path: &Path,
     fallback_timestamp: impl FnOnce() -> String,
-) -> (PathBuf, bool) {
+) -> (PathBuf, Naming) {
     match try_rename_finalized_recording(output_path, fallback_timestamp) {
         Ok(Some(renamed)) => renamed,
-        Ok(None) => (output_path.to_owned(), true),
+        Ok(None) => (output_path.to_owned(), Naming::Complete),
         Err(error) => {
             tracing::warn!(output_path = %output_path.display(), "Failed to rename recording from combat metadata: {error}");
-            (output_path.to_owned(), false)
+            (output_path.to_owned(), Naming::Unverified)
         }
     }
 }
@@ -29,7 +35,7 @@ pub(crate) fn rename_for_library(
 fn try_rename_finalized_recording(
     output_path: &Path,
     fallback_timestamp: impl FnOnce() -> String,
-) -> Result<Option<(PathBuf, bool)>, String> {
+) -> Result<Option<(PathBuf, Naming)>, String> {
     let mut metadata_update = lock_recording_metadata_update()?;
     if !output_path.exists() {
         return Ok(None);
@@ -72,33 +78,29 @@ fn try_rename_finalized_recording(
         )
     })?;
 
-    let mut metadata_ok = false;
     let source_sidecar = metadata_sidecar_path(output_path);
     let target_sidecar = metadata_sidecar_path(&target_path);
-    if source_sidecar.exists() {
-        match std::fs::rename(&source_sidecar, &target_sidecar) {
-            Ok(()) => {
-                metadata_ok = true;
-                if let Some(identity) = recorded_file
-                    .as_ref()
-                    .and_then(|file| crate::file::recording_file_identity(file).ok())
-                {
-                    metadata_update.record_rename(output_path, &target_path, identity);
-                }
-            }
-            Err(error) => tracing::warn!(
-                source = %source_sidecar.display(),
-                target = %target_sidecar.display(),
-                "Failed to rename recording metadata sidecar after library rename: {error}"
-            ),
-        }
+    if let Err(error) = std::fs::rename(&source_sidecar, &target_sidecar) {
+        tracing::warn!(
+            source = %source_sidecar.display(),
+            target = %target_sidecar.display(),
+            "Failed to rename recording metadata sidecar after library rename: {error}"
+        );
+        return Ok(Some((target_path, Naming::SidecarLost)));
+    }
+    if let Some(identity) = recorded_file
+        .as_ref()
+        .and_then(|file| crate::file::recording_file_identity(file).ok())
+    {
+        metadata_update.record_rename(output_path, &target_path, identity);
     }
 
+    let mut naming = Naming::Complete;
     if let Ok(Some(mut renamed_metadata)) = read_recording_metadata(&target_path) {
         if let Some(file_name) = target_path.file_name().and_then(|value| value.to_str()) {
             renamed_metadata.recording_file = file_name.to_string();
             if let Err(error) = write_recording_metadata(&target_path, &renamed_metadata) {
-                metadata_ok = false;
+                naming = Naming::Unverified;
                 tracing::warn!(
                     target = %target_path.display(),
                     "Failed to update recording_file after library rename: {error}"
@@ -106,10 +108,10 @@ fn try_rename_finalized_recording(
             }
         }
     } else {
-        metadata_ok = false;
+        naming = Naming::Unverified;
     }
 
-    Ok(Some((target_path, metadata_ok)))
+    Ok(Some((target_path, naming)))
 }
 
 fn unique_library_path(parent_directory: &Path, current_path: &Path, stem: &str) -> PathBuf {

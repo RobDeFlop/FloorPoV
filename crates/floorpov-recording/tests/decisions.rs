@@ -565,3 +565,74 @@ fn manual_stop_or_reaching_the_minimum_keeps_the_raid() {
         assert!(policy.handle(at(32), Completed(id, Ok(()))).is_empty());
     }
 }
+
+#[test]
+fn unexpected_capture_end_accepts_a_new_key_during_publication_but_never_discards() {
+    let (mut policy, id) = live(Automatic(Raid));
+    assert!(policy.handle(at(2), CaptureEnded(id)).is_empty());
+    assert!(policy.wow_poll().is_none());
+    assert!(policy.handle(at(3), ActivityStarted(MythicPlus)).is_empty());
+    assert_eq!(policy.pending_start(), Some(MythicPlus));
+    only_start(
+        &policy.handle(at(4), Completed(id, Err(PartialVideo))),
+        Automatic(MythicPlus),
+    );
+    assert_eq!(
+        policy.take_warnings(),
+        [SaveWarning {
+            session: id,
+            error: PartialVideo
+        }]
+    );
+    assert!(policy.take_warnings().is_empty());
+}
+
+#[test]
+fn flushed_startup_footage_accepts_successors_only_if_startup_was_not_cancelled() {
+    for result in [Ok(()), Err(PartialVideo), Err(NoVideo)] {
+        for cancelled in [false, true] {
+            let mut policy = RecordingPolicy::new(SETTINGS);
+            let id = only_start(
+                &policy.handle(at(0), ActivityStarted(Raid)),
+                Automatic(Raid),
+            );
+            if cancelled {
+                assert_eq!(
+                    policy.handle(at(1), ActivityEnded(Raid)),
+                    [Action::CancelStart(id)]
+                );
+            }
+            assert!(policy.handle(at(2), CaptureEnded(id)).is_empty());
+            assert!(policy.handle(at(3), ActivityStarted(MythicPlus)).is_empty());
+            assert_eq!(policy.pending_start(), (!cancelled).then_some(MythicPlus));
+            assert!(policy.handle(at(4), ActivityEnded(MythicPlus)).is_empty());
+            assert_eq!(policy.pending_start(), None);
+            assert!(policy.handle(at(5), ActivityStarted(Pvp)).is_empty());
+            assert!(policy.handle(at(6), ActivityEnded(Raid)).is_empty());
+            assert!(policy.wow_poll().is_none());
+            let actions = policy.handle(at(7), Completed(id, result));
+            if cancelled {
+                assert!(actions.is_empty());
+            } else {
+                only_start(&actions, Automatic(Pvp));
+            }
+            assert_eq!(policy.warnings().len(), usize::from(result.is_err()));
+        }
+    }
+}
+
+#[test]
+fn changing_activity_source_clears_the_queued_key_without_cancelling_the_current_grace() {
+    let (mut saving, id) = saving_with_key();
+    assert_eq!(saving.pending_start(), Some(MythicPlus));
+    assert!(saving.handle(at(4), ActivitySourceChanged).is_empty());
+    assert_eq!(saving.pending_start(), None);
+    assert!(saving.handle(at(5), Completed(id, Ok(()))).is_empty());
+    let (mut recording, id) = live(Automatic(MythicPlus));
+    assert!(recording
+        .handle(at(2), ActivityEnded(MythicPlus))
+        .is_empty());
+    let grace = recording.grace_deadline().unwrap();
+    assert!(recording.handle(at(3), ActivitySourceChanged).is_empty());
+    only_stop(&recording.handle(at(7), GraceElapsed(grace)), id, at(7));
+}

@@ -16,20 +16,32 @@ and [mounted Sidebar tests](../../src/contexts/RecordingContext.test.ts).
 ## Three different settings states
 
 - **Form:** the user can edit without committing. A pending navigation request is not a save.
-- **Applied:** [SettingsProvider](../../src/contexts/SettingsContext.tsx) loads the Tauri
-  store, merges defaults and normalizes saved settings. It rejects overlapping saves.
-  [settings.ts](../../src/types/settings.ts) defines frontend defaults and quality presets.
+- **Applied:** [Rust](../../src-tauri/src/recording/applied.rs) reads the saved recording
+  options at startup, applies defaults and validates sources, quality, frame rate, encoder
+  and limits. Invalid options cannot enable unattended capture. The desktop converts GiB
+  to bytes and maps the [quality presets](../../src/types/settings.ts) to bits per second.
+  Rust migrates the legacy output folder and one-time update preference before admission.
+  [SettingsProvider](../../src/contexts/SettingsContext.tsx) reads `get_recording_settings`
+  instead of the store. A native lock serializes this read with `commit_recording_settings`,
+  including rollback. Only a successful save advances the process-local settings revision
+  and updates the controller. An active session keeps its original capture request and
+  [watch binding](06-combat-log.md).
 - **On disk:** Rust reads `recording-settings` in the app data directory's `settings.json`
-  for startup playback access and the saved close preference. An absent or blank output
-  folder falls back to the user's `Videos/FloorPoV` directory. Only an explicit saved
+  for startup playback access and the saved close preference. An absent or `null` settings
+  entry loads [defaults](../../src/types/settings.ts) with automatic recording off and
+  remains editable. An absent or blank output folder falls back to the user's
+  `Videos/FloorPoV` directory. Only an explicit saved
   `closeToTray: true` requests hiding.
 
-[saveRecordingSettings](../../src/services/save-recording-settings.ts) applies a changed
-marker shortcut before writing settings. If registration fails, the new settings are not
-saved. If persistence fails after a shortcut change, it tries to restore both the old
-shortcut and the stored settings. Check the restoration logs before assuming rollback succeeded.
+The [native commit](../../src-tauri/src/recording/applied.rs) rejects a stale revision
+before changing the marker shortcut. If registration fails, it skips the save. If saving
+fails, Rust restores the shared store values and tries to restore the previous shortcut
+before releasing the lock. The webview never writes a second copy to roll back a failure.
+A [recording snapshot](03-recording.md#start) carries `settingsRevision` so a reloaded
+webview can detect a late commit and reread the confirmed options. Rust also checks that
+revision on manual Start. See the [reload tests](../../src/contexts/RecordingContext.test.ts).
 
-After a folder change or earlier playback failure, the service asks Rust to allow the
+After a folder change or earlier playback failure, the [save service](../../src/services/save-recording-settings.ts) asks Rust to allow the
 folder for playback. A failed grant sets `playbackUnavailable` without undoing the save.
 A retry can therefore matter even with the same path. See
 [save tests](../../src/services/save-recording-settings.test.ts) and
@@ -74,6 +86,8 @@ test or native report export, even if the session clears its slot during that wa
 [export owner](09-storage.md) to join the worker even if the caller disappears or the
 worker panics. It waits for a pending save without asking again. Cancellation releases
 the start gate. A [save error](03-recording.md) keeps the app open.
+Before exit `finish_quit` waits for queued warning verification and retries persistence once.
+A persistent warning-store failure is logged and can lose queued changes on exit.
 
 Run the [Windows lifecycle checks](../windows-window-lifecycle.md) for changes to
 single-instance launch, tray or fullscreen behavior. The Rust tests cover queued quit

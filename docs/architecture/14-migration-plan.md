@@ -1,8 +1,7 @@
 # 14. Migration plan
 
-**Steps 1–5 are in place. The remaining work is proposed.**
-The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
-does not authorize the remaining migration. React still runs the automatic policy.
+**The native switch is in place. Warning visuals and Windows qualification remain open.**
+The [workspace decision](../adr/0001-recording-workspace.md) defines the targets.
 
 Move one responsibility at a time and keep the app runnable at each step. Preserve existing
 settings, IPC contracts, MP4s and sidecars unless a separate change explicitly migrates them.
@@ -40,11 +39,10 @@ land. Test each new library separately with `cargo test --locked -p <package>`.
 ## 2. Recording decisions without a second controller
 
 [RecordingPolicy](../../crates/floorpov-recording/src/lib.rs) takes ordered inputs and
-monotonic times. It returns decisions, not commands to the desktop. The app does not depend
-on the library. Keep React as the sole issuer of automatic commands until the switch in step 6.
+monotonic times. It returns decisions, not commands to the desktop. Step 6 connects the library to the app.
 
 The [sequence tests](../../crates/floorpov-recording/tests/decisions.rs) exercise the
-[existing policy cases](../../src/utils/auto-record-policy.test.ts) and the
+[trigger rules](07-auto-recording.md) and the
 [target behavior](13-target-architecture.md#recording-control) with simulated session results.
 They check which actions occur and how many times:
 
@@ -114,7 +112,7 @@ and Tauri event delivery. With the bundled Node runtime, run
 [restricted process fixtures](../../src-tauri/src/wcl_upload/parser.rs).
 
 [Upload error handlers](../../src/contexts/WclUploadContext.tsx) update upload state, not
-[recording control](../../src/contexts/RecordingContext.tsx). The [sidebar](../../src/components/app/Sidebar.tsx)
+[recording control](../../src-tauri/src/recording/controller.rs). The [sidebar](../../src/components/app/Sidebar.tsx)
 calls separate commands. [Recording Stop](../../src-tauri/src/recording/mod.rs) signals
 only the recording session. [Live report Stop](../../src-tauri/src/wcl_upload/mod.rs)
 uses the live upload slot. This is source evidence. The offline checks do not exercise
@@ -142,7 +140,7 @@ measurement and cleanup to blocking workers. [Quota tests](../../crates/floorpov
 check ownership, rollback and deletion results. The [desktop reservation test](../../src-tauri/src/recording/tests.rs)
 checks that a failed reservation leaves other files untouched.
 
-The [short-pull guard](09-storage.md#short-pull-discard) and step 2 policy run separately.
+Step 6 connects the [short-pull guard](09-storage.md#short-pull-discard) and step 2 policy.
 The [policy tests](../../crates/floorpov-recording/tests/decisions.rs) require a short
 automatic raid, automatic Stop and a complete save. The [Windows storage tests](../../crates/floorpov-storage/src/publication/tests.rs)
 check the matching renamed video and sidecars, unrelated and stamped replacements, lost
@@ -221,25 +219,32 @@ These checks do not qualify hardware, gameplay or device audio.
 
 ## 6. Switch control to Rust
 
-The [save warning store](09-storage.md#save-warnings) runs independently of the controller.
-Run `cargo test --locked -p floorpov-storage` on Windows. The [publication tests](../../crates/floorpov-storage/src/publication/tests.rs)
-try an overwrite before stamping and inject a different stamped MP4 as the writer closes.
-The [warning tests](../../crates/floorpov-storage/src/save_warnings/tests.rs) check an equal-size
-replacement with a restored timestamp after restart, unstamped saves, missing evidence,
-retry and stale dismissal. These tests do not exercise desktop classification, event delivery
-or display.
+The [controller](../../src-tauri/src/recording/controller.rs) uses applied settings, the live
+watcher, monotonic deadlines, WoW process checks and native session completion. React no
+longer issues automatic commands, binds the watch, schedules a restart or discards short pulls.
+If validation fails, revert the switch as one unit. Never enable both controllers.
 
-When integrating, keep `PublishedRecording` for confirmed partial and metadata failures.
-Move it to a blocking worker for `into_warning_version` and persistence. Verify that even a
-slow hash does not delay a pending start. Never submit that publication for discard.
+Run `cargo test --locked -p FloorPoV recording::controller::` for the [synthetic desktop tests](../../src-tauri/src/recording/controller/tests.rs).
+They feed complete lines through the live adapter, simulate deadlines, use scripted writers
+and inspect disposable videos and sidecars. They hold the gate across a key start or end to
+check its ordering against Stop and completion. They pause an interrupted writer before
+metadata persistence, then check the old and new rosters separately. They test footage
+flushed before acceptance with and without cancellation, and rejection without footage.
+Other cases include queued starts on success or failure, abandoned keys and matches on
+rotation, manual Stop, quit, folder recovery and changes, blocked sidecar renames, replacement
+after publication and listener loss. Warning tests hold
+verification across the next start and first library read, check both flags together and
+reopen the missing-video store. They check manual activity at attachment and during capture
+against a different start after Stop. The [warning worker](../../src-tauri/src/recording/warnings.rs)
+tests retry and dismissal.
 
-Connect the native controller to applied settings, the watcher, WoW process checks and session
-completion. In the same change, retire React's automatic timers, pending starts and discard calls.
-Keep manual commands and status display. If the switch fails validation, revert the switch as a
-unit. Never run two controllers with permission to act.
-
-Pass only the matching session's complete publication to the step 4 guard when policy
-returns `ConsiderDiscard`. Repeat the replacement and manual Stop cases through the adapter.
+[Mounted tests](../../src/contexts/RecordingContext.test.ts) exercise revision ordering,
+stale Stop handlers, missing replies, null settings and reload during
+[settings commit or rollback](../../src-tauri/src/recording/applied.rs) with simulated IPC.
+[Storage tests](../../crates/floorpov-storage/src/save_warnings/tests.rs) check persisted
+video identity and hold stale warning and quota probes open during publication. These tests
+do not qualify hardware, an actual WebView2 crash, simultaneous live upload, the warning
+visuals or a complete app restart.
 
 Before shipping, repeat the sequences from step 2 through the desktop adapter. With no UI
 listener, start an eligible pull, stop it and verify the saved video and metadata. Drop listeners

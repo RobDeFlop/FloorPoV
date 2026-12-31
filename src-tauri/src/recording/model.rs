@@ -33,6 +33,8 @@ pub(crate) type RecordingCutoff = Arc<std::sync::OnceLock<Instant>>;
 
 #[derive(Default)]
 pub struct RecordingState {
+    pub(super) controller: Option<super::controller::Controller>,
+    pub(super) combat_watch: crate::combat_log::watch::CombatWatch,
     pub(super) diagnostics: super::session::diagnostics::DiagnosticState,
     pub(super) session_id: Option<String>,
     pub(crate) is_recording: bool,
@@ -52,11 +54,15 @@ impl RecordingState {
     }
 
     pub(crate) fn take_stop_signal(&mut self) -> Option<mpsc::Sender<()>> {
+        self.take_stop_at(Instant::now())
+    }
+
+    pub(super) fn take_stop_at(&mut self, cutoff: Instant) -> Option<mpsc::Sender<()>> {
         if self.is_stopping {
             return None;
         }
         let stop_tx = self.stop_tx.take()?;
-        self.cutoff.get_or_init(Instant::now);
+        self.cutoff.get_or_init(|| cutoff);
         self.is_stopping = true;
         Some(stop_tx)
     }

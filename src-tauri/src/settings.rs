@@ -123,7 +123,7 @@ pub(crate) fn output_folder_from_settings_value(value: &serde_json::Value) -> Op
         .map(ToOwned::to_owned)
 }
 
-fn read_saved_settings(app_handle: &AppHandle) -> Option<serde_json::Value> {
+pub(crate) fn read_saved_settings(app_handle: &AppHandle) -> Option<serde_json::Value> {
     let app_data_dir = app_handle.path().app_data_dir().ok()?;
     let settings_path = app_data_dir.join("settings.json");
     let contents = std::fs::read_to_string(settings_path).ok()?;
@@ -197,11 +197,46 @@ pub async fn get_folder_size(path: String) -> Result<u64, String> {
         .map_err(|error| format!("Failed to measure recording storage: {error}"))?
 }
 
+#[derive(Serialize)]
+pub(crate) struct LibraryRecording {
+    #[serde(flatten)]
+    recording: RecordingInfo,
+    #[serde(flatten)]
+    warnings: floorpov_storage::save_warnings::EntryWarnings,
+}
+
+fn library_recordings(
+    folder: &Path,
+    warnings: &floorpov_storage::save_warnings::SaveWarnings,
+) -> Result<Vec<LibraryRecording>, String> {
+    Ok(read_recordings_list(folder)?
+        .into_iter()
+        .map(|recording| {
+            let warnings = warnings
+                .warnings_for_row(&recording)
+                .unwrap_or_else(|error| {
+                    tracing::debug!(%error, "Could not verify recording warnings");
+                    Default::default()
+                });
+            LibraryRecording {
+                recording,
+                warnings,
+            }
+        })
+        .collect())
+}
+
 #[tauri::command]
-pub async fn get_recordings_list(folder_path: String) -> Result<Vec<RecordingInfo>, String> {
-    tauri::async_runtime::spawn_blocking(move || read_recordings_list(Path::new(&folder_path)))
-        .await
-        .map_err(|error| format!("Recordings list task failed: {error}"))?
+pub(crate) async fn get_recordings_list(
+    folder_path: String,
+    warnings: tauri::State<'_, crate::recording::warnings::Warnings>,
+) -> Result<Vec<LibraryRecording>, String> {
+    let warnings = warnings.for_library().await;
+    tauri::async_runtime::spawn_blocking(move || {
+        library_recordings(Path::new(&folder_path), &warnings)
+    })
+    .await
+    .map_err(|error| format!("Recordings list task failed: {error}"))?
 }
 
 #[tauri::command]

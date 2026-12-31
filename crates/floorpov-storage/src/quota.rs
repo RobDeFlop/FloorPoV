@@ -226,7 +226,7 @@ pub(crate) fn open_owned_recording(
     mut options: OpenOptions,
 ) -> io::Result<Option<(File, Metadata)>> {
     options.read(true);
-    let Some((mut file, metadata)) = open_regular_recording(path, options)? else {
+    let Some((mut file, metadata)) = crate::file::open_library_recording(path, options)? else {
         return Ok(None);
     };
     if !marker::has_storage_ownership(&mut file, metadata.len())? {
