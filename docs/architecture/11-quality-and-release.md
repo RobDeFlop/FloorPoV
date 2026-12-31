@@ -25,6 +25,19 @@ check. Existing exceptions cannot grow beyond the per-file line and long-line co
 after reducing an exception. Never raise allowances to make a check pass.
 [Hook tests](../../scripts/pi-quality.test.ts) run with the frontend gate.
 
+Use `-Changed -Since <commit>` for local iteration. UI-only and Rust-only paths
+select the corresponding suite. Mixed, unknown or empty changes run the full gate.
+`-Frontend -FrontendTest src/utils/auto-record-policy.test.ts` or
+`-Backend -Test <name>` narrows one test suite. An empty match fails.
+Do not replace final checks with a filter.
+
+The [reviewer tools](../../scripts/review-tools.ts) compare against the starting
+commit and run an unfiltered gate in a [temporary copy](../../scripts/review-snapshot.ts)
+including non-ignored new files. The copy has an empty Git history, no ignored local
+assets and a fresh build directory. The reviewer removes it even on failure.
+This is not a security sandbox: only run trusted code. If inputs are missing,
+report the failure rather than reusing the worker's results.
+
 A browser preview cannot establish that Windows capture or native commands work. For a
 change to recording, exercise start, target loss and recovery, stop and playback of the
 saved file. Verify audio and log alignment separately. For window changes run the
