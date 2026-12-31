@@ -25,6 +25,7 @@ function Invoke-Check([string]$Name, [bool]$Enabled, [scriptblock]$Command) {
 
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
+  Invoke-Check 'Source limits' $true { & "$PSScriptRoot/check-limits.ps1" }
   Invoke-Check 'TypeScript' (!$Backend) { bunx tsc --noEmit }
   Invoke-Check 'Frontend tests' (!$Backend) { bun test }
   Invoke-Check 'Rust check' (!$Frontend) {

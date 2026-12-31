@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check source limits
+        run: ./scripts/check-limits.ps1
+
       - name: Check types
         run: bunx tsc --noEmit
 

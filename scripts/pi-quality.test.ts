@@ -1,44 +1,42 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import quality from "../.pi/extensions/quality";
 
-test("Pi adds advisory hints only to successful source edits in the project", async () => {
+test("the Pi edit hook checks columns and file growth, not function length", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "floorpov-pi-"));
   try {
+    for (const file of ["scripts/check-limits.ps1", ".claude/hooks/limits-hook.ps1"]) {
+      await mkdir(join(cwd, file, ".."), { recursive: true });
+      await copyFile(file, join(cwd, file));
+    }
     await mkdir(join(cwd, "src"));
     let handler;
     quality({ on(name, callback) {
       expect(name).toBe("tool_result");
       handler = callback;
     } });
-    const check = (path: string, toolName = "edit", isError = false) =>
+    const check = (toolName = "edit", isError = false, path = "src/demo.ts") =>
       handler({ toolName, isError, input: { path }, content: [], structuredContent: 42 }, { cwd });
-    for (const [file, declaration] of [
-      ["demo.tsx", "export function demo() {"],
-      ["demo.rs", "pub fn demo() {"],
-      ["demo.ts", "const demo = () => {"],
-    ]) {
-      const path = join("src", file);
-      const body = (n: number) => declaration + "\r\n".repeat(n - 1) + "}\r\n";
-      await writeFile(join(cwd, path), body(150));
-      expect(await check(path)).toBeUndefined();
-      await writeFile(join(cwd, path), body(151));
-      expect((await check(path)).content[0].text).toContain("function at line 1");
-    }
-    const source = "<<<<<<< ours\n" + "x\n".repeat(600);
-    await writeFile(join(cwd, "src/demo.ts"), source);
-    await writeFile(join(cwd, "other.ts"), source);
-    const result = await check("src/demo.ts", "write");
+    const path = join(cwd, "src/demo.ts");
+    await writeFile(path, "x".repeat(150) + "\r\n" + "x\r\n".repeat(599));
+    expect(await check()).toBeUndefined();
+    await writeFile(path, "x".repeat(151) + "\n" + "x\n".repeat(600));
+    const result = await check("write");
     expect(result.structuredContent).toBe(42);
     expect(result.content[0].text).toContain("601 lines");
-    expect(result.content[0].text).toContain("merge markers");
-    expect(await check("src/../other.ts")).toBeUndefined();
-    expect(await check("src/demo.ts", "bash")).toBeUndefined();
-    expect(await check("src/demo.ts", "write", true)).toBeUndefined();
-    expect(await check("src/gone.ts")).toBeUndefined();
+    expect(result.content[0].text).toContain("150 characters");
+    await writeFile(join(cwd, "scripts/limits-baseline.txt"), "601 1 src/demo.ts\n");
+    expect(await check()).toBeUndefined();
+    await writeFile(path, "<<<<<<< ours\n" + "x\n".repeat(601));
+    const failure = (await check()).content[0].text;
+    expect(failure).toContain("may not grow");
+    expect(failure).toContain("merge markers");
+    expect(await check("bash")).toBeUndefined();
+    expect(await check("edit", true)).toBeUndefined();
+    expect(await check("edit", false, "gone.ts")).toBeUndefined();
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
-});
+}, 30000);

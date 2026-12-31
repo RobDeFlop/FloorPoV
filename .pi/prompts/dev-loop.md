@@ -74,7 +74,7 @@ failures. Never exceed the review limit above or bypass a required user decision
    are not deliverables. No design edits, reinterpretation of unresolved choices or progress
    files. Run `bun run check -Frontend` for frontend or Pi tooling, `-Backend` for Rust
    and `-Full` for mixed or build changes. Include targeted checks from the brief.
-   Size hints are advisory. Verify suspected issues before acting.
+   Fix source limit failures. Never increase a baseline or silence a check.
    Keep the worker run ID. Require changed paths, test evidence and remaining risks.
    Resolve blocked work and failing checks before review.
 4. **Review.** Give a fresh read-only `reviewer` the brief, spec, exact task diff (including

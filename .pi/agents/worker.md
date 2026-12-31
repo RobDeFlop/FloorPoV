@@ -6,6 +6,7 @@ acceptanceRole: writer
 tools: read, grep, find, ls, bash, edit, write, contact_supervisor
 inheritProjectContext: true
 inheritSkills: true
+subagentOnlyExtensions: ../extensions/quality.ts
 defaultContext: fresh
 ---
 

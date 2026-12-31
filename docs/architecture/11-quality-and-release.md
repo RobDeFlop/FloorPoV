@@ -16,11 +16,13 @@ installation. Use `bun run check -Full` for both, including the frontend build. 
 also runs `cargo check --workspace --locked` against the app manifest in Rust modes.
 It does not run commitlint or opt-in hardware tests.
 
-In trusted Pi sessions the [quality hook](../../.pi/extensions/quality.ts) adds hints
-after successful edit and write tools on project source. It flags conflict markers,
-files over 600 lines and likely functions over 150 lines. Function detection uses
-indentation and common declarations, so check the code before acting. These are
-advisory thresholds, not review rules. Shell edits do not trigger this hook.
+In trusted Pi sessions the [quality hook](../../.pi/extensions/quality.ts) reports
+violations after successful edits and writes. It does not undo edits. Shell changes
+are checked by [the same checker](../../scripts/check-limits.ps1) in every gate mode
+and CI. Merge markers, lines over 150 characters and files over 600 lines fail the
+check. Existing exceptions cannot grow beyond the per-file line and long-line counts in
+[the baseline](../../scripts/limits-baseline.txt). Run `scripts/check-limits.ps1 -Tighten`
+after reducing an exception. Never raise allowances to make a check pass.
 [Hook tests](../../scripts/pi-quality.test.ts) run with the frontend gate.
 
 A browser preview cannot establish that Windows capture or native commands work. For a
