@@ -1,7 +1,7 @@
 # 14. Migration plan
 
 **Steps 1 and 2 are implemented. Step 3 covers log interpretation, activity selection,
-API requests and upload payloads so far.**
+authentication, API requests and upload payloads so far.**
 The rest of the upload extraction and steps 4–6 remain proposals.
 The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
 does not authorize the remaining migration. React still runs the automatic policy.
@@ -79,6 +79,9 @@ Run `cargo test --locked -p floorpov-wcl` for these offline checks:
 
 - [Activity selection](../../crates/floorpov-wcl/src/selection.rs): raw boundary times, group
   order, fight keys and membership.
+- [Authentication](../../crates/floorpov-wcl/src/auth_service.rs): use an in-memory store
+  and simulated login results to check stale restores, competing logins, retries, session
+  reuse and the difference between signing out and forgetting credentials.
 - [API client](../../crates/floorpov-wcl/src/client.rs): guild mapping, segment numbering and
   retry delays. [Error tests](../../crates/floorpov-wcl/src/error.rs) check status messages
   and authentication failures.
@@ -90,11 +93,10 @@ The [desktop test](../../src-tauri/src/wcl_upload/core.rs)
 `upload_selects_only_scanned_fights_and_rejects_a_replaced_log` checks selected IDs and
 file replacement with synthetic fights and no login or network requests.
 
-[Authentication state](../../src-tauri/src/wcl_upload/auth_service.rs) and file and live
-upload coordination still belong to the desktop. When moving them, keep
-[resource lookup](../../src-tauri/src/wcl_upload/filesystem.rs) and Tauri event delivery in
-the app. Preserve the [restricted Node process](10-warcraft-logs.md). Use controlled inputs
-to test stale login restores, stop during startup, rotation, final drain and
+The desktop still coordinates file and live uploads. When moving that coordination, keep
+[saved login storage](../../src-tauri/src/wcl_upload/auth.rs), [resource lookup](../../src-tauri/src/wcl_upload/filesystem.rs)
+and Tauri event delivery in the app. Preserve the [restricted Node process](10-warcraft-logs.md).
+Use controlled inputs to test stop during startup, rotation, final drain and
 [closure after a send failure](../../src-tauri/src/wcl_upload/core.rs).
 Confirm upload errors never pause recording and recording stops never close live reports.
 

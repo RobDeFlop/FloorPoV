@@ -8,17 +8,21 @@ subscribes to progress and completion [events](../../src-tauri/src/wcl_upload/ev
 
 ## Authentication and parser
 
-[auth.rs](../../src-tauri/src/wcl_upload/auth.rs) uses the OS keyring for saved logins.
-[WclAuthService](../../src-tauri/src/wcl_upload/auth_service.rs) separates a current
-session from saved credentials. Sign-out invalidates pending authentication and drops
-the session. Forget also clears saved credentials. Generation checks prevent stale
-restores from overwriting newer login decisions. Check the stale-login tests here when
-changing the order of UI actions.
+The desktop registers one [WclAuthService](../../crates/floorpov-wcl/src/auth_service.rs)
+from `floorpov-wcl`. The service serializes session changes with saved login access.
+The [desktop adapter](../../src-tauri/src/wcl_upload/auth.rs) handles the OS keyring,
+account matching and legacy migration. The service releases its lock before looking up
+the client version or sending a login request.
 
-The desktop owns the session lifetime. [WclSession](../../crates/floorpov-wcl/src/client.rs)
-in `floorpov-wcl` manages cookies and sends login, guild, parser and report requests.
+Sign-out invalidates pending authentication and drops the session. Forget also clears
+saved credentials. Generation checks prevent stale restores from replacing a newer
+session and stale logins from saving credentials. See the service tests for both cases.
+
+[WclSession](../../crates/floorpov-wcl/src/client.rs) manages cookies and sends login,
+guild, parser and report requests.
 [UploadError](../../crates/floorpov-wcl/src/error.rs) identifies HTTP 401 and 403 as
-authentication failures. The desktop decides when to invalidate or restore a session.
+authentication failures. The desktop passes errors to the service for invalidation and
+requests a session before starting an upload.
 
 The [parser launcher](../../src-tauri/src/wcl_upload/parser.rs) starts a separate Node
 process with permission restrictions. [Runtime lookup](../../src-tauri/src/wcl_upload/filesystem.rs)

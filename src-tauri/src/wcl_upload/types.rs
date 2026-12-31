@@ -48,33 +48,6 @@ pub struct WclAuthStatusRequest {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum WclAuthState {
-    SignedOut,
-    Authenticated,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WclAuthStatus {
-    pub status: WclAuthState,
-    pub authenticated_email: Option<String>,
-    pub user_name: Option<String>,
-    pub saved_email: Option<String>,
-    pub has_any_saved_credentials: bool,
-    pub has_saved_credentials_for_email: bool,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WclLoginRequest {
-    pub email: String,
-    pub password: Option<String>,
-    pub use_saved_login: Option<bool>,
-    pub remember_login: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct StartWclUploadResponse {
     pub report_url: String,
     pub report_code: String,
@@ -206,10 +179,4 @@ pub(crate) struct LiveUploadRuntime {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct SavedLoginMetadata {
     pub saved_email: String,
-}
-
-#[derive(Debug)]
-pub(crate) struct ResolvedLoginCredentials {
-    pub email: String,
-    pub password: String,
 }

@@ -1,7 +1,7 @@
 use floorpov_wcl::{
     ends_activity_boundary, fight_selection_key, is_encounter_fight_candidate,
     normalize_report_description, parse_start_date_from_filename, starts_activity_boundary,
-    ActivityScan, CreateReportRequest, ParserFight, UploadError, WclSession,
+    ActivityScan, CreateReportRequest, ParserFight, UploadError, WclAuthService, WclSession,
 };
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -407,7 +407,7 @@ pub fn start_wcl_live_upload(
     request: StartWclLiveUploadRequest,
     session: WclSession,
     user_name: Option<String>,
-    auth_service: crate::wcl_upload::auth_service::WclAuthService,
+    auth_service: WclAuthService,
     pending: PendingLiveUpload<'_>,
 ) -> Result<StartWclLiveUploadResponse, String> {
     let (completion_sender, completion) = watch::channel(false);

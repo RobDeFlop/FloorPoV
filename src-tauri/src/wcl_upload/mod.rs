@@ -1,5 +1,4 @@
 mod auth;
-mod auth_service;
 mod constants;
 mod core;
 mod events;
@@ -10,7 +9,9 @@ mod types;
 mod upload_pipeline;
 mod validation;
 
-pub use auth_service::WclAuthService;
+use auth::KeyringStore;
+pub use floorpov_wcl::WclAuthService;
+use floorpov_wcl::{WclAuthStatus, WclLoginRequest};
 
 async fn run_wcl_auth_task<T, E>(
     app_handle: &tauri::AppHandle,
@@ -38,7 +39,7 @@ pub async fn start_wcl_upload(
 ) -> Result<types::StartWclUploadResponse, String> {
     let authenticated =
         run_wcl_auth_task(&app_handle, &auth_service, |app_handle, auth_service| {
-            auth_service.session_or_restore(app_handle)
+            auth_service.session_or_restore(&KeyringStore(app_handle))
         })
         .await?;
     let result = core::start_wcl_upload(
@@ -67,7 +68,7 @@ pub async fn scan_wcl_log(
 ) -> Result<types::WclLogScanResponse, String> {
     let authenticated =
         run_wcl_auth_task(&app_handle, &auth_service, |app_handle, auth_service| {
-            auth_service.session_or_restore(app_handle)
+            auth_service.session_or_restore(&KeyringStore(app_handle))
         })
         .await?;
     let result = core::scan_wcl_log(
@@ -112,12 +113,14 @@ pub async fn get_wcl_auth_status(
     app_handle: tauri::AppHandle,
     auth_service: tauri::State<'_, WclAuthService>,
     request: Option<types::WclAuthStatusRequest>,
-) -> Result<types::WclAuthStatus, String> {
+) -> Result<WclAuthStatus, String> {
     let email = request.and_then(|request| request.email);
     run_wcl_auth_task(
         &app_handle,
         &auth_service,
-        move |app_handle, auth_service| auth_service.status(app_handle, email.as_deref()),
+        move |app_handle, auth_service| {
+            auth_service.status(&KeyringStore(app_handle), email.as_deref())
+        },
     )
     .await
 }
@@ -126,11 +129,11 @@ pub async fn get_wcl_auth_status(
 pub async fn restore_wcl_session(
     app_handle: tauri::AppHandle,
     auth_service: tauri::State<'_, WclAuthService>,
-) -> Result<types::WclAuthStatus, String> {
+) -> Result<WclAuthStatus, String> {
     run_wcl_auth_task(
         &app_handle,
         &auth_service,
-        move |app_handle, auth_service| auth_service.restore(app_handle),
+        move |app_handle, auth_service| auth_service.restore(&KeyringStore(app_handle)),
     )
     .await
 }
@@ -139,12 +142,12 @@ pub async fn restore_wcl_session(
 pub async fn login_wcl(
     app_handle: tauri::AppHandle,
     auth_service: tauri::State<'_, WclAuthService>,
-    request: types::WclLoginRequest,
-) -> Result<types::WclAuthStatus, String> {
+    request: WclLoginRequest,
+) -> Result<WclAuthStatus, String> {
     run_wcl_auth_task(
         &app_handle,
         &auth_service,
-        move |app_handle, auth_service| auth_service.login(app_handle, request),
+        move |app_handle, auth_service| auth_service.login(&KeyringStore(app_handle), request),
     )
     .await
 }
@@ -153,11 +156,11 @@ pub async fn login_wcl(
 pub async fn sign_out_wcl(
     app_handle: tauri::AppHandle,
     auth_service: tauri::State<'_, WclAuthService>,
-) -> Result<types::WclAuthStatus, String> {
+) -> Result<WclAuthStatus, String> {
     run_wcl_auth_task(
         &app_handle,
         &auth_service,
-        move |app_handle, auth_service| auth_service.sign_out(app_handle),
+        move |app_handle, auth_service| auth_service.sign_out(&KeyringStore(app_handle)),
     )
     .await
 }
@@ -166,11 +169,11 @@ pub async fn sign_out_wcl(
 pub async fn clear_wcl_saved_login(
     app_handle: tauri::AppHandle,
     auth_service: tauri::State<'_, WclAuthService>,
-) -> Result<types::WclAuthStatus, String> {
+) -> Result<WclAuthStatus, String> {
     run_wcl_auth_task(
         &app_handle,
         &auth_service,
-        move |app_handle, auth_service| auth_service.forget(app_handle),
+        move |app_handle, auth_service| auth_service.forget(&KeyringStore(app_handle)),
     )
     .await
 }
@@ -181,11 +184,11 @@ pub async fn fetch_wcl_guilds(
     auth_service: tauri::State<'_, WclAuthService>,
 ) -> Result<types::FetchWclGuildsResponse, String> {
     run_wcl_auth_task(&app_handle, &auth_service, |app_handle, auth_service| {
-        let authenticated = auth_service.session_or_restore(app_handle)?;
+        let authenticated = auth_service.session_or_restore(&KeyringStore(app_handle))?;
         match core::fetch_wcl_guilds(&authenticated.session, authenticated.email) {
             Err(error) if error.is_authentication_failure() => {
                 auth_service.invalidate_if_authentication_failed(&error.to_string())?;
-                let restored = auth_service.session_or_restore(app_handle)?;
+                let restored = auth_service.session_or_restore(&KeyringStore(app_handle))?;
                 core::fetch_wcl_guilds(&restored.session, restored.email)
             }
             result => result,
@@ -212,7 +215,7 @@ pub async fn start_wcl_live_upload(
         &auth_service,
         move |app_handle, auth_service| {
             pending.check_stopped()?;
-            let authenticated = auth_service.session_or_restore(app_handle);
+            let authenticated = auth_service.session_or_restore(&KeyringStore(app_handle));
             pending.check_stopped()?;
             let authenticated = authenticated.map_err(|error| error.to_string())?;
             core::start_wcl_live_upload(
