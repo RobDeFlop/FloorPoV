@@ -137,7 +137,7 @@ does not use the wider `isFinalizing` diagnostics lock: a normal acknowledged St
 missing events still permits a manual or [queued](07-auto-recording.md) start attempt.
 
 For regression coverage see the quit, reservation and manual marker tests in
-`recording/mod.rs` and the publish failure cases in
+[recording/tests.rs](../../src-tauri/src/recording/tests.rs) and the publish failure cases in
 [segments.rs](../../src-tauri/src/recording/segments.rs).
 
 ### Diagnosing a visible clocked Stop

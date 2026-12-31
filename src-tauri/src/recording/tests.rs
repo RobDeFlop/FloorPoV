@@ -38,29 +38,12 @@ impl Drop for RecordingTestFolder {
 }
 
 pub(crate) fn write_library_mp4_fixture(path: &Path, media_bytes: u32) {
-    let mut file = File::create(path).unwrap();
+    let mut file = fs::File::create(path).unwrap();
     file.write_all(b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00\x00\x00\x00\x08moov")
         .unwrap();
     file.write_all(&(media_bytes + 8).to_be_bytes()).unwrap();
     file.write_all(b"mdat").unwrap();
     file.set_len(32 + u64::from(media_bytes)).unwrap();
-}
-
-#[test]
-fn reserve_recording_output_leaves_existing_mp4_untouched() {
-    let folder = RecordingTestFolder::new();
-    let existing_path = folder.path().join("screen_recording_20260908_151832.mp4");
-    fs::write(&existing_path, b"unrelated").unwrap();
-
-    let (reserved, reservation) =
-        reserve_recording_output(folder.path(), "screen", "20260908_151832")
-            .expect("an unused output filename");
-    #[cfg(windows)]
-    assert!(fs::rename(&reserved, folder.path().join("moved.mp4")).is_err());
-    drop(reservation);
-    assert_ne!(Path::new(&reserved), existing_path);
-    assert_eq!(fs::metadata(reserved).unwrap().len(), 0);
-    assert_eq!(fs::read(existing_path).unwrap(), b"unrelated");
 }
 
 #[cfg(windows)]
@@ -83,33 +66,12 @@ fn prepare_recording_storage_preserves_old_recordings_when_reservation_fails() {
     }
 
     let result = prepare_recording_storage(folder.path(), "screen", "20260908_151832", 1, 1);
-    assert!(result.is_err());
-    assert!(folder.path().join("older.mp4").is_file());
-    assert!(folder.path().join("newer.mp4").is_file());
-}
-
-#[cfg(windows)]
-#[test]
-fn prepare_recording_storage_discards_only_its_reservation_when_quota_refuses_start() {
-    let folder = RecordingTestFolder::new();
-    let owned = folder.path().join("owned.mp4");
-    write_library_mp4_fixture(&owned, 64);
-    finish_library_recording(owned.to_str().unwrap());
-    let limit = fs::metadata(&owned).unwrap().len();
-    let unrelated = folder.path().join("screen_recording_20260908_151832.mp4");
-    fs::write(&unrelated, b"unrelated").unwrap();
-
-    let result = prepare_recording_storage(folder.path(), "screen", "20260908_151832", limit, 1);
     assert_eq!(
         result.err().as_deref(),
-        Some("Cannot delete the only recording. Increase storage limit.")
+        Some("Could not find an unused recording filename")
     );
-    assert!(owned.is_file());
-    assert_eq!(fs::read(unrelated).unwrap(), b"unrelated");
-    assert!(!folder
-        .path()
-        .join("screen_2_recording_20260908_151832.mp4")
-        .exists());
+    assert!(folder.path().join("older.mp4").is_file());
+    assert!(folder.path().join("newer.mp4").is_file());
 }
 
 #[test]

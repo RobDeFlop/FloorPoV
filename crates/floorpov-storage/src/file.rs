@@ -9,8 +9,9 @@ use std::os::windows::{
 };
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
-    FileIdInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_SHARE_READ,
+    FileDispositionInfo, FileIdInfo, GetFileInformationByHandleEx, SetFileInformationByHandle,
+    DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_ID_INFO, FILE_SHARE_READ,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,4 +92,81 @@ pub fn open_regular_recording(
         return Ok(None);
     }
     Ok(metadata.is_file().then_some((file, metadata)))
+}
+
+pub fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+        let wide = |path: &Path| {
+            path.as_os_str()
+                .encode_wide()
+                .chain([0])
+                .collect::<Vec<_>>()
+        };
+        // Unlike fs::rename, MoveFileW never replaces a competing destination.
+        if unsafe { MoveFileW(wide(source).as_ptr(), wide(destination).as_ptr()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    std::fs::hard_link(source, destination)
+}
+
+#[cfg(windows)]
+pub fn discard_synthetic_file(path: &Path, expected: RecordingFileIdentity) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options
+        .access_mode(FILE_GENERIC_READ | DELETE)
+        .share_mode(FILE_SHARE_READ);
+    let Some((file, _)) = open_regular_recording(path, options)? else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    if recording_file_identity(&file)? != expected {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    mark_recording_for_deletion(&file)
+}
+
+pub fn discard_empty_recording(path: &Path, expected: RecordingFileIdentity) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        let mut options = OpenOptions::new();
+        options
+            .access_mode(FILE_GENERIC_READ | DELETE)
+            .share_mode(FILE_SHARE_READ);
+        match open_regular_recording(path, options) {
+            Ok(Some((file, metadata)))
+                if metadata.len() == 0 && recording_file_identity(&file)? == expected =>
+            {
+                mark_recording_for_deletion(&file)?;
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (path, expected);
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn mark_recording_for_deletion(file: &File) -> io::Result<()> {
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: The file handle and correctly sized disposition stay valid for this call.
+    let changed = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const disposition).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if changed == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }

@@ -30,8 +30,9 @@ an entry and link the replacement.
 [ADR 0001](../adr/0001-recording-workspace.md) records the owner's acceptance of T-01 through
 T-13. T-07 through T-09, T-12 and T-13 are implemented. T-06 has a standalone implementation.
 T-11 is partially implemented: [sidecars, library naming and file identity](09-storage.md#metadata-updates)
-and [discovery and explicit deletion](09-storage.md#library-operations) are in `floorpov-storage`.
-The desktop still handles reservations, ownership and quota cleanup.
+as well as [discovery and explicit deletion](09-storage.md#library-operations) and
+[reservations, ownership and quota cleanup](09-storage.md#reserving-space) are in
+`floorpov-storage`. The exact published-file check for short pulls is not implemented.
 The other IDs remain targets for the running app.
 Keep the IDs and add implementation evidence as changes land. See the
 [target architecture](13-target-architecture.md) for how the decisions fit together.

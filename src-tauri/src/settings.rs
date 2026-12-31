@@ -1,12 +1,13 @@
 use floorpov_storage::library::{delete_recording_files, read_recordings_list, RecordingInfo};
+use floorpov_storage::quota::{
+    cleanup_recording_storage, measure_recording_storage, CleanupResult,
+};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, Metadata};
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 
-use crate::recording::{metadata as recording_metadata, storage};
+use crate::recording::metadata as recording_metadata;
 
 fn default_capture_source() -> String {
     "monitor".to_string()
@@ -101,13 +102,6 @@ impl RecordingSettings {
     }
 }
 
-#[derive(Serialize, Clone)]
-pub struct CleanupResult {
-    pub deleted_count: usize,
-    pub freed_bytes: u64,
-    pub deleted_files: Vec<String>,
-}
-
 #[tauri::command]
 pub fn get_default_output_folder() -> Result<String, String> {
     let home_dir = std::env::var("USERPROFILE")
@@ -198,41 +192,9 @@ pub fn allow_recordings_folder(app: AppHandle, folder_path: String) -> Result<()
 
 #[tauri::command]
 pub async fn get_folder_size(path: String) -> Result<u64, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        Ok(owned_recordings_size(&read_owned_recordings(Path::new(
-            &path,
-        ))?))
-    })
-    .await
-    .map_err(|error| format!("Failed to measure recording storage: {error}"))?
-}
-
-fn read_owned_recordings(folder: &Path) -> Result<Vec<(PathBuf, Metadata)>, String> {
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.to_string()),
-    };
-    let mut recordings = Vec::new();
-    for entry in entries {
-        let path = entry.map_err(|error| error.to_string())?.path();
-        if path.extension().is_none_or(|ext| ext != "mp4") {
-            continue;
-        }
-        match storage::owned_recording_metadata(&path) {
-            Ok(Some(metadata)) => recordings.push((path, metadata)),
-            Ok(None) => {}
-            Err(error) => tracing::warn!(
-                path = %path.display(),
-                "Could not verify recording storage ownership: {error}"
-            ),
-        }
-    }
-    Ok(recordings)
-}
-
-fn owned_recordings_size(recordings: &[(PathBuf, Metadata)]) -> u64 {
-    recordings.iter().map(|(_, metadata)| metadata.len()).sum()
+    tauri::async_runtime::spawn_blocking(move || measure_recording_storage(Path::new(&path)))
+        .await
+        .map_err(|error| format!("Failed to measure recording storage: {error}"))?
 }
 
 #[tauri::command]
@@ -334,64 +296,6 @@ pub async fn cleanup_old_recordings(
     })
     .await
     .map_err(|error| format!("Failed to run recording storage cleanup: {error}"))?
-}
-
-pub(crate) fn cleanup_recording_storage(
-    folder: &Path,
-    max_bytes: u64,
-    required_space: u64,
-) -> Result<CleanupResult, String> {
-    let mut recordings = read_owned_recordings(folder)?;
-    let current_size = owned_recordings_size(&recordings);
-    let target_size = max_bytes.saturating_sub(required_space);
-
-    if current_size <= target_size {
-        return Ok(CleanupResult {
-            deleted_count: 0,
-            freed_bytes: 0,
-            deleted_files: Vec::new(),
-        });
-    }
-
-    // The estimate guides deletion but must not block a start that is below the limit.
-    if recordings.len() == 1 && current_size >= max_bytes {
-        return Err("Cannot delete the only recording. Increase storage limit.".to_string());
-    }
-
-    recordings.sort_by(|(left_path, left), (right_path, right)| {
-        left.created()
-            .or_else(|_| left.modified())
-            .ok()
-            .cmp(&right.created().or_else(|_| right.modified()).ok())
-            .then_with(|| left_path.cmp(right_path))
-    });
-    let deletable_count = recordings.len().saturating_sub(1);
-    let mut freed_bytes: u64 = 0;
-    let mut deleted_files = Vec::new();
-    for (path, _) in recordings.into_iter().take(deletable_count) {
-        if current_size.saturating_sub(freed_bytes) <= target_size {
-            break;
-        }
-
-        let size_bytes = match storage::delete_owned_recording(&path) {
-            Ok(Some(size_bytes)) => size_bytes,
-            Ok(None) => continue,
-            Err(error) => {
-                tracing::warn!(path = %path.display(), "Failed to delete old recording: {error}");
-                continue;
-            }
-        };
-        freed_bytes += size_bytes;
-        if let Some(filename) = path.file_name() {
-            deleted_files.push(filename.to_string_lossy().into_owned());
-        }
-    }
-
-    Ok(CleanupResult {
-        deleted_count: deleted_files.len(),
-        freed_bytes,
-        deleted_files,
-    })
 }
 
 #[cfg(test)]

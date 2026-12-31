@@ -73,12 +73,14 @@ account data. There is no upload. See [report, race and rollback tests](../../sr
 
 ## Reserving space
 
-[prepare_recording_storage](../../src-tauri/src/recording/mod.rs) reserves a new path and
-records the file identity **before** automatic deletion. An existing output must not be
-truncated and a failed reservation must not evict other recordings. A rejected cleanup
-attempts to discard the reservation.
+The [desktop session](../../src-tauri/src/recording/session/mod.rs) supplies the folder,
+prefix, local timestamp, limit and estimate. [prepare_recording_storage](../../crates/floorpov-storage/src/quota.rs)
+tries the original name and variants numbered 2 through 100 with create-new access. It records the
+file identity **before** automatic deletion. A failed reservation cannot evict other
+recordings. If identity lookup or cleanup fails, storage attempts to discard only the
+reservation by handle. The empty reservation has no ownership marker.
 
-[cleanup_recording_storage](../../src-tauri/src/settings.rs) aims for the quota minus the
+[cleanup_recording_storage](../../crates/floorpov-storage/src/quota.rs) aims for the quota minus the
 requested space, floored at zero. Capture estimates one hour at the effective bitrate plus
 10%. That estimate is not a disk-space guarantee. Cleanup sorts owned files oldest first
 by creation time, falling back to modification time, then path for ties. It spares the
@@ -86,9 +88,16 @@ newest. If the sole owned recording already meets or exceeds the limit and space
 needed, cleanup returns an error. Otherwise skipped deletions or the protected newest
 file can leave usage above target.
 
-On Windows, [delete_owned_recording](../../src-tauri/src/recording/storage.rs) rechecks
-ownership through a handle and holds it through sidecar cleanup. A sidecar cleanup failure
-can leave metadata behind after the MP4 is gone.
+The [marker check](../../crates/floorpov-storage/src/quota/marker.rs) requires the 24-byte
+`uuid` trailer after complete top-level boxes starting with `ftyp` and including `moov`
+and `mdat`. Bytes inside a payload do not count. On Windows, `delete_owned_recording`
+rechecks ownership on the deleting handle and keeps it open under the metadata lock
+through sidecar cleanup. A sidecar failure can leave metadata behind. Cleanup skips
+unverifiable files and failed deletions and reports only deleted names, count and bytes.
+Outside Windows, guarded stamping, rollback and quota deletion remain unsupported.
+
+Quota cleanup does not verify the identity of a particular published recording. That
+[short-pull guard](13-target-architecture.md#short-raid-recordings) remains a target.
 
 ## Metadata updates
 
@@ -96,7 +105,7 @@ can leave metadata behind after the MP4 is gone.
 sidecars. One lock covers the full read, edit and replacement sequence for
 [combat imports](../../src-tauri/src/combat_log/import.rs), notes, manual markers,
 live snapshots and renames. Imports can back up the previous sidecar as `.meta.json.bak`.
-Explicit deletion and desktop quota cleanup use this same lock.
+Explicit deletion and quota cleanup use this same lock.
 
 A delayed marker name edit can follow one of the last 32 renames if the original video and
 sidecar paths are absent. Storage checks the [file identity](../../crates/floorpov-storage/src/file.rs)
@@ -131,6 +140,10 @@ path before removing anything. [Metadata naming](../../crates/floorpov-storage/s
 can use the zone and key level to rename a finalized MP4 and its `.meta.json` sidecar.
 Use the [finalization event](03-recording.md) for the resulting path.
 
-Regression cases in [settings/tests.rs](../../src-tauri/src/settings/tests.rs) cover unrelated files with sidecars, renamed Mythic+
-recordings and failed stamps. `segments.rs` covers torn media and failed publication.
+[Storage tests](../../crates/floorpov-storage/src/quota/tests.rs) cover rollback, marker
+validation, path replacement and locked files. [Desktop tests](../../src-tauri/src/recording/tests.rs)
+check that exhausting all 100 names leaves recordings untouched.
+[Settings tests](../../src-tauri/src/settings/tests.rs) cover unrelated files with sidecars,
+renamed Mythic+ recordings and failed stamps. `segments.rs` covers torn media and failed
+publication.
 Use disposable directories for deletion tests.

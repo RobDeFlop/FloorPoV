@@ -5,11 +5,10 @@ mod mp4;
 mod packets;
 mod segments;
 pub(crate) mod session;
-pub(crate) mod storage;
 mod window_capture;
 
-use std::fs::File;
-use std::io::ErrorKind;
+use floorpov_storage as storage;
+use floorpov_storage::quota::prepare_recording_storage;
 use std::path::Path;
 #[cfg(test)]
 use std::time::Instant;
@@ -102,64 +101,6 @@ pub async fn start_recording(
         session_id,
     )
     .await
-}
-
-fn prepare_recording_storage(
-    folder: &Path,
-    prefix: &str,
-    timestamp: &str,
-    max_bytes: u64,
-    required_space: u64,
-) -> Result<
-    (
-        String,
-        storage::RecordingFileIdentity,
-        crate::settings::CleanupResult,
-    ),
-    String,
-> {
-    // Secure a writable output before deleting anything. The unmarked reservation is not owned.
-    let (output_path, reservation) = reserve_recording_output(folder, prefix, timestamp)?;
-    let prepared = storage::recording_file_identity(&reservation)
-        .map_err(|error| format!("Failed to identify reserved recording output: {error}"))
-        .and_then(|identity| {
-            crate::settings::cleanup_recording_storage(folder, max_bytes, required_space)
-                .map(|result| (identity, result))
-        });
-    match prepared {
-        Ok((identity, result)) => Ok((output_path, identity, result)),
-        Err(error) => {
-            if let Err(rollback_error) = storage::discard_output_reservation(reservation) {
-                tracing::warn!(
-                    output_path,
-                    "Failed to discard output reservation: {rollback_error}"
-                );
-            }
-            Err(error)
-        }
-    }
-}
-
-fn reserve_recording_output(
-    folder: &Path,
-    prefix: &str,
-    timestamp: &str,
-) -> Result<(String, File), String> {
-    // FFmpeg and the segment finalizer can replace their output. Do not select an existing file.
-    for number in 1..=100 {
-        let filename = if number == 1 {
-            format!("{prefix}_recording_{timestamp}.mp4")
-        } else {
-            format!("{prefix}_{number}_recording_{timestamp}.mp4")
-        };
-        let path = folder.join(filename);
-        match storage::create_output_reservation(&path) {
-            Ok(file) => return Ok((path.to_string_lossy().into_owned(), file)),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(format!("Failed to reserve recording output: {error}")),
-        }
-    }
-    Err("Could not find an unused recording filename".to_string())
 }
 
 pub(crate) fn rename_finalized_recording_if_named(output_path: &str) -> String {

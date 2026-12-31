@@ -135,13 +135,15 @@ serialized fields, legacy and unreadable sidecars, rejection of invalid paths an
 of only the selected video's files. The [desktop tests](../../src-tauri/src/settings/tests.rs)
 check that listing includes videos that quota cleanup ignores.
 
-Remaining proposals for T-11:
+[Storage](09-storage.md#reserving-space) reserves the output before applying the quota.
+The [desktop](../../src-tauri/src/settings.rs) keeps folder permissions and dispatches
+measurement and cleanup to blocking workers. [Quota tests](../../crates/floorpov-storage/src/quota/tests.rs)
+check ownership, rollback and deletion results. The [desktop reservation test](../../src-tauri/src/recording/tests.rs)
+checks that a failed reservation leaves other files untouched.
 
-- Move [quota operations](../../src-tauri/src/settings.rs) into storage. Keep folder access
-  in Tauri and preserve reservation before cleanup. A failed reservation must leave other
-  files untouched. Test quota cleanup separately from explicit deletion. Preserve the
-  [ownership checks](09-storage.md) for renamed, replaced and unrelated files.
-- Test [short-pull deletion](13-target-architecture.md#short-raid-recordings) with a complete
+T-11 remains partial. The exact published-file check is still missing:
+
+- Implement and test [short-pull deletion](13-target-architecture.md#short-raid-recordings) with a complete
   automatic raid recording below the minimum. Verify deletion of the matching file. Replace
   it before deletion with an unrelated MP4, then repeat with another FloorPoV recording.
   Both replacements and their sidecars must survive without a deletion notification.

@@ -3,7 +3,20 @@ use crate::recording::{
     finish_library_recording,
     tests::{write_library_mp4_fixture, RecordingTestFolder},
 };
+use std::fs;
 use std::io::{Seek, SeekFrom, Write};
+
+fn run_cleanup(
+    folder: &RecordingTestFolder,
+    max_bytes: u64,
+    required_space: u64,
+) -> Result<CleanupResult, String> {
+    tauri::async_runtime::block_on(cleanup_old_recordings(
+        folder.path_arg(),
+        max_bytes,
+        required_space,
+    ))
+}
 
 fn measure_folder_size(folder: &RecordingTestFolder) -> u64 {
     tauri::async_runtime::block_on(get_folder_size(folder.path_arg())).unwrap()
@@ -20,7 +33,7 @@ fn storage_ignores_unrelated_and_legacy_videos_even_with_sidecars() {
         recording_metadata::upsert_recording_note(path, None, 1.0, "Watch this").unwrap();
     }
 
-    let cleanup = cleanup_recording_storage(folder.path(), 1, 1).unwrap();
+    let cleanup = run_cleanup(&folder, 1, 1).unwrap();
     assert_eq!(cleanup.deleted_count, 0);
     assert_eq!(measure_folder_size(&folder), 0);
     assert!(unrelated.is_file() && legacy.is_file() && renamed_legacy.is_file());
@@ -38,12 +51,12 @@ fn startup_cleanup_allows_one_100_mb_recording_below_a_5_gb_limit() {
     let size = fs::metadata(&path).unwrap().len();
     assert_eq!(measure_folder_size(&folder), size);
 
-    let cleanup = cleanup_recording_storage(folder.path(), 5 * 1024 * MIB, 6 * 1024 * MIB)
+    let cleanup = run_cleanup(&folder, 5 * 1024 * MIB, 6 * 1024 * MIB)
         .expect("an estimated hour over budget must not block a recording start");
     assert_eq!(cleanup.deleted_count, 0);
     assert!(path.is_file());
 
-    assert!(cleanup_recording_storage(folder.path(), size, 1).is_err());
+    assert!(run_cleanup(&folder, size, 1).is_err());
     assert!(path.is_file());
 }
 
@@ -79,7 +92,7 @@ fn cleanup_deletes_renamed_mythic_plus_recording_but_keeps_newest_and_unrelated_
     recording_metadata::upsert_recording_note(&unrelated, None, 1.0, "Watch this").unwrap();
     assert_eq!(measure_folder_size(&folder), renamed_size + newest_size);
 
-    let cleanup = cleanup_recording_storage(folder.path(), newest_size, 0).unwrap();
+    let cleanup = run_cleanup(&folder, newest_size, 0).unwrap();
     assert_eq!(cleanup.deleted_count, 1);
     assert_eq!(
         cleanup.deleted_files,

@@ -893,10 +893,15 @@ mod tests {
     #[ignore = "requires pinned FFmpeg"]
     fn remux_stamps_the_candidate_without_marking_an_existing_public_video() {
         let directory = TestRecordingDirectory::new();
-        let output = directory.0.join("capture.mp4");
-        let reserved = super::super::storage::create_output_reservation(&output).unwrap();
-        let expected = super::super::storage::recording_file_identity(&reserved).unwrap();
-        drop(reserved);
+        let (output, expected, _) = floorpov_storage::quota::prepare_recording_storage(
+            &directory.0,
+            "screen",
+            "20260908_151832",
+            u64::MAX,
+            0,
+        )
+        .unwrap();
+        let output = std::path::PathBuf::from(output);
         write_ffmpeg_segment(&output);
         let captured = fs::File::open(&output).unwrap();
         super::remux_to_library_mp4(pinned(), &output, Some(expected)).unwrap();

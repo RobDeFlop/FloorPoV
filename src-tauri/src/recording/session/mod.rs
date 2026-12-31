@@ -89,7 +89,7 @@ trait Recorder: Send + 'static {
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", content = "message", rename_all = "camelCase")]
 enum Event<'a> {
-    Cleanup(crate::settings::CleanupResult),
+    Cleanup(storage::quota::CleanupResult),
     Warning(&'a str),
     SaveWarning(&'a str),
     ClearWarning,

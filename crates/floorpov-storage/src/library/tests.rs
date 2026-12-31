@@ -1,18 +1,8 @@
 use super::*;
+use crate::with_library;
 use serde_json::json;
 use std::fs;
 use std::time::UNIX_EPOCH;
-
-fn with_library(test: impl FnOnce(&Path)) {
-    let folder = std::env::temp_dir().join(format!(
-        "floorpov-library-{}-{}",
-        std::process::id(),
-        std::thread::current().name().unwrap().replace(':', "-")
-    ));
-    fs::create_dir(&folder).unwrap();
-    test(&folder);
-    fs::remove_dir_all(folder).unwrap();
-}
 
 #[test]
 fn lists_only_top_level_lowercase_videos_even_without_readable_metadata() {
