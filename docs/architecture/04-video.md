@@ -5,9 +5,13 @@ records. One window recording can cross several modes and produce several segmen
 
 ## Resolving a target
 
-[selected_window](../../src-tauri/src/recording/window_capture.rs) checks the handle,
+The [desktop command](../../src-tauri/src/recording/mod.rs) returns the window list from
+`floorpov-capture`. The library also measures the source and checks availability.
+[selected_window](../../crates/floorpov-capture/src/window_capture.rs) checks the handle,
 title and saved process identity when supplied. A stale selection needs a new choice in
-Settings. FloorPoV never substitutes a title match or a desktop region.
+Settings. FloorPoV never substitutes a title match or a desktop region. During recording,
+`availability` reports a changed identity or title as `Closed`, even for a hidden or
+minimized window.
 
 | Runtime input | FFmpeg source | Consequence |
 | --- | --- | --- |
@@ -73,7 +77,7 @@ saved option returns to the bundled recorder without 4×. A device recheck can a
 clocked eligibility before media. In either case `verify_clocked_candidates` defers the
 replacement probe until the [audio worker](05-audio.md) has exited. A same-writer retry
 keeps preroll. Once media starts the recorder cannot
-switch writer, transport or encoder to hide a failure. See [eligibility](../../src-tauri/src/recording/window_capture.rs)
+switch writer, transport or encoder to hide a failure. See [eligibility](../../crates/floorpov-capture/src/window_capture.rs)
 and [fallback tests](../../src-tauri/src/recording/session/windows/tests.rs).
 
 Setting **any** of `FLOORPOV_WGC`, `FLOORPOV_RECORDER` or `FLOORPOV_WGC_4X`, even

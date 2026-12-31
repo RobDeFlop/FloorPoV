@@ -18,10 +18,18 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SM_CXSCREEN, SM_CYSCREEN, WS_EX_TOOLWINDOW,
 };
 
-use super::model::{
-    CaptureInput, CaptureWindowInfo, Transport, WindowCaptureAvailability, DEFAULT_CAPTURE_HEIGHT,
-    DEFAULT_CAPTURE_WIDTH,
-};
+use crate::ffmpeg::{CaptureInput, Transport, WindowCaptureAvailability};
+
+pub const DEFAULT_CAPTURE_WIDTH: u32 = 1920;
+pub const DEFAULT_CAPTURE_HEIGHT: u32 = 1080;
+
+#[derive(Clone, serde::Serialize)]
+pub struct CaptureWindowInfo {
+    pub hwnd: String,
+    pub title: String,
+    pub process_name: Option<String>,
+    pub identity: Option<String>,
+}
 
 fn window_process(hwnd: HWND) -> Option<(String, String)> {
     let mut pid = 0;
@@ -97,7 +105,7 @@ unsafe extern "system" fn collect_window(hwnd: HWND, data: LPARAM) -> BOOL {
     1
 }
 
-pub(crate) fn list_capture_windows_internal() -> Result<Vec<CaptureWindowInfo>, String> {
+pub fn list_capture_windows() -> Result<Vec<CaptureWindowInfo>, String> {
     let mut windows: Vec<CaptureWindowInfo> = Vec::new();
     // EnumWindows calls collect_window synchronously with this vector as its context.
     if unsafe {
@@ -113,19 +121,21 @@ pub(crate) fn list_capture_windows_internal() -> Result<Vec<CaptureWindowInfo>, 
     Ok(windows)
 }
 
-pub(super) fn selected_window(
+pub fn selected_window(hwnd: &str, title: &str, identity: Option<&str>) -> Option<CaptureInput> {
+    resolve_selection(list_capture_windows().ok()?, hwnd, title, identity)
+}
+
+fn resolve_selection(
+    windows: Vec<CaptureWindowInfo>,
     hwnd: &str,
     title: &str,
     identity: Option<&str>,
 ) -> Option<CaptureInput> {
-    let selected = list_capture_windows_internal()
-        .ok()?
-        .into_iter()
-        .find(|window| {
-            window.hwnd == hwnd
-                && window.title == title
-                && identity.is_none_or(|id| window.identity.as_deref() == Some(id))
-        })?;
+    let selected = windows.into_iter().find(|window| {
+        window.hwnd == hwnd
+            && window.title == title
+            && identity.is_none_or(|id| window.identity.as_deref() == Some(id))
+    })?;
     Some(CaptureInput::Window {
         hwnd: hwnd.parse().ok()?,
         identity: selected.identity?,
@@ -133,7 +143,7 @@ pub(super) fn selected_window(
     })
 }
 
-pub(super) fn availability(input: &CaptureInput) -> WindowCaptureAvailability {
+pub fn availability(input: &CaptureInput) -> WindowCaptureAvailability {
     let CaptureInput::Window {
         hwnd,
         identity,
@@ -154,7 +164,7 @@ pub(super) fn availability(input: &CaptureInput) -> WindowCaptureAvailability {
     WindowCaptureAvailability::Available
 }
 
-pub(super) fn dimensions(input: &CaptureInput) -> Result<(u32, u32), String> {
+pub fn dimensions(input: &CaptureInput) -> Result<(u32, u32), String> {
     let (width, height) = match input {
         CaptureInput::Monitor => unsafe {
             (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN))
@@ -179,7 +189,7 @@ pub(super) fn dimensions(input: &CaptureInput) -> Result<(u32, u32), String> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Adapter {
+pub struct Adapter {
     pub vendor: u32,
     luid: (i32, u32),
     driver: Option<i64>,
@@ -195,7 +205,7 @@ impl Adapter {
             _ => "other",
         }
     }
-    pub(super) fn direct_encoder(
+    pub fn direct_encoder(
         &self,
         rate: u32,
         transport: Transport,
@@ -222,7 +232,7 @@ impl Adapter {
         matches!(self.vendor, 0x10de | 0x1002) && self.known_driver() && self.sdr_window(*hwnd)
     }
 
-    pub(super) fn sdr_window(&self, hwnd: usize) -> bool {
+    pub fn sdr_window(&self, hwnd: usize) -> bool {
         let monitor = unsafe { MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONULL) } as usize;
         self.sdr_monitor(monitor)
     }
@@ -241,19 +251,19 @@ impl Adapter {
 }
 
 /// Ignore the software rasterizer, but never guess the active device on hybrid systems.
-pub(super) fn single_adapter() -> Option<Adapter> {
+pub fn single_adapter() -> Option<Adapter> {
     match adapters()? {
         Adapters::Single(adapter) => Some(adapter),
         Adapters::Multiple => None,
     }
 }
 
-pub(super) enum Adapters {
+pub enum Adapters {
     Single(Adapter),
     Multiple,
 }
 
-pub(super) fn adapters() -> Option<Adapters> {
+pub fn adapters() -> Option<Adapters> {
     // SAFETY: DXGI returns owned COM interfaces; no ordinal survives this enumeration.
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
@@ -299,7 +309,27 @@ pub(super) fn adapters() -> Option<Adapters> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recording::ffmpeg::encoder_candidates;
+    use crate::ffmpeg::encoder_candidates;
+
+    #[test]
+    fn same_title_cannot_replace_the_saved_handle_or_process() {
+        let windows = vec![CaptureWindowInfo {
+            hwnd: "42".into(),
+            title: "Game".into(),
+            process_name: Some("game.exe".into()),
+            identity: Some("1:2:3:4".into()),
+        }];
+        assert!(resolve_selection(windows.clone(), "43", "Game", None).is_none());
+        assert!(resolve_selection(windows.clone(), "42", "Game", Some("1:2:3:5")).is_none());
+        assert!(resolve_selection(windows.clone(), "42", "Other", Some("1:2:3:4")).is_none());
+        for saved in [None, Some("1:2:3:4")] {
+            assert!(matches!(
+                resolve_selection(windows.clone(), "42", "Game", saved),
+                Some(CaptureInput::Window { hwnd: 42, identity, title })
+                    if identity == "1:2:3:4" && title == "Game"
+            ));
+        }
+    }
 
     fn adapter(vendor: u32) -> Adapter {
         Adapter {
@@ -320,7 +350,7 @@ mod tests {
                 let (auto, enabled) = encoder_candidates("auto", direct);
                 assert!(enabled);
                 assert_eq!(auto[0], expected);
-                for name in crate::recording::ffmpeg::ENCODERS {
+                for name in crate::ffmpeg::ENCODERS {
                     assert_eq!(
                         encoder_candidates(name, direct),
                         (vec![name], name == expected)

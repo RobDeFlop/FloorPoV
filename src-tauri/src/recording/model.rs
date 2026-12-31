@@ -18,14 +18,6 @@ pub struct RecordingStartedPayload {
 }
 
 #[derive(Clone, serde::Serialize)]
-pub struct CaptureWindowInfo {
-    pub(crate) hwnd: String,
-    pub(crate) title: String,
-    pub(crate) process_name: Option<String>,
-    pub(crate) identity: Option<String>,
-}
-
-#[derive(Clone, serde::Serialize)]
 pub struct AvailableVideoEncoder {
     pub(crate) value: String,
     pub(crate) label: String,
@@ -48,8 +40,6 @@ pub(crate) const WINDOW_CAPTURE_MINIMIZED_WARNING: &str =
     "Recording black video while the window is minimized. Restore it before stopping to avoid a partial save.";
 pub(crate) const CLOCKED_MINIMIZED_WARNING: &str =
     "Recording black video while the window is minimized.";
-pub(crate) const DEFAULT_CAPTURE_WIDTH: u32 = 1920;
-pub(crate) const DEFAULT_CAPTURE_HEIGHT: u32 = 1080;
 
 #[derive(Default)]
 pub(crate) struct AudioPipelineStats {

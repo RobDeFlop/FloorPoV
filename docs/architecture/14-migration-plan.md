@@ -152,19 +152,26 @@ exercise reserved publication and retained inputs after partial recovery or a fa
 
 ## 5. Capture and diagnostics
 
-The desktop uses `floorpov-capture` for [encoder selection, listing and segment commands](../../crates/floorpov-capture/src/ffmpeg.rs),
+The desktop uses `floorpov-capture` for [Windows targets and Direct eligibility](../../crates/floorpov-capture/src/window_capture.rs),
+[encoder selection, listing and segment commands](../../crates/floorpov-capture/src/ffmpeg.rs),
 [MP4 flags, probes, fragment completeness and color tags](../../crates/floorpov-capture/src/mp4.rs)
 and [packet timing, cuts and join verification](../../crates/floorpov-capture/src/packets.rs).
 The [desktop](../../src-tauri/src/recording/ffmpeg.rs) supplies the FFmpeg path and holds the verified
-clocked executable open. It still checks window identity and runs probes, writers, diagnostics and
+clocked executable open. It still runs probes, writers, diagnostics and
 [recovery and publication](09-storage.md#publication-and-recovery). Storage checks ownership.
 
 Run `cargo test --locked -p floorpov-capture` for [encoder and argument tests](../../crates/floorpov-capture/src/ffmpeg/tests.rs).
 They inspect commands without launching FFmpeg and cover Direct input rates, cursor capture,
 NVENC timing and AMF tuning. In-memory MP4 and packet report tests cover torn fragments,
 invalid timestamps, reordered frames, changes at cuts, rounding, audio end times and lost
-packets. Check that the library
-has no dependencies with `cargo tree --locked -p floorpov-capture --depth 1`.
+packets.
+
+On Windows, the [target tests](../../crates/floorpov-capture/src/window_capture.rs) use synthetic
+window lists and adapters to check same-title replacements, changed process identities,
+SDR outputs and Direct encoder selection. The [desktop serialization test](../../src-tauri/src/recording/tests.rs)
+checks string handles and nullable fields. These tests do not verify live Windows capture.
+Run `cargo tree --locked -p floorpov-capture --depth 1` on Windows. Expect only `serde`,
+`windows` and `windows-sys`, with no Tauri or workspace dependencies.
 
 ### Proposed next steps
 

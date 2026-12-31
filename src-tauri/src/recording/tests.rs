@@ -4,6 +4,20 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[test]
+fn window_list_keeps_string_handles_and_nullable_fields() {
+    let window = window_capture::CaptureWindowInfo {
+        hwnd: "42".into(),
+        title: "Game".into(),
+        process_name: None,
+        identity: None,
+    };
+    assert_eq!(
+        serde_json::to_value([window]).unwrap(),
+        serde_json::json!([{"hwnd":"42", "title":"Game", "process_name":null, "identity":null}])
+    );
+}
+
 pub(crate) struct RecordingTestFolder(PathBuf);
 
 impl RecordingTestFolder {

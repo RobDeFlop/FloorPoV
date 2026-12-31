@@ -2,6 +2,9 @@ mod qualification;
 
 use super::*;
 use crate::recording::{self, tests::RecordingTestFolder, RecordingOnQuit};
+use floorpov_capture::window_capture::{
+    CaptureWindowInfo, DEFAULT_CAPTURE_HEIGHT, DEFAULT_CAPTURE_WIDTH,
+};
 use std::fs;
 use std::process::{Child, Command};
 use std::thread::sleep;
@@ -49,7 +52,7 @@ fn fixture_target(folder: &Path, motion: bool, seconds: u32, stamp: bool) -> Tar
     loop {
         if let Ok(handle) = fs::read_to_string(folder.join("target")) {
             let title = format!("FloorPoV synthetic {}", child.id());
-            if let Some(window) = window_capture::list_capture_windows_internal()
+            if let Some(window) = window_capture::list_capture_windows()
                 .unwrap()
                 .into_iter()
                 .find(|window| window.hwnd == handle && window.title == title)

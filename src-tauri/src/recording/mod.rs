@@ -3,9 +3,8 @@ mod ffmpeg;
 mod model;
 mod segments;
 pub(crate) mod session;
-mod window_capture;
 
-use floorpov_capture::{mp4, packets};
+use floorpov_capture::{mp4, packets, window_capture};
 use floorpov_storage as storage;
 use floorpov_storage::quota::prepare_recording_storage;
 use std::path::Path;
@@ -46,8 +45,8 @@ fn sanitize_for_filename(input: &str) -> String {
 }
 
 #[tauri::command]
-pub fn list_capture_windows() -> Result<Vec<model::CaptureWindowInfo>, String> {
-    window_capture::list_capture_windows_internal()
+pub fn list_capture_windows() -> Result<Vec<window_capture::CaptureWindowInfo>, String> {
+    window_capture::list_capture_windows()
 }
 
 #[tauri::command]
