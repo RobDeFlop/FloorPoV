@@ -74,4 +74,5 @@ starts the grace period for a live automatic recording and a raid repull still c
 
 Save errors do not block a restart. `ConsiderDiscard` identifies a short automatic raid
 by session, not by path. It requires an automatic stop and a complete
-save. [Storage must still verify the exact file](13-target-architecture.md#short-raid-recordings).
+save. The [storage guard](09-storage.md#short-pull-discard) verifies the exact file
+separately. The app does not connect these two decisions yet.

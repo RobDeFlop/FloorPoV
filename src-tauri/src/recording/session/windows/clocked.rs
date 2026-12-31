@@ -406,7 +406,9 @@ impl WindowsRecorder {
             &video,
             None,
             true,
-        )? {
+        )?
+        .is_complete()
+        {
             return Err("Partial video join".into());
         }
         let muxing = Instant::now();

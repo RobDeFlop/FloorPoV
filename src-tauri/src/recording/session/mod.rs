@@ -170,7 +170,7 @@ impl Session {
         recorder: R,
         request: Request<R::Selection>,
         file_tool: &Path,
-    ) -> Result<(), RecordingSaveError> {
+    ) -> Result<storage::PublishedRecording, RecordingSaveError> {
         let ready = recorder.prepare(&request, &self.stop).map_err(|error| RecordingSaveError::Video(match error {
             StartError::ActionRequired if request.unattended => "Automatic recording needs access. Choose the source again in Settings before the next encounter.".into(),
             StartError::ActionRequired => "Choose the recording source again in Settings or renew capture access.".into(),
@@ -225,7 +225,7 @@ impl Session {
         mut plan: R::Plan,
         file_tool: &Path,
         identity: storage::RecordingFileIdentity,
-    ) -> Result<(), RecordingSaveError> {
+    ) -> Result<storage::PublishedRecording, RecordingSaveError> {
         self.workspace = segments::create_segment_workspace(&self.output.output_path)
             .map_err(RecordingSaveError::Video)?;
         // Keep the plan's verified executable handle alive through recovery and publication.
@@ -268,22 +268,22 @@ impl Session {
             finalization_ms = finalizing.elapsed().as_millis(),
             stop_to_publish_ms = cutoff.map(|stop| stop.elapsed().as_millis()),
             published = publication.is_ok(),
-            complete = matches!(publication, Ok(true)) && capture.is_ok(),
+            complete =
+                matches!(publication, Ok(segments::Publication::Complete(_))) && capture.is_ok(),
             interrupted = capture.is_err(),
             "Recording publication"
         );
-        let joined_all_parts = publication.map_err(RecordingSaveError::Video)?;
+        let publication = publication.map_err(RecordingSaveError::Video)?;
         if let Err(reason) = capture {
             tracing::warn!(%reason, "Recording interrupted; retained original segments");
             return Err(RecordingSaveError::Partial);
         }
-        if !joined_all_parts {
+        let segments::Publication::Complete(mut recording) = publication else {
             return Err(RecordingSaveError::Partial);
-        }
+        };
         metadata.map_err(RecordingSaveError::Metadata)?;
-        let name = super::rename_finalized_recording_if_named(output);
-        (self.emit)(Event::Finalized(&name));
-        Ok(())
+        recording.rename_if_named(super::library_timestamp);
+        Ok(recording)
     }
 }
 
@@ -331,7 +331,10 @@ async fn start<R: Recorder>(
             audio_start: None,
             visible_warning: None,
         };
-        let save = session.run(recorder, request, &file_tool);
+        let save = session.run(recorder, request, &file_tool).map(|recording| {
+            // React still controls automatic recording. Only the path crosses IPC.
+            (session.emit)(Event::Finalized(&recording.path().to_string_lossy()));
+        });
         let mut gate = state.blocking_write();
         let was_recording = gate.is_recording;
         *gate = super::RecordingState {

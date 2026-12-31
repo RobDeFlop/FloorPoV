@@ -96,8 +96,28 @@ through sidecar cleanup. A sidecar failure can leave metadata behind. Cleanup sk
 unverifiable files and failed deletions and reports only deleted names, count and bytes.
 Outside Windows, guarded stamping, rollback and quota deletion remain unsupported.
 
-Quota cleanup does not verify the identity of a particular published recording. That
-[short-pull guard](13-target-architecture.md#short-raid-recordings) remains a target.
+## Short-pull discard
+
+Unlike quota cleanup, [publish_recording](../../crates/floorpov-storage/src/publication.rs)
+tracks one particular video. On Windows it takes the file identity from the stamped segment
+or staged MP4, not the empty reservation. Storage keeps that identity live while closing
+the stamp writer and opening a read handle that denies writes but allows renames.
+Before publication it rechecks the marker and identity on that handle. It keeps the handle
+open through the no-replace move, library naming and discard decision so another writer
+cannot overwrite the published video in place. Storage also checks that the destination
+matches the staged file. A missing reservation, failed stamp or unverified file prevents
+discard without turning a successful publication into a save error.
+
+`PublishedRecording::discard_short_pull` takes no path. Under the metadata lock it opens
+the final path without following a reparse point or allowing writes or replacement. It
+checks the ownership marker and file identity on that handle, marks the file for deletion
+and holds the handle through sidecar and backup cleanup. If verification or deletion fails,
+or the platform lacks support, storage logs the reason and leaves the video and metadata
+alone. Sidecar cleanup errors after deletion are logged separately.
+
+The [storage tests](../../crates/floorpov-storage/src/publication/tests.rs) exercise this guard.
+The [session](03-recording.md#stop-and-save) drops the evidence without requesting discard.
+[React](07-auto-recording.md) still uses explicit deletion until the controller switch.
 
 ## Metadata updates
 

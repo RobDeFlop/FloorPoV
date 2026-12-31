@@ -3,14 +3,16 @@
 mod file;
 pub mod library;
 pub mod metadata;
+mod publication;
 pub mod quota;
 
 #[cfg(windows)]
 pub use file::discard_synthetic_file;
 pub use file::{
-    discard_empty_recording, open_recording_source, open_regular_recording, publish_new,
+    discard_empty_recording, open_recording_source, open_regular_recording,
     recording_file_identity, RecordingFileIdentity,
 };
+pub use publication::{publish_recording, PublishedRecording};
 pub use quota::{owned_recording_metadata, stamp_recording_ownership};
 
 #[cfg(test)]

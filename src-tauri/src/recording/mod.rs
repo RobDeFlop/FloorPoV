@@ -103,10 +103,13 @@ pub async fn start_recording(
     .await
 }
 
+fn library_timestamp() -> String {
+    chrono::Local::now().format("%Y%m%d-%H%M").to_string()
+}
+
+#[cfg(test)]
 pub(crate) fn rename_finalized_recording_if_named(output_path: &str) -> String {
-    metadata::rename_finalized_recording_if_named(output_path, || {
-        chrono::Local::now().format("%Y%m%d-%H%M").to_string()
-    })
+    metadata::rename_finalized_recording_if_named(output_path, library_timestamp)
 }
 
 #[cfg(test)]

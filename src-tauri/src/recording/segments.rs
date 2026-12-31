@@ -396,6 +396,18 @@ fn finalize_segmented_recording(
     .map(|_| ())
 }
 
+pub(super) enum Publication {
+    Complete(super::storage::PublishedRecording),
+    Intermediate,
+    Partial,
+}
+
+impl Publication {
+    pub(super) fn is_complete(&self) -> bool {
+        !matches!(self, Self::Partial)
+    }
+}
+
 pub(super) fn publish_segments(
     ffmpeg_binary_path: &Path,
     segment_workspace: &Path,
@@ -404,19 +416,13 @@ pub(super) fn publish_segments(
     output_path: &Path,
     reservation: Option<super::storage::RecordingFileIdentity>,
     retain_parts: bool,
-) -> Result<bool, String> {
+) -> Result<Publication, String> {
     let publish = |source: &Path| {
         if let Some(identity) = reservation {
-            // Remove only our empty reservation, then publish with create-new semantics.
-            if let Err(error) = super::storage::stamp_recording_ownership(source) {
-                tracing::warn!(%error, "Saved recording without storage ownership");
-            }
-            super::storage::discard_empty_recording(output_path, identity)
-                .map_err(|error| error.to_string())?;
-            return super::storage::publish_new(source, output_path)
-                .map_err(|error| format!("Could not publish recording: {error}"));
+            return super::storage::publish_recording(source, output_path, identity)
+                .map(Publication::Complete);
         }
-        replace_video(source, output_path)
+        replace_video(source, output_path).map(|()| Publication::Intermediate)
     };
     let result = match segment_paths {
         [segment_path]
@@ -424,7 +430,7 @@ pub(super) fn publish_segments(
                 && super::mp4::probe_mp4(segment_path).is_library_ready()
                 && super::mp4::has_complete_segment_media(segment_path) =>
         {
-            publish(segment_path).map(|()| (1, true))
+            publish(segment_path).map(|video| (1, video))
         }
         _ => {
             // Publish only after recovery succeeds. A failed rename says nothing about the footage.
@@ -442,28 +448,35 @@ pub(super) fn publish_segments(
                 remove_temporary_video(prefix_path);
             }
             staged.and_then(|joined_segments| {
-                publish(&staged_path)?;
+                let video = publish(&staged_path)?;
                 let complete =
                     joined_segments == segment_paths.len() && usable.recovered_prefixes.is_empty();
-                Ok((joined_segments, complete))
+                Ok((
+                    joined_segments,
+                    if complete {
+                        video
+                    } else {
+                        Publication::Partial
+                    },
+                ))
             })
         }
     };
     match result {
-        Ok((_, true)) => {
-            if !retain_parts {
-                cleanup_segment_workspace(segment_workspace);
-            }
-            Ok(true)
-        }
-        Ok((joined_segments, false)) => {
+        Ok((joined_segments, Publication::Partial)) => {
             tracing::warn!(
                 segment_workspace = %segment_workspace.display(),
                 joined_segments,
                 total_segments = segment_paths.len(),
                 "Saved a partial recording; kept all recording segments"
             );
-            Ok(false)
+            Ok(Publication::Partial)
+        }
+        Ok((_, video)) => {
+            if !retain_parts {
+                cleanup_segment_workspace(segment_workspace);
+            }
+            Ok(video)
         }
         Err(error) => {
             tracing::warn!(
@@ -666,6 +679,58 @@ mod tests {
         fn drop(&mut self) {
             if let Err(error) = fs::remove_dir_all(&self.0) {
                 eprintln!("Failed to remove test directory: {error}");
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reserved_publication_only_returns_evidence_for_a_complete_save() {
+        use crate::recording::{prepare_recording_storage, tests::write_library_mp4_fixture};
+
+        for (partial, competing_output) in [(false, false), (true, false), (false, true)] {
+            let directory = TestRecordingDirectory::new();
+            let (output, identity, _) =
+                prepare_recording_storage(&directory.0, "screen", "now", u64::MAX, 0).unwrap();
+            let output = Path::new(&output);
+            let workspace = create_segment_workspace(output).unwrap();
+            let mut segments = vec![build_segment_output_path(&workspace, 0)];
+            write_library_mp4_fixture(&segments[0], 1024);
+            let original = fs::read(&segments[0]).unwrap();
+            if partial {
+                segments.push(build_segment_output_path(&workspace, 1));
+                fs::write(&segments[1], b"damaged").unwrap();
+            }
+            if competing_output {
+                fs::rename(output, directory.0.join("reservation.mp4")).unwrap();
+                fs::write(output, b"unrelated").unwrap();
+            }
+            let result = publish_segments(
+                Path::new("missing-ffmpeg.exe"),
+                &workspace,
+                &segments,
+                &[],
+                output,
+                Some(identity),
+                false,
+            );
+            if competing_output {
+                assert!(result.is_err());
+                assert_eq!(fs::read(output).unwrap(), b"unrelated");
+                assert!(fs::read(&segments[0]).unwrap().starts_with(&original));
+            } else if partial {
+                assert!(matches!(result, Ok(Publication::Partial)));
+                assert!(fs::read(output).unwrap().starts_with(&original));
+                assert_eq!(fs::read(&segments[0]).unwrap(), original);
+                assert_eq!(fs::read(&segments[1]).unwrap(), b"damaged");
+            } else {
+                let Publication::Complete(recording) = result.unwrap() else {
+                    panic!("expected complete recording")
+                };
+                assert_eq!(recording.path(), output);
+                assert!(!workspace.exists());
+                recording.discard_short_pull();
+                assert!(!output.exists());
             }
         }
     }
@@ -952,7 +1017,8 @@ mod tests {
             None,
             false
         )
-        .unwrap());
+        .unwrap()
+        .is_complete());
 
         assert_eq!(count_video_frames(&output), 10);
         assert_eq!(fs::read(&segments[0]).unwrap(), healthy);
@@ -1003,7 +1069,8 @@ mod tests {
                 None,
                 false
             )
-            .unwrap());
+            .unwrap()
+            .is_complete());
 
             assert_eq!(count_video_frames(&output), expected_frames);
             assert!(workspace.is_dir());
@@ -1033,7 +1100,8 @@ mod tests {
             None,
             false
         )
-        .unwrap());
+        .unwrap()
+        .is_complete());
 
         assert!(super::super::mp4::probe_mp4(&output).is_library_ready());
         assert_eq!(fs::read(&segments[0]).unwrap(), first_segment);
@@ -1104,7 +1172,9 @@ mod tests {
             .iter()
             .all(|interval| *interval > exact[0] && *interval < Duration::from_millis(2050)));
         assert!(
-            publish_segments(pinned(), &workspace, &paths, &exact, &output, None, false).unwrap()
+            publish_segments(pinned(), &workspace, &paths, &exact, &output, None, false)
+                .unwrap()
+                .is_complete()
         );
         assert_eq!(count_video_frames(&output), 360);
         let decoded = Command::new(pinned())

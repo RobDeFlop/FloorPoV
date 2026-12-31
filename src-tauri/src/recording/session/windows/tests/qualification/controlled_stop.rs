@@ -281,8 +281,9 @@ fn verify_recovery(output: &Path, before: f64, during: f64) {
     let video = workspace.join("salvage.mp4");
     let recovered = workspace.join("partial.mp4");
     // Prove that the retained originals can be recovered, without publishing them.
-    let intact =
-        segments::publish_segments(&binary, &workspace, &parts, &[], &video, None, true).unwrap();
+    let intact = segments::publish_segments(&binary, &workspace, &parts, &[], &video, None, true)
+        .unwrap()
+        .is_complete();
     println!("retained_video_parts_intact={intact}");
     assert!(Command::new(&binary)
         .args(["-nostdin", "-v", "error", "-xerror", "-i"])

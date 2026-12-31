@@ -89,7 +89,9 @@ known failure visible. A clear status alone never establishes a run outcome. See
 The [session thread](../../src-tauri/src/recording/session/mod.rs) marks the session
 stopping and flushes combat metadata under the original path before publishing the video.
 It publishes the usable segments. On combined success it attempts a
-[metadata-based rename](../../crates/floorpov-storage/src/metadata/naming.rs) and emits the final path.
+[metadata-based rename](../../crates/floorpov-storage/src/metadata/naming.rs). Only then does
+`Session::run` return the final path with any [publication evidence](09-storage.md#short-pull-discard).
+The thread emits only the path and drops the evidence. No native controller requests discard yet.
 On failure it logs the error and tries to remove only an empty reservation with the expected identity. See the
 [event payloads](../../src-tauri/src/recording/session/events.rs).
 

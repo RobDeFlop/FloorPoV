@@ -1,6 +1,7 @@
 mod naming;
 mod notes;
 pub use naming::rename_finalized_recording_if_named;
+pub(crate) use naming::rename_for_library;
 pub use notes::{delete_recording_note, upsert_recording_note};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};

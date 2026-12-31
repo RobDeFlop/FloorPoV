@@ -191,6 +191,11 @@ pub fn cleanup_recording_storage(
 
 #[cfg(windows)]
 pub fn stamp_recording_ownership(path: &Path) -> io::Result<()> {
+    stamp_and_lock(path).map(drop)
+}
+
+#[cfg(windows)]
+pub(crate) fn stamp_and_lock(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     // Deny writes and replacement during stamping. This does not prove which file was
     // published at the path before the handle was opened.
@@ -201,7 +206,8 @@ pub fn stamp_recording_ownership(path: &Path) -> io::Result<()> {
             "Not a regular video file",
         ));
     };
-    marker::write_storage_ownership(&mut file, metadata.len())
+    marker::write_storage_ownership(&mut file, metadata.len())?;
+    Ok(file)
 }
 
 #[cfg(not(windows))]
@@ -216,7 +222,7 @@ pub fn owned_recording_metadata(path: &Path) -> io::Result<Option<Metadata>> {
     Ok(open_owned_recording(path, OpenOptions::new())?.map(|(_, metadata)| metadata))
 }
 
-fn open_owned_recording(
+pub(crate) fn open_owned_recording(
     path: &Path,
     mut options: OpenOptions,
 ) -> io::Result<Option<(File, Metadata)>> {
@@ -231,7 +237,9 @@ fn open_owned_recording(
 }
 
 #[cfg(windows)]
-fn open_owned_recording_for_deletion(path: &Path) -> io::Result<Option<(File, Metadata)>> {
+pub(crate) fn open_owned_recording_for_deletion(
+    path: &Path,
+) -> io::Result<Option<(File, Metadata)>> {
     let mut options = OpenOptions::new();
     // Prevent changes or path replacement while verifying and marking this handle for deletion.
     options

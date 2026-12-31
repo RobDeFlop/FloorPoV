@@ -94,7 +94,7 @@ pub fn open_regular_recording(
     Ok(metadata.is_file().then_some((file, metadata)))
 }
 
-pub fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
+pub(crate) fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -130,7 +130,7 @@ pub fn discard_synthetic_file(path: &Path, expected: RecordingFileIdentity) -> i
     mark_recording_for_deletion(&file)
 }
 
-pub fn discard_empty_recording(path: &Path, expected: RecordingFileIdentity) -> io::Result<()> {
+pub fn discard_empty_recording(path: &Path, expected: RecordingFileIdentity) -> io::Result<bool> {
     #[cfg(windows)]
     {
         let mut options = OpenOptions::new();
@@ -142,6 +142,7 @@ pub fn discard_empty_recording(path: &Path, expected: RecordingFileIdentity) -> 
                 if metadata.len() == 0 && recording_file_identity(&file)? == expected =>
             {
                 mark_recording_for_deletion(&file)?;
+                return Ok(true);
             }
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -150,7 +151,7 @@ pub fn discard_empty_recording(path: &Path, expected: RecordingFileIdentity) -> 
     }
     #[cfg(not(windows))]
     let _ = (path, expected);
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(windows)]

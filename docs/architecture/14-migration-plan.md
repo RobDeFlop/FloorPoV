@@ -1,6 +1,6 @@
 # 14. Migration plan
 
-**Steps 1–3 and part of step 4 are in place. The remaining work is proposed.**
+**Steps 1–4 are in place. The remaining work is proposed.**
 The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
 does not authorize the remaining migration. React still runs the automatic policy.
 
@@ -141,14 +141,13 @@ measurement and cleanup to blocking workers. [Quota tests](../../crates/floorpov
 check ownership, rollback and deletion results. The [desktop reservation test](../../src-tauri/src/recording/tests.rs)
 checks that a failed reservation leaves other files untouched.
 
-T-11 remains partial. The exact published-file check is still missing:
-
-- Implement and test [short-pull deletion](13-target-architecture.md#short-raid-recordings) with a complete
-  automatic raid recording below the minimum. Verify deletion of the matching file. Replace
-  it before deletion with an unrelated MP4, then repeat with another FloorPoV recording.
-  Both replacements and their sidecars must survive without a deletion notification.
-  Manual stops and incomplete saves must never trigger discard. Keep source segments after
-  partial recovery or failed publication.
+The [short-pull guard](09-storage.md#short-pull-discard) and step 2 policy run separately.
+The [policy tests](../../crates/floorpov-recording/tests/decisions.rs) require a short
+automatic raid, automatic Stop and a complete save. The [Windows storage tests](../../crates/floorpov-storage/src/publication/tests.rs)
+check the matching renamed video and sidecars, unrelated and stamped replacements, lost
+ownership, missing evidence and denied deletion. They also verify that Windows blocks an
+in-place overwrite with a different stamped MP4. The [segment tests](../../src-tauri/src/recording/segments.rs)
+exercise reserved publication and retained inputs after partial recovery or a failed move.
 
 ## 5. Capture and diagnostics
 
@@ -176,6 +175,9 @@ Connect the native controller to applied settings, the watcher, WoW process chec
 completion. In the same change, retire React's automatic timers, pending starts and discard calls.
 Keep manual commands and status display. If the switch fails validation, revert the switch as a
 unit. Never run two controllers with permission to act.
+
+Pass only the matching session's complete publication to the step 4 guard when policy
+returns `ConsiderDiscard`. Repeat the replacement and manual Stop cases through the adapter.
 
 Before shipping, repeat the sequences from step 2 through the desktop adapter. With no UI
 listener, start an eligible pull, stop it and verify the saved video and metadata. Drop listeners
