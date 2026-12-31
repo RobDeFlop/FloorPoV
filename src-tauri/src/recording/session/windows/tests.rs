@@ -212,7 +212,7 @@ fn any_explicit_trial_override_suppresses_the_saved_writer_and_sampling_incremen
     }
 }
 
-fn enhanced_recorder(pin: &Path) -> WindowsRecorder {
+pub(super) fn enhanced_recorder(pin: &Path) -> WindowsRecorder {
     let window = CaptureWindowInfo {
         hwnd: "1".into(),
         title: "fixture".into(),
@@ -675,7 +675,7 @@ fn controlled_window_motion_and_overlay() {
     }
 }
 
-fn direct_plan(
+pub(super) fn direct_plan(
     writer: Writer,
     encoders: Vec<&'static str>,
     rate: u32,
@@ -713,7 +713,7 @@ fn live_clocked_retries_probe_the_same_writer_but_defer_the_replacement() {
     };
     let mut plan = direct_plan(writer, vec!["h264_nvenc", "h264_qsv"], 60, None);
     // An expired deadline trips the first probe check without touching a capture device.
-    let (_sender, stop) = tokio::sync::mpsc::channel(1);
+    let stop = || false;
     let timeout = Failure::Timeout.message(plan.width, plan.height);
     plan.retry(Failure::Encoder).unwrap();
     assert_eq!(

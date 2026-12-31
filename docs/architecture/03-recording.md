@@ -89,9 +89,15 @@ known failure visible. A clear status alone never establishes a run outcome. See
 | `recording-stopped` | An active recording ended, even if saving failed. A rejected start need not emit this event. |
 | Completion watch | Native result used by [quit](02-desktop.md) to distinguish a save from a video or metadata error. |
 
-The [session thread](../../src-tauri/src/recording/session/mod.rs) marks the session
-stopping and flushes combat metadata under the original path before publishing the video.
-It publishes the usable segments. On combined success it attempts a
+[RecordingState::take_stop_signal](../../src-tauri/src/recording/model.rs) sets the shared
+cutoff and marks the session stopping under one lock, before delivering the signal. A Stop
+during [writer fallback](13-target-architecture.md#stop-during-a-writer-switch) cancels the
+replacement even if its probe returns a cached result. `Session::media_started` checks
+cancellation before opening audio and again under the lock before accepting media.
+
+When capture returns, the [session thread](../../src-tauri/src/recording/session/mod.rs)
+marks the session stopping even on failure. It flushes combat metadata under the original
+path before publishing usable segments. On combined success it attempts a
 [metadata-based rename](../../crates/floorpov-storage/src/metadata/naming.rs). Only then does
 `Session::run` return the final path with any [publication evidence](09-storage.md#short-pull-discard).
 The thread emits only the path and drops the evidence. No native controller requests discard yet.

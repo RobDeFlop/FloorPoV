@@ -41,8 +41,13 @@ the audio origin after WASAPI starts the stream. The writer aligns both tracks t
 the same stop time. Before media, `finish_attempt` disconnects the pending video origin
 and joins the preroll worker before probing a replacement writer. A failed join blocks
 that retry. The previous recorder reopens the same source, not a second simultaneous
-capture. The five-second audio wait does not extend to replacement probing. Interrupted
-sessions can leave untrimmed tracks in the workspace.
+capture. The five-second audio wait does not extend to replacement probing.
+
+A failed audio or video writer signals its peers through `writer_interrupted`, not the
+[session Stop](03-recording.md#stop-and-save). The PCM and black video loops check that
+signal. The pipe owner can terminate a stalled encoder even when its input worker cannot
+return from a write. Interrupted sessions can leave untrimmed tracks in the workspace.
+If the user requested audio, the recorder does not publish silent video in its place.
 
 Only desktop tests compile the [pulse generator](../../src-tauri/src/recording/audio_pipeline.rs).
 It supplies synthetic PCM and records the generator origin in `PULSE_CLOCK`.

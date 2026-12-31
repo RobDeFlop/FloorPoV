@@ -23,7 +23,7 @@ use floorpov_capture::segment_runner::{run_segment, SegmentControl, Transition, 
 
 impl SegmentControl for Session {
     fn stopping(&self) -> bool {
-        self.stopping()
+        self.capture_cancelled()
     }
 
     fn stop_cutoff(&self) -> Option<Instant> {
@@ -325,24 +325,31 @@ impl Plan {
         Ok(())
     }
 
-    fn verify(&mut self, recorder: &WindowsRecorder, stop: &Stop) -> Result<(), String> {
-        self.verify_candidates(recorder, stop, false)
+    fn verify(
+        &mut self,
+        recorder: &WindowsRecorder,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<(), String> {
+        self.verify_candidates(recorder, cancel, false)
     }
 
     fn verify_clocked_candidates(
         &mut self,
         recorder: &WindowsRecorder,
-        stop: &Stop,
+        cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
-        self.verify_candidates(recorder, stop, true)
+        self.verify_candidates(recorder, cancel, true)
     }
 
     fn verify_candidates(
         &mut self,
         recorder: &WindowsRecorder,
-        stop: &Stop,
+        cancel: &dyn Fn() -> bool,
         clocked_only: bool,
     ) -> Result<(), String> {
+        if cancel() {
+            return Err(super::CANCELLED.into());
+        }
         // A live preroll must be joined by record_clocked before even checking the
         // replacement cache. A probe retry can also cross this boundary below.
         if clocked_only && self.writer.clocked_binary().is_none() {
@@ -365,7 +372,7 @@ impl Plan {
             segments::create_segment_workspace(std::env::temp_dir().join("floorpov_probe.mp4"))?;
         let result = (|| {
             for attempt in 0..=ffmpeg::ENCODERS.len() {
-                if cancelled(stop) {
+                if cancel() {
                     return Err(super::CANCELLED.into());
                 }
                 if Instant::now() >= self.deadline {
@@ -376,13 +383,7 @@ impl Plan {
                 }
                 let path = segments::build_segment_output_path(&scratch, attempt);
                 let config = self.config(recorder, &path);
-                match probe::verify(
-                    &config,
-                    self.adapter.as_ref(),
-                    auto,
-                    &|| cancelled(stop),
-                    self.deadline,
-                ) {
+                match probe::verify(&config, self.adapter.as_ref(), auto, cancel, self.deadline) {
                     Ok(()) => return Ok(()),
                     Err(failure) => {
                         self.retry(failure)?;
@@ -521,7 +522,7 @@ impl Recorder for WindowsRecorder {
             audio,
             deadline,
         };
-        plan.verify(self, stop)?;
+        plan.verify(self, &|| cancelled(stop))?;
         if availability(&plan.input) == WindowCaptureAvailability::Closed {
             return Err(StartError::ActionRequired);
         }
@@ -627,7 +628,7 @@ impl WindowsRecorder {
                     plan.mode = RuntimeCaptureMode::Black;
                     if starting && plan.transport != Transport::Baseline {
                         plan.transport = Transport::Baseline;
-                        plan.verify(self, &session.stop)?;
+                        plan.verify(self, &|| session.stopping())?;
                     }
                 }
                 WindowCaptureAvailability::Available if plan.mode == RuntimeCaptureMode::Black => {
@@ -639,7 +640,7 @@ impl WindowsRecorder {
                 interrupted |= drain.take().is_some_and(|window| window.finish().is_none());
             }
             if self.recheck_device(plan, session)? {
-                plan.verify(self, &session.stop)?;
+                plan.verify(self, &|| session.stopping())?;
                 continue;
             }
             if session.stopping() {
@@ -687,7 +688,7 @@ impl WindowsRecorder {
                 }
                 Transition::Failure(failure) if starting && !media && !session.stopping() => {
                     plan.retry(failure)?;
-                    plan.verify(self, &session.stop)?;
+                    plan.verify(self, &|| session.stopping())?;
                 }
                 other => {
                     probe::invalidate();

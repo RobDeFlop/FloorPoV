@@ -1,5 +1,4 @@
 //! Opt-in window recorder. One monotonic cutoff controls continuous audio and paced black video.
-use super::super::AudioStart;
 use super::*;
 use crate::recording::{mp4, packets};
 use floorpov_capture::segment_runner::{
@@ -8,7 +7,7 @@ use floorpov_capture::segment_runner::{
 use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, sleep, JoinHandle};
 
@@ -40,11 +39,32 @@ fn join<T>(worker: JoinHandle<Result<T, String>>) -> Result<T, String> {
         .map_err(|_| "A recording worker stopped unexpectedly.".to_owned())?
 }
 
+// Fail the attempt, not the session. A peer may still be polling or blocked on a pipe.
+fn run_writer<T>(
+    interrupted: &AtomicBool,
+    run: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+        .unwrap_or_else(|_| Err("A recording worker stopped unexpectedly.".into()));
+    if result.is_err() {
+        interrupted.store(true, Ordering::Release);
+    }
+    result
+}
+
+fn spawn_writer<T: Send + 'static>(
+    interrupted: Arc<AtomicBool>,
+    run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
+) -> JoinHandle<Result<T, String>> {
+    thread::spawn(move || run_writer(&interrupted, || run(&interrupted)))
+}
+
 // Keep ownership of the child outside the pipe writer. A blocked write must not prevent
 // the recorder from terminating a stalled encoder after Stop or a sibling failure.
 fn pipe_writer<T: Send>(
     mut command: Command,
     state: &SharedRecordingState,
+    interrupted: &AtomicBool,
     #[cfg(test)] crash: (&Injection, Fault),
     feed: impl FnOnce(ChildStdin) -> Result<T, String> + Send,
 ) -> Result<T, String> {
@@ -59,7 +79,8 @@ fn pipe_writer<T: Send>(
         return Err("The encoder input pipe is unavailable.".into());
     };
     thread::scope(|scope| {
-        let writer = scope.spawn(move || feed(stdin));
+        // Notify the other writer before waiting for this encoder to flush or time out.
+        let writer = scope.spawn(move || run_writer(interrupted, || feed(stdin)));
         let mut draining = None;
         let status = loop {
             match child.try_wait() {
@@ -76,9 +97,10 @@ fn pipe_writer<T: Send>(
                 let gate = state.blocking_read();
                 (gate.is_stopping, gate.stop_requested_at())
             };
-            if finished || stopping {
+            let failed = interrupted.load(Ordering::Acquire);
+            if finished || stopping || failed {
                 let since = draining.get_or_insert_with(|| cutoff.unwrap_or_else(Instant::now));
-                let timeout = if finished {
+                let timeout = if finished && !failed {
                     FFMPEG_STOP_TIMEOUT
                 } else {
                     Duration::from_millis(1800)
@@ -89,6 +111,9 @@ fn pipe_writer<T: Send>(
             }
             sleep(Duration::from_millis(10));
         };
+        if !matches!(&status, Ok(exit) if exit.success()) {
+            interrupted.store(true, Ordering::Release);
+        }
         if status.is_err() {
             if let Err(error) = child.kill() {
                 tracing::warn!(%error, "Cannot terminate the stalled encoder");
@@ -171,8 +196,8 @@ fn continuous_audio(
     let (ready, opened) = mpsc::channel();
     let (origin_tx, origin_rx) = mpsc::channel();
     let (written, confirmed) = mpsc::channel();
-    let worker = thread::spawn(move || {
-        let result = thread::scope(|scope| {
+    let worker = spawn_writer(session.writer_interrupted.clone(), move |interrupted| {
+        thread::scope(|scope| {
             let (tx, rx) = mpsc::sync_channel(SYSTEM_AUDIO_QUEUE_CAPACITY);
             let (stop_capture, stop) = mpsc::channel();
             let (clock_tx, clock_rx) = mpsc::channel();
@@ -253,6 +278,7 @@ fn continuous_audio(
             let result = pipe_writer(
                 command,
                 &state,
+                interrupted,
                 #[cfg(test)]
                 (&fault, Fault::KillAac),
                 |stdin| {
@@ -261,7 +287,8 @@ fn continuous_audio(
                         if fault.get() == Some(&Fault::Disconnect) {
                             return false;
                         }
-                        stats.dropped_chunks.load(Ordering::Relaxed) == 0
+                        !interrupted.load(Ordering::Acquire)
+                            && stats.dropped_chunks.load(Ordering::Relaxed) == 0
                     });
                     let preroll = skipped * SYSTEM_AUDIO_CHANNEL_COUNT * 2;
                     write_pcm(stdin, blocks, &state, start, Some((preroll, written)))
@@ -275,11 +302,7 @@ fn continuous_audio(
                 return Err("Audio samples were lost during capture.".into());
             }
             result
-        });
-        if result.is_err() {
-            state.blocking_write().is_stopping = true;
-        }
-        result
+        })
     });
     if opened.recv().is_err() {
         join(worker)?;
@@ -312,27 +335,57 @@ impl BlackWriter {
     }
 }
 
+fn finish_window_drain(
+    frames: Option<u64>,
+    interrupted: &AtomicBool,
+    finish_black: impl FnOnce() -> Result<u64, String>,
+) -> Result<u64, String> {
+    frames.ok_or_else(|| {
+        // The provisional switch can look clean until the readers join. Start the
+        // stalled-pipe deadline before waiting for a blocked black writer.
+        interrupted.store(true, Ordering::Release);
+        probe::invalidate();
+        if let Err(error) = finish_black() {
+            tracing::warn!(%error, "Black writer failed while draining the window");
+        }
+        "Window writer did not flush".into()
+    })
+}
+
 enum ClockedVideo {
     Complete(u64),
     RetryPrevious { next_segment: usize },
 }
 
 fn finish_attempt(
-    start: &mut Option<AudioStart>,
+    session: &mut Session,
     worker: Option<JoinHandle<Result<(), String>>>,
     video: Result<ClockedVideo, String>,
-    verify_previous: impl FnOnce() -> Result<(), String>,
+    verify_previous: impl FnOnce(&Session) -> Result<(), String>,
 ) -> Result<ClockedVideo, String> {
+    // A window can exit because its peer failed. Without a real cutoff, PCM cannot finish.
+    let video = match video {
+        Ok(ClockedVideo::Complete(_)) if session.stop_cutoff().is_none() => {
+            Err("Recording interrupted before Stop".into())
+        }
+        other => other,
+    };
+    if video.is_err() {
+        session.writer_interrupted.store(true, Ordering::Release);
+    }
     // Disconnect before joining: a pre-media retry has no video origin to send.
-    drop(start.take());
+    drop(session.audio_start.take());
     let sound = worker
         .map(join)
         .transpose()
         .inspect_err(|reason| tracing::error!(%reason, "Continuous audio failed"));
     let video = video?;
     sound?;
+    if session.writer_interrupted.load(Ordering::Acquire) {
+        return Err("A recording writer was interrupted.".into());
+    }
     if matches!(video, ClockedVideo::RetryPrevious { .. }) {
-        verify_previous()?;
+        session.verify_replacement(verify_previous)?;
     }
     Ok(video)
 }
@@ -344,6 +397,9 @@ impl WindowsRecorder {
         plan: &mut Plan,
         session: &mut Session,
     ) -> Result<(), String> {
+        if session.stopping() {
+            return Err(super::super::CANCELLED.into());
+        }
         let audio_path = session.workspace.join("continuous.m4a");
         let source = plan.audio.take();
         let audio = source
@@ -361,11 +417,12 @@ impl WindowsRecorder {
         let with_audio = audio.is_some();
         let mut parts = Vec::new();
         let result = self.clocked_video(plan, session, &mut parts);
-        if !matches!(result, Ok(ClockedVideo::RetryPrevious { .. })) {
-            session.state.blocking_write().is_stopping = true;
-        }
-        let result = result.inspect_err(|reason| {
-            tracing::error!(%reason, "Clocked video interrupted");
+        let attempt = finish_attempt(session, audio, result, |session| {
+            plan.audio = source;
+            plan.verify(self, &|| session.capture_cancelled())
+        })
+        .inspect_err(|reason| {
+            tracing::error!(%reason, "Clocked capture interrupted");
             // Silent clips can use normal partial publication. Never publish silent
             // footage as recovery for a session that requested audio.
             if !with_audio && session.started.is_none() {
@@ -373,10 +430,6 @@ impl WindowsRecorder {
                     session.finished_segment(part.clone(), Duration::ZERO);
                 }
             }
-        });
-        let attempt = finish_attempt(&mut session.audio_start, audio, result, || {
-            plan.audio = source;
-            plan.verify(self, &session.stop)
         })?;
         let recorded = match attempt {
             ClockedVideo::Complete(frames) => frames,
@@ -457,7 +510,7 @@ impl WindowsRecorder {
                 });
             }
             if starting {
-                if Instant::now() >= plan.deadline || session.stopping() {
+                if Instant::now() >= plan.deadline || session.capture_cancelled() {
                     return Err("The recording did not start.".into());
                 }
                 plan.mode = match availability(&plan.input) {
@@ -472,7 +525,7 @@ impl WindowsRecorder {
                     && !plan.writer.enhanced()
                 {
                     plan.transport = Transport::Baseline;
-                    plan.verify_clocked_candidates(self, &session.stop)?;
+                    plan.verify_clocked_candidates(self, &|| session.capture_cancelled())?;
                 }
             }
             let restart = if let Some(black) = closing.take() {
@@ -506,40 +559,48 @@ impl WindowsRecorder {
             });
             // Reap both writers even when one fails. Black ends at the next confirmed
             // window origin, not when the OS first reports the window as available.
-            let flushed = drain.map(WindowDrain::finish);
+            let restoring = closing.is_some();
+            let mut finish_black = || closing.take().map_or(Ok(0), |writer| writer.finish(paths));
+            let flushed = drain
+                .map(|window| {
+                    finish_window_drain(
+                        window.finish(),
+                        &session.writer_interrupted,
+                        &mut finish_black,
+                    )
+                })
+                .transpose()?;
             // A flush-only restore never cleared the minimized warning.
-            let visible = closing.is_none() || flushed.is_some();
-            if closing.is_some() {
+            let visible = !restoring || flushed.is_some();
+            if restoring {
                 match &result {
                     Ok(Some(window)) if window.bounced() => continue,
                     Ok(Some(window)) if window.clean() => {}
                     _ => {
                         probe::invalidate();
-                        session.state.blocking_write().is_stopping = true;
+                        session.writer_interrupted.store(true, Ordering::Release);
                     }
                 }
             }
-            let black = closing.take().map(|writer| writer.finish(paths));
+            let black = finish_black();
             let Some(window) = result? else {
-                plan.verify_clocked_candidates(self, &session.stop)?;
+                plan.verify_clocked_candidates(self, &|| session.capture_cancelled())?;
                 continue;
             };
-            if let Some(written) = black {
-                count += written?;
-            }
-            let frames = flushed
-                .unwrap_or(Some(window.frames))
-                .ok_or("Window writer did not flush")?;
+            let frames = flushed.unwrap_or(window.frames);
             if frames > 0 {
                 paths.push(path.clone());
                 count += frames;
             }
+            count += black?;
             if session.started.is_some() {
-                if frames == 0 && !mp4::probe_mp4(&path).is_usable_segment() && !session.stopping()
+                if frames == 0
+                    && !mp4::probe_mp4(&path).is_usable_segment()
+                    && !session.capture_cancelled()
                 {
                     if let Transition::Failure(failure) = window.transition {
                         plan.retry(failure)?;
-                        plan.verify_clocked_candidates(self, &session.stop)?;
+                        plan.verify_clocked_candidates(self, &|| session.capture_cancelled())?;
                         continue;
                     }
                     if matches!(window.transition, Transition::Switch(_)) {
@@ -551,6 +612,9 @@ impl WindowsRecorder {
             if !window.clean() {
                 probe::invalidate();
                 return Err("The selected window did not finish cleanly.".into());
+            }
+            if session.writer_interrupted.load(Ordering::Acquire) {
+                return Err("A recording writer was interrupted.".into());
             }
             if session.stopping() {
                 let gate = session.state.blocking_read();
@@ -580,20 +644,25 @@ impl WindowsRecorder {
             let rate = plan.rate;
             #[cfg(test)]
             let fault = self.fault.clone();
-            let writer = thread::spawn(move || {
-                let result = pipe_writer(
+            let writer = spawn_writer(session.writer_interrupted.clone(), move |interrupted| {
+                pipe_writer(
                     command,
                     &state,
+                    interrupted,
                     #[cfg(test)]
                     (&fault, Fault::KillBlack),
                     |stdin| {
-                        write_black(stdin, &state, || availability(&input), rate, count, resume)
+                        write_black(
+                            stdin,
+                            &state,
+                            interrupted,
+                            || availability(&input),
+                            rate,
+                            count,
+                            resume,
+                        )
                     },
-                );
-                if result.is_err() {
-                    state.blocking_write().is_stopping = true;
-                }
-                result
+                )
             });
             closing = Some(BlackWriter { writer, next, path });
         }
@@ -642,6 +711,7 @@ impl WindowsRecorder {
 fn write_black(
     mut stdin: impl Write,
     state: &SharedRecordingState,
+    interrupted: &AtomicBool,
     availability: impl Fn() -> WindowCaptureAvailability,
     rate: u32,
     first: u64,
@@ -654,6 +724,9 @@ fn write_black(
     let mut count = first;
     let mut check = Instant::now();
     loop {
+        if interrupted.load(Ordering::Acquire) {
+            return Err("Black video interrupted".into());
+        }
         let now = Instant::now();
         let mut cutoff = {
             let gate = state.blocking_read();
@@ -669,8 +742,19 @@ fn write_black(
                 WindowCaptureAvailability::Available if count > first => {
                     let (reply, result) = mpsc::channel();
                     resume.send(reply).map_err(|_| "Missing window writer")?;
-                    let remaining = Duration::from_secs(6).saturating_sub(now.elapsed());
-                    match result.recv_timeout(remaining) {
+                    let restart = loop {
+                        if interrupted.load(Ordering::Acquire) {
+                            return Err("Window restart interrupted".into());
+                        }
+                        let remaining = Duration::from_secs(6).saturating_sub(now.elapsed());
+                        match result.recv_timeout(remaining.min(Duration::from_millis(33))) {
+                            Err(mpsc::RecvTimeoutError::Timeout) if !remaining.is_zero() => {
+                                continue
+                            }
+                            reply => break reply,
+                        }
+                    };
+                    match restart {
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             return Err("Window restart timed out".into())
                         }
@@ -781,7 +865,15 @@ mod tests {
         let state = state.clone();
         let (resume, next) = mpsc::channel();
         let writer = thread::spawn(move || {
-            write_black(std::io::sink(), &state, || Available, 60, 60, resume)
+            write_black(
+                std::io::sink(),
+                &state,
+                &AtomicBool::new(false),
+                || Available,
+                60,
+                60,
+                resume,
+            )
         });
         BlackWriter {
             writer,
@@ -815,8 +907,17 @@ mod tests {
             durations: Vec::new(),
             retain_parts: false,
             audio_start: None,
+            writer_interrupted: Default::default(),
             visible_warning: None,
         }
+    }
+
+    fn starting_session() -> (Session, tokio::sync::oneshot::Receiver<StartResult>) {
+        let mut session = restoring_session(Instant::now());
+        session.state.blocking_write().started_at = None;
+        let (started, result) = tokio::sync::oneshot::channel();
+        session.started = Some(started);
+        (session, result)
     }
 
     fn request_stop(state: &SharedRecordingState) -> Instant {
@@ -843,15 +944,16 @@ mod tests {
     }
 
     #[test]
-    fn stop_before_spawn_ends_black_at_the_first_cutoff_while_available() {
+    fn stop_before_spawn_fixes_one_cutoff_for_black_pcm_and_combat() {
         let start = Instant::now() - Duration::from_secs(2);
         let session = restoring_session(start);
+        let mut combat = crate::combat_log::metadata::RecordingMetadataAccumulator::default();
+        combat.begin_media_session(0.0, session.state.blocking_read().cutoff.clone());
+        combat.consume_combat_log_line("2/22 20:15:00.000  ENCOUNTER_START,1,Fixture,16,20", 0.1);
         let black = black_writer(&session.state);
         let mut reply = Some(black.next.recv_timeout(Duration::from_secs(1)).unwrap());
         assert!(Outcome::before_spawn(&session, &mut reply, || Available).is_none());
         let cutoff = request_stop(&session.state);
-        // Keep the reply pending for several ticks so a late cutoff would change the count.
-        sleep(Duration::from_millis(50));
         assert!(session.state.blocking_write().take_stop_signal().is_none());
         let window = Outcome::before_spawn(&session, &mut reply, || Available).unwrap();
         let mut paths = Vec::new();
@@ -865,6 +967,22 @@ mod tests {
             Some(cutoff)
         );
         assert_eq!(60 + written, frame_index(start, cutoff, 60));
+
+        let mut pcm = Vec::new();
+        let expected = sample_index(start, cutoff) * SYSTEM_AUDIO_CHANNEL_COUNT * 2;
+        write_pcm(
+            &mut pcm,
+            [vec![1; expected + 3840]],
+            &session.state,
+            start,
+            None,
+        )
+        .unwrap();
+        assert_eq!(pcm.len(), expected);
+        combat.consume_combat_log_line("2/22 20:15:03.000  ENCOUNTER_END,1,Fixture,16,20,1", 3.0);
+        let saved = combat.snapshot();
+        assert_eq!(saved.important_events.len(), 1);
+        assert_eq!(saved.important_events[0].event_type, "ENCOUNTER_START");
     }
 
     #[test]
@@ -876,7 +994,8 @@ mod tests {
             if availability == Closed {
                 request_stop(&session.state);
             } else {
-                session.state.blocking_write().is_stopping = true;
+                session.writer_interrupted.store(true, Ordering::Release);
+                assert!(!session.stopping());
             }
             let window = Outcome::before_spawn(&session, &mut reply, || availability).unwrap();
             assert!(!window.clean() && !window.bounced());
@@ -1013,6 +1132,210 @@ mod tests {
     }
 
     #[test]
+    fn stop_during_preroll_join_or_probe_cancels_the_handoff_before_signal_delivery() {
+        for during_join in [true, false] {
+            let (mut session, mut accepted) = starting_session();
+            let state = session.state.clone();
+            let (origin, waiting) = mpsc::channel::<Instant>();
+            session.audio_start = Some(Box::new(move |time| {
+                origin.send(time).map_err(|e| e.to_string())
+            }));
+            let (signal, pending) = mpsc::channel();
+            let stop = move || {
+                let sender = state.blocking_write().take_stop_signal().unwrap();
+                signal.send(sender).unwrap();
+            };
+            let stop_during_join = stop.clone();
+            let worker = thread::spawn(move || {
+                assert!(waiting.recv().is_err());
+                if during_join {
+                    stop_during_join();
+                }
+                Ok(())
+            });
+            let mut probed = false;
+            let result = finish_attempt(
+                &mut session,
+                Some(worker),
+                Ok(ClockedVideo::RetryPrevious { next_segment: 1 }),
+                |session| {
+                    probed = true;
+                    stop();
+                    assert!(session.capture_cancelled());
+                    Ok(())
+                },
+            );
+            assert_eq!(probed, !during_join);
+            assert_eq!(
+                result.err().as_deref(),
+                Some(crate::recording::session::CANCELLED)
+            );
+            let _sender = pending.try_recv().unwrap();
+            assert!(!cancelled(&session.stop));
+            let cutoff = session.stop_cutoff().unwrap();
+            session.audio_start = Some(Box::new(|_| panic!("late audio handoff")));
+            assert!(SegmentControl::media_started(&mut session, cutoff).is_err());
+            assert!(matches!(
+                accepted.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            ));
+            assert!(session.state.blocking_write().take_stop_signal().is_none());
+            assert_eq!(session.stop_cutoff(), Some(cutoff));
+        }
+    }
+
+    #[test]
+    fn fallback_without_stop_keeps_the_pending_start_and_cutoff() {
+        let folder = crate::recording::tests::RecordingTestFolder::new();
+        let (mut session, mut accepted) = starting_session();
+        session.output.output_path = folder
+            .path()
+            .join("fallback.mp4")
+            .to_string_lossy()
+            .into_owned();
+        let cutoff = session.state.blocking_read().cutoff.clone();
+        let recorder = super::super::tests::enhanced_recorder(Path::new("unused"));
+        let mut plan =
+            super::super::tests::direct_plan(Writer::Previous, vec!["libx264"], 60, None);
+        let video = recorder.clocked_video(&mut plan, &mut session, &mut Vec::new());
+        let attempt = finish_attempt(&mut session, None, video, |session| {
+            assert!(!session.capture_cancelled());
+            Ok(())
+        });
+        assert!(matches!(
+            attempt,
+            Ok(ClockedVideo::RetryPrevious { next_segment: 0 })
+        ));
+        let origin = Instant::now();
+        SegmentControl::media_started(&mut session, origin).unwrap();
+        assert_eq!(
+            accepted.try_recv().unwrap().unwrap().output_path,
+            session.output.output_path
+        );
+        assert_eq!(session.state.blocking_read().started_at, Some(origin));
+        assert!(cutoff.get().is_none());
+        let stop = request_stop(&session.state);
+        assert_eq!(cutoff.get(), Some(&stop));
+        assert!(SegmentControl::media_started(&mut session, origin).is_err());
+    }
+
+    #[test]
+    fn stop_while_audio_opens_rejects_the_replacement_before_start_acceptance() {
+        for audio in [Ok(()), Err("late audio failure".to_owned())] {
+            let (mut session, mut accepted) = starting_session();
+            let state = session.state.clone();
+            session.audio_start = Some(Box::new(move |_| {
+                request_stop(&state);
+                audio
+            }));
+            let error = SegmentControl::media_started(&mut session, Instant::now()).unwrap_err();
+            assert_eq!(error, crate::recording::session::CANCELLED);
+            assert!(matches!(
+                accepted.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            ));
+            let gate = session.state.blocking_read();
+            assert!(gate.is_stopping && !gate.is_recording);
+            assert!(gate.started_at.is_none() && gate.segment_started_at.is_none());
+        }
+    }
+
+    #[test]
+    fn interrupted_video_cannot_finish_cleanly_even_if_stop_also_arrives() {
+        for stop in [false, true] {
+            let mut session = restoring_session(Instant::now());
+            let failure = spawn_writer(
+                session.writer_interrupted.clone(),
+                |_| -> Result<(), String> { Err("writer failed".into()) },
+            );
+            assert_eq!(join(failure).unwrap_err(), "writer failed");
+            assert!(!session.stopping());
+            let cutoff = stop.then(|| request_stop(&session.state));
+            let result = finish_attempt(&mut session, None, Ok(ClockedVideo::Complete(1)), |_| {
+                panic!("no retry")
+            });
+            assert!(result.is_err());
+            assert_eq!(session.stop_cutoff(), cutoff);
+        }
+    }
+
+    #[test]
+    fn failed_window_drain_interrupts_peers_before_joining_black() {
+        let session = restoring_session(Instant::now());
+        let interrupted = &session.writer_interrupted;
+        let mut joined = false;
+        let result = finish_window_drain(None, interrupted, || {
+            assert!(interrupted.load(Ordering::Acquire));
+            assert!(!session.stopping());
+            assert_eq!(session.stop_cutoff(), None);
+            joined = true;
+            Err("black pipe interrupted".into())
+        });
+        assert!(joined);
+        assert_eq!(result.unwrap_err(), "Window writer did not flush");
+        request_stop(&session.state);
+    }
+
+    #[test]
+    fn video_failure_interrupts_black_without_consuming_stop() {
+        let mut session = restoring_session(Instant::now() - Duration::from_secs(2));
+        let state = session.state.clone();
+        let (resume, next) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        let worker = spawn_writer(session.writer_interrupted.clone(), move |interrupted| {
+            let result = write_black(
+                std::io::sink(),
+                &state,
+                interrupted,
+                || Available,
+                60,
+                60,
+                resume,
+            );
+            done.send(result.clone()).unwrap();
+            result.map(|_| ())
+        });
+        let _pending_reply = next.recv_timeout(Duration::from_secs(1)).unwrap();
+        let result = finish_attempt(
+            &mut session,
+            Some(worker),
+            Err("video failed".into()),
+            |_| panic!("no retry"),
+        );
+        assert_eq!(result.err().as_deref(), Some("video failed"));
+        assert_eq!(
+            finished.try_recv().unwrap().unwrap_err(),
+            "Window restart interrupted"
+        );
+        assert!(SegmentControl::stopping(&session));
+        assert!(!session.stopping());
+        assert_eq!(session.stop_cutoff(), None);
+        request_stop(&session.state);
+    }
+
+    #[test]
+    fn failed_audio_start_does_not_stop_the_session_or_open_video() {
+        let mut recorder = super::super::tests::enhanced_recorder(Path::new("unused"));
+        recorder.fault = Arc::new(Fault::NoPcm.into());
+        let mut plan = super::super::tests::direct_plan(
+            Writer::Previous,
+            vec!["libx264"],
+            60,
+            Some("test-pulses"),
+        );
+        let (mut session, _accepted) = starting_session();
+        let error = recorder
+            .record_clocked(PathBuf::new(), &mut plan, &mut session)
+            .unwrap_err();
+        assert_eq!(error, "No PCM arrived before recording");
+        assert!(SegmentControl::stopping(&session));
+        assert!(!session.stopping());
+        assert!(session.stop_cutoff().is_none());
+        assert!(SegmentControl::media_started(&mut session, Instant::now()).is_err());
+        request_stop(&session.state);
+    }
+
+    #[test]
     fn replacement_probe_waits_for_preroll_shutdown_and_propagates_failures() {
         for capture_failed in [false, true] {
             let (origin, waiting) = mpsc::channel::<Instant>();
@@ -1026,15 +1349,16 @@ mod tests {
                     Ok(())
                 }
             });
-            let mut start: Option<AudioStart> = Some(Box::new(move |time| {
+            let (mut session, _accepted) = starting_session();
+            session.audio_start = Some(Box::new(move |time| {
                 origin.send(time).map_err(|error| error.to_string())
             }));
             let mut probed = false;
             let result = finish_attempt(
-                &mut start,
+                &mut session,
                 Some(worker),
                 Ok(ClockedVideo::RetryPrevious { next_segment: 1 }),
-                || {
+                |_| {
                     // A slow probe is safe only once no worker can time out waiting for video.
                     assert_eq!(check_release.try_recv(), Ok(()));
                     assert_eq!(
@@ -1045,7 +1369,7 @@ mod tests {
                     Err("probe failed".into())
                 },
             );
-            assert!(start.is_none());
+            assert!(session.audio_start.is_none());
             assert_eq!(probed, !capture_failed);
             let expected = if capture_failed {
                 "capture failed"

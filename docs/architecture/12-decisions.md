@@ -94,7 +94,9 @@ Keep the existing filenames. If storage cannot verify the saved file, keep it wi
 an extra notification.
 
 For T-01 and T-10, the owner confirmed that [only the native controller ends a session](13-target-architecture.md#stop-during-a-writer-switch).
-Capture can switch writers, but Stop takes precedence over a pending switch.
+Capture can switch writers, but Stop takes precedence over a pending switch. The
+[desktop session](03-recording.md#stop-and-save) enforces this rule today. See the
+[scripted and Windows tests](14-migration-plan.md#5-capture-and-diagnostics).
 
 ## Needs evidence
 

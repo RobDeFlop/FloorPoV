@@ -182,8 +182,14 @@ classification, bounded pipe reads, cancellation and timeout before launch, and 
 matching, expiry and invalidation without running FFmpeg.
 The [runner tests](../../crates/floorpov-capture/src/segment_runner.rs) check source timing,
 shutdown diagnostics and restore replies with a missing cutoff or disconnected writer.
-The [desktop tests](../../src-tauri/src/recording/session/windows/clocked.rs) check Stop
-before launch, rejection of late media and the black writer's frame count on restore.
+The [scripted recorder](../../src-tauri/src/recording/session/tests.rs) checks
+[Stop during fallback](13-target-architecture.md#stop-during-a-writer-switch), late media
+from both writers, repeated Stop and retention after an interrupted save. Without Stop,
+the replacement uses the same session and completion channel.
+The [Windows tests](../../src-tauri/src/recording/session/windows/clocked.rs) simulate
+Stop during the preroll join, replacement probe and audio handoff. They check that a
+peer failure interrupts a waiting writer without accepting Stop. On restore they compare
+black frames, generated PCM and combat events against the same cutoff.
 The [audio tests](../../crates/floorpov-capture/src/audio_pipeline/tests.rs) check process names,
 loopback selection, PCM format, backpressure, write timeouts, failure and Stop in memory.
 The library rejects `test-pulses`. Only [desktop qualification tests](../../src-tauri/src/recording/audio_pipeline.rs)
@@ -203,12 +209,6 @@ For the remaining writers, adapt the [Recorder interface](../../src-tauri/src/re
 window requires reselection, unavailable game audio cannot fall back to desktop audio, and
 minimize, restore and stop use the same timeline. Keep hardware selection and fallback behavior
 consistent with [video capture](04-video.md).
-
-Test [Stop during a writer switch](13-target-architecture.md#stop-during-a-writer-switch)
-with the [scripted recorder](../../src-tauri/src/recording/session/tests.rs). Without Stop,
-fallback must continue the same session. With Stop pending, deliver late media and repeat
-Stop. Verify that neither writer reactivates the session, the cutoff stays fixed and usable
-segments follow the recovery rules. Repeat the timing check with the Windows recorder.
 
 Test GPU diagnostics separately from real capture. Use an owned synthetic window and generated
 audio. Check that real recording can preempt the diagnostic worker without waiting for temporary

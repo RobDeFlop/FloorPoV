@@ -87,7 +87,9 @@ encoder. Only Auto can then change encoders. If Auto leaves NVENC before media, 
 saved option returns to the bundled recorder without 4×. A device recheck can also end
 clocked eligibility before media. In either case `verify_clocked_candidates` defers the
 replacement probe until the [audio worker](05-audio.md) has exited. A same-writer retry
-keeps preroll. Once media starts the recorder cannot
+keeps preroll. [Stop cancels fallback](03-recording.md#stop-and-save) during the audio
+join, probe or handoff. Without Stop, a verified replacement continues in the original
+session. Once media starts the recorder cannot
 switch writer, transport or encoder to hide a failure. See [eligibility](../../crates/floorpov-capture/src/window_capture.rs)
 and [fallback tests](../../src-tauri/src/recording/session/windows/tests.rs).
 
@@ -126,7 +128,9 @@ informational and verbose lines do not count as failures when they print paths.
 If Stop arrives before launch or the new writer shuts down cleanly on Stop without
 media, black ends at the first Stop cutoff even if the same window is visible again.
 A missing cutoff, ambiguous media, a changed target or a failed writer interrupts
-capture instead of filling the gap with black.
+capture instead of filling the gap with black. Even after an apparently clean switch,
+`WindowDrain::finish` can report a failed flush. `finish_window_drain` then signals
+[peer interruption](05-audio.md) before joining black so a stalled pipe has a deadline.
 
 See the [restart and Stop tests](../../src-tauri/src/recording/session/windows/clocked.rs).
 For the [short hardware check](../../src-tauri/src/recording/session/windows/tests/qualification/clocked_window.rs),

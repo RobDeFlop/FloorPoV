@@ -6,6 +6,8 @@ mod tests;
 mod windows;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use floorpov_capture::probe::{self, CANCELLED};
@@ -110,6 +112,7 @@ struct Session {
     durations: Vec<Duration>,
     retain_parts: bool,
     audio_start: Option<AudioStart>,
+    writer_interrupted: Arc<AtomicBool>,
     visible_warning: Option<&'static str>,
 }
 
@@ -118,14 +121,41 @@ impl Session {
         cancelled(&self.stop) || self.state.blocking_read().is_stopping
     }
 
+    fn capture_cancelled(&self) -> bool {
+        self.writer_interrupted.load(Ordering::Acquire) || self.stopping()
+    }
+
+    // A replacement may take time to probe or hit the cache immediately. Stop wins in both cases.
+    fn verify_replacement(
+        &self,
+        verify: impl FnOnce(&Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.capture_cancelled() {
+            return Err(CANCELLED.into());
+        }
+        let result = verify(self);
+        if self.capture_cancelled() {
+            return Err(CANCELLED.into());
+        }
+        result
+    }
+
     /// The recorder maps its first confirmed video timestamp to the monotonic session clock.
     fn media_started(&mut self, origin: Instant) -> Result<(), String> {
-        if let Some(start_audio) = self.audio_start.take() {
-            // Never hold the stop gate while the AAC writer opens its pipe.
-            start_audio(origin)?;
+        if self.capture_cancelled() {
+            return Err(CANCELLED.into());
         }
+        // Never hold the stop gate while the AAC writer opens its pipe.
+        let audio = self
+            .audio_start
+            .take()
+            .map_or(Ok(()), |start| start(origin));
         let mut state = self.state.blocking_write();
         if state.is_stopping || cancelled(&self.stop) {
+            return Err(CANCELLED.into());
+        }
+        audio?;
+        if self.writer_interrupted.load(Ordering::Acquire) {
             return Err(CANCELLED.into());
         }
         state.segment_started_at = Some(origin);
@@ -327,6 +357,7 @@ async fn start<R: Recorder>(
             durations: Vec::new(),
             retain_parts: false,
             audio_start: None,
+            writer_interrupted: Default::default(),
             visible_warning: None,
         };
         let save = session.run(recorder, request, &file_tool).map(|recording| {

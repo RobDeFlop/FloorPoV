@@ -70,15 +70,18 @@ reason without notifying the user. This does not suppress [save warnings](#after
 
 ### Stop during a writer switch
 
-Only the native recording controller may put the session into the stopping phase.
-Capture manages audio and video, switches writers and reports failures. A writer can
-finish its own work without ending the recording. Today the [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs)
-sets the session's stopping flag unless it retries with the previous writer.
+Only the native recording controller puts the session into the stopping phase.
+[RecordingState::take_stop_signal](../../src-tauri/src/recording/model.rs) accepts Stop.
+[Session::capture_and_publish](../../src-tauri/src/recording/session/mod.rs) also marks
+capture as over when the recorder returns, without inventing a Stop time on failure.
+The [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs) interrupts
+its peers separately. A failed writer cannot consume Stop or authorize a complete save.
 
-If the user presses Stop during fallback, cancel the switch. The first accepted Stop
-sets one cutoff for audio and video. Repeated requests cannot move it. Late media from
-either writer cannot restart the session. Preserve usable footage under the existing
-[recovery rules](09-storage.md#publication-and-recovery).
+Before media starts, fallback keeps the same session, output reservation and pending start.
+The first accepted Stop cancels a pending switch and fixes one cutoff for audio, video and
+[combat metadata](06-combat-log.md). Repeated requests cannot move it. Late media from
+either writer cannot restart the session. Usable footage follows the existing
+[recovery rules](09-storage.md#publication-and-recovery). See the [scripted and Windows checks](14-migration-plan.md#5-capture-and-diagnostics).
 
 ## Workspace and ownership
 
