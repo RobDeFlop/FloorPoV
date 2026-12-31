@@ -81,6 +81,23 @@ ownership through a handle and holds it through sidecar cleanup. Explicit deleti
 serializes with metadata updates. A sidecar cleanup failure can leave metadata behind
 after the MP4 is gone.
 
+## Metadata updates
+
+[floorpov-storage](../../crates/floorpov-storage/src/metadata.rs) reads and writes `.meta.json`
+sidecars. One lock covers the full read, edit and replacement sequence for
+[combat imports](../../src-tauri/src/combat_log/import.rs), notes, manual markers,
+live snapshots and renames. Imports can back up the previous sidecar as `.meta.json.bak`.
+The desktop also holds this lock while deleting a recording and its sidecars.
+
+A delayed marker name edit can follow one of the last 32 renames if the original video and
+sidecar paths are absent. Storage checks the [file identity](../../crates/floorpov-storage/src/file.rs)
+and holds the matching file open through the edit. On Windows this excludes replacement.
+This lookup does not authorize deletion.
+
+The desktop supplies media and combat times and the [local time fallback](../../src-tauri/src/recording/mod.rs)
+for filenames without a timestamp. Storage uses system time for `capturedAtUnix`, generated
+note IDs and the suffix when all numbered filenames are taken.
+
 ## Publication and recovery
 
 [MP4 probes](../../src-tauri/src/recording/mp4.rs) distinguish a live fragmented file
@@ -101,7 +118,7 @@ checks at [30 FPS](../spikes/001-nvenc-window-timing.md) and [60 FPS](../spikes/
 A complete segmented save cleans up its workspace. Partial recovery can produce a
 playable MP4 but reports an incomplete save. Both partial recovery and failed publication
 retain the workspace, which can include private, untrimmed tracks. Check the logged
-path before removing anything. [Metadata naming](../../src-tauri/src/recording/metadata.rs)
+path before removing anything. [Metadata naming](../../crates/floorpov-storage/src/metadata.rs)
 can use the zone and key level to rename a finalized MP4 and its `.meta.json` sidecar.
 Use the [finalization event](03-recording.md) for the resulting path.
 

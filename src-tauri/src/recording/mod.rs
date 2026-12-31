@@ -1,6 +1,5 @@
 mod audio_pipeline;
 mod ffmpeg;
-pub(crate) mod metadata;
 mod model;
 mod mp4;
 mod packets;
@@ -21,6 +20,7 @@ use tokio::sync::mpsc;
 use tokio::sync::watch;
 
 pub(crate) use ffmpeg::resolve_ffmpeg_binary_path;
+pub(crate) use floorpov_storage::metadata;
 use model::RecordingCompletion;
 pub use model::RecordingState;
 pub(crate) use model::CREATE_NO_WINDOW;
@@ -162,6 +162,12 @@ fn reserve_recording_output(
     Err("Could not find an unused recording filename".to_string())
 }
 
+pub(crate) fn rename_finalized_recording_if_named(output_path: &str) -> String {
+    metadata::rename_finalized_recording_if_named(output_path, || {
+        chrono::Local::now().format("%Y%m%d-%H%M").to_string()
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn finish_library_recording(output_path: &str) -> String {
     if let Err(error) = storage::stamp_recording_ownership(Path::new(output_path)) {
@@ -170,7 +176,7 @@ pub(crate) fn finish_library_recording(output_path: &str) -> String {
             "Saved recording without storage ownership: {error}"
         );
     }
-    metadata::rename_finalized_recording_if_named(output_path)
+    rename_finalized_recording_if_named(output_path)
 }
 
 #[tauri::command]

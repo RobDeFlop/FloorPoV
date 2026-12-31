@@ -82,9 +82,10 @@ either writer cannot restart the session. Preserve usable footage under the exis
 
 ## Workspace and ownership
 
-The [virtual workspace](../../Cargo.toml) has four members sharing one [lockfile](../../Cargo.lock).
+The [virtual workspace](../../Cargo.toml) has five members sharing one [lockfile](../../Cargo.lock).
 The [desktop package](../../src-tauri/Cargo.toml) depends on
-[floorpov-combat-log](../../crates/floorpov-combat-log/Cargo.toml) and
+[floorpov-combat-log](../../crates/floorpov-combat-log/Cargo.toml),
+[floorpov-storage](../../crates/floorpov-storage/Cargo.toml) and
 [floorpov-wcl](../../crates/floorpov-wcl/Cargo.toml).
 [floorpov-recording](../../crates/floorpov-recording/Cargo.toml) remains standalone.
 The tree below shows the target layout.
@@ -110,7 +111,7 @@ src-tauri/
 | `floorpov-combat-log` | Interpret complete lines, track activity context, classify events and calculate log-time differences. No file watcher or recording commands. | [Parser and activity context](../../crates/floorpov-combat-log/src/lib.rs), [clock](../../crates/floorpov-combat-log/src/clock.rs) |
 | `floorpov-wcl` | Authentication state, scan sessions, fight selection, API requests, file uploads, live reports and final drain. | [Authentication state](../../crates/floorpov-wcl/src/auth_service.rs), [scan sessions](../../crates/floorpov-wcl/src/scan.rs), [activity selection](../../crates/floorpov-wcl/src/selection.rs), [API client](../../crates/floorpov-wcl/src/client.rs), [payloads](../../crates/floorpov-wcl/src/payload.rs), [file uploads and segment delivery](../../crates/floorpov-wcl/src/upload.rs), [live reports and final drain](../../crates/floorpov-wcl/src/live.rs); desktop: [log I/O and worker dispatch](../../src-tauri/src/wcl_upload/core.rs), [saved login storage](../../src-tauri/src/wcl_upload/auth.rs) |
 | `floorpov-capture` | Window and display capture, FFmpeg, encoder probes, WASAPI, segments and GPU diagnostics. Audio and video share a media timeline and stop cutoff. | [Video](04-video.md), [audio](05-audio.md) |
-| `floorpov-storage` | The full recording library: discovery, metadata, notes, MP4 and sidecar operations, quotas, ownership and deletion rules. | [Library](../../src-tauri/src/settings.rs), [metadata](../../src-tauri/src/recording/metadata.rs), [ownership](../../src-tauri/src/recording/storage.rs) |
+| `floorpov-storage` | The full recording library: discovery, metadata, notes, MP4 and sidecar operations, quotas, ownership and deletion rules. | [Sidecars and naming](../../crates/floorpov-storage/src/metadata.rs), [file identity](../../crates/floorpov-storage/src/file.rs); desktop: [listing and quota](../../src-tauri/src/settings.rs), [ownership](../../src-tauri/src/recording/storage.rs) |
 | Desktop app | Tauri commands, resource lookup, settings, log watching, native session coordination, playback permissions, event delivery and quit. | [Startup](../../src-tauri/src/lib.rs), [watcher](../../src-tauri/src/combat_log/watch.rs), [session](03-recording.md) |
 
 ## Dependency rules

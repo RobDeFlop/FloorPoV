@@ -11,13 +11,13 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::recording::metadata::{update_manual_marker_name_in_sidecar, RecordingMetadataSnapshot};
+use crate::recording::metadata::{
+    update_manual_marker_name_in_sidecar, write_recording_metadata_snapshot,
+    RecordingMetadataSnapshot,
+};
 use crate::recording::{RecordingCutoff, SharedRecordingState};
 
-use super::metadata::{
-    persist_recording_metadata_snapshot, write_recording_metadata_snapshot,
-    RecordingMetadataAccumulator,
-};
+use super::metadata::{persist_recording_metadata_snapshot, RecordingMetadataAccumulator};
 use super::tail::{
     complete_log_end_offset, complete_log_end_offset_at, open_log_tail, read_complete_log_line,
     seek_log_tail,
@@ -934,8 +934,8 @@ mod tests {
     #[test]
     fn finishing_a_recording_saves_its_markers_before_mythic_plus_rename() {
         use crate::recording::metadata::{
-            append_manual_marker, read_recording_metadata, rename_finalized_recording_if_named,
-            update_manual_marker_name_in_sidecar, MANUAL_MARKER_EVENT_TYPE,
+            append_manual_marker, read_recording_metadata, update_manual_marker_name_in_sidecar,
+            MANUAL_MARKER_EVENT_TYPE,
         };
 
         let root = temp_dir("watch-recording-finish");
@@ -996,7 +996,8 @@ mod tests {
             .unwrap()
             .is_recording_session_active());
 
-        let renamed_path = rename_finalized_recording_if_named(output_path.to_str().unwrap());
+        let renamed_path =
+            crate::recording::rename_finalized_recording_if_named(output_path.to_str().unwrap());
         assert_eq!(
             PathBuf::from(&renamed_path),
             root.join("voidscar-arena-14-20260908-1518.mp4")

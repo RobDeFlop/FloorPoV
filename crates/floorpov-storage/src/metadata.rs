@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) const RECORDING_METADATA_SCHEMA_VERSION: u32 = 2;
-pub(crate) const MANUAL_MARKER_EVENT_TYPE: &str = "MANUAL_MARKER";
-pub(crate) const MANUAL_MARKER_NAME_MAX_CHARS: usize = 64;
+const RECORDING_METADATA_SCHEMA_VERSION: u32 = 2;
+pub const MANUAL_MARKER_EVENT_TYPE: &str = "MANUAL_MARKER";
+const MANUAL_MARKER_NAME_MAX_CHARS: usize = 64;
 const MANUAL_MARKER_TIMESTAMP_EPSILON_SECONDS: f64 = 0.05;
 
 const RECENT_RENAME_LIMIT: usize = 32;
@@ -17,22 +17,38 @@ static RECORDING_METADATA_UPDATE: Mutex<RecordingMetadataUpdate> =
         recent_renames: VecDeque::new(),
     });
 
-pub(crate) struct RecordingMetadataUpdate {
+pub struct RecordingMetadataUpdate {
     recent_renames: VecDeque<RecentRecordingRename>,
 }
 
 struct RecentRecordingRename {
     original: PathBuf,
     finalized: PathBuf,
-    identity: super::storage::RecordingFileIdentity,
+    identity: crate::file::RecordingFileIdentity,
 }
 
 impl RecordingMetadataUpdate {
+    pub fn write(
+        &self,
+        recording_path: &Path,
+        metadata: &RecordingMetadata,
+    ) -> Result<PathBuf, String> {
+        write_recording_metadata(recording_path, metadata)
+    }
+
+    pub fn backup(&self, recording_path: &Path) -> Result<Option<PathBuf>, String> {
+        backup_recording_metadata(recording_path)
+    }
+
+    pub fn delete(&self, recording_path: &Path) -> Result<(), String> {
+        delete_recording_metadata(recording_path)
+    }
+
     fn record_rename(
         &mut self,
         original: &Path,
         finalized: &Path,
-        identity: super::storage::RecordingFileIdentity,
+        identity: crate::file::RecordingFileIdentity,
     ) {
         self.recent_renames
             .retain(|rename| rename.original != original);
@@ -58,7 +74,7 @@ impl RecordingMetadataUpdate {
         else {
             return (path, None);
         };
-        match super::storage::open_recording_source(&rename.finalized) {
+        match crate::file::open_recording_source(&rename.finalized) {
             Ok((file, identity)) if identity == rename.identity => (&rename.finalized, Some(file)),
             _ => (path, None),
         }
@@ -159,24 +175,24 @@ pub struct RecordingMetadata {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct RecordingEncounterSnapshot {
-    pub(crate) name: String,
-    pub(crate) category: String,
-    pub(crate) started_at_seconds: f64,
-    pub(crate) ended_at_seconds: Option<f64>,
+pub struct RecordingEncounterSnapshot {
+    pub name: String,
+    pub category: String,
+    pub started_at_seconds: f64,
+    pub ended_at_seconds: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct RecordingMetadataSnapshot {
-    pub(crate) zone_name: Option<String>,
-    pub(crate) encounter_name: Option<String>,
-    pub(crate) encounter_category: Option<String>,
-    pub(crate) key_level: Option<u32>,
-    pub(crate) encounters: Vec<RecordingEncounterSnapshot>,
-    pub(crate) important_events: Vec<RecordingImportantEventMetadata>,
-    pub(crate) important_event_counts: BTreeMap<String, u64>,
-    pub(crate) important_events_dropped_count: u64,
-    pub(crate) players: Vec<RecordingPlayerMetadata>,
+pub struct RecordingMetadataSnapshot {
+    pub zone_name: Option<String>,
+    pub encounter_name: Option<String>,
+    pub encounter_category: Option<String>,
+    pub key_level: Option<u32>,
+    pub encounters: Vec<RecordingEncounterSnapshot>,
+    pub important_events: Vec<RecordingImportantEventMetadata>,
+    pub important_event_counts: BTreeMap<String, u64>,
+    pub important_events_dropped_count: u64,
+    pub players: Vec<RecordingPlayerMetadata>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -184,7 +200,7 @@ fn is_zero(value: &u64) -> bool {
 }
 
 impl RecordingMetadata {
-    pub(crate) fn new(recording_path: &Path) -> Self {
+    pub fn new(recording_path: &Path) -> Self {
         let recording_file = recording_path
             .file_name()
             .map(|value| value.to_string_lossy().to_string())
@@ -212,7 +228,7 @@ impl RecordingMetadata {
         }
     }
 
-    pub(crate) fn apply_combat_log_snapshot(&mut self, snapshot: RecordingMetadataSnapshot) {
+    pub fn apply_combat_log_snapshot(&mut self, snapshot: RecordingMetadataSnapshot) {
         self.zone_name = snapshot.zone_name;
         self.encounter_name = snapshot.encounter_name;
         self.encounter_category = snapshot.encounter_category;
@@ -233,7 +249,7 @@ impl RecordingMetadata {
         self.players = snapshot.players;
     }
 
-    pub(crate) fn has_combat_content(&self) -> bool {
+    pub fn has_combat_content(&self) -> bool {
         self.zone_name.is_some()
             || self.encounter_name.is_some()
             || self.encounter_category.is_some()
@@ -255,7 +271,7 @@ impl RecordingMetadata {
 
     /// M+ combat logs report floor names (Augurs' Terrace) after MAP_CHANGE.
     /// Library titles should keep the dungeon from the start of the key.
-    pub(crate) fn library_zone_name(&self) -> Option<String> {
+    fn library_zone_name(&self) -> Option<String> {
         let trimmed_zone_name = |value: Option<&String>| {
             value
                 .map(|name| name.trim())
@@ -281,7 +297,7 @@ impl RecordingMetadata {
 }
 
 impl RecordingMetadataSnapshot {
-    pub(crate) fn has_content(&self) -> bool {
+    pub fn has_content(&self) -> bool {
         self.zone_name.is_some()
             || self.encounter_name.is_some()
             || self.encounter_category.is_some()
@@ -294,13 +310,13 @@ impl RecordingMetadataSnapshot {
     }
 }
 
-pub(crate) fn metadata_sidecar_path(recording_path: &Path) -> PathBuf {
+pub fn metadata_sidecar_path(recording_path: &Path) -> PathBuf {
     recording_path.with_extension("meta.json")
 }
 
 /// Collapses whitespace and caps the length so a stray paste cannot bloat the sidecar.
 /// A name that holds no visible characters is stored as absent rather than as an empty string.
-pub(crate) fn normalize_manual_marker_name(name: Option<String>) -> Option<String> {
+fn normalize_manual_marker_name(name: Option<String>) -> Option<String> {
     let collapsed = name?.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {
         return None;
@@ -319,7 +335,7 @@ pub(crate) fn normalize_manual_marker_name(name: Option<String>) -> Option<Strin
 /// `occurrence` is the 0-based index among `MANUAL_MARKER` events inside the timestamp
 /// epsilon, in sidecar order. The UI sends that same index for the clicked event, so two
 /// markers dropped on the same frame rename independently.
-pub(crate) fn apply_manual_marker_name(
+fn apply_manual_marker_name(
     events: &mut [RecordingImportantEventMetadata],
     timestamp_seconds: f64,
     occurrence: usize,
@@ -345,18 +361,46 @@ pub(crate) fn apply_manual_marker_name(
     true
 }
 
-// Sidecar edits must hold this guard across both reading and replacing the metadata.
-pub(crate) fn lock_recording_metadata_update(
+/// Sidecar edits must hold this guard across both reading and replacing the metadata.
+pub fn lock_recording_metadata_update(
 ) -> Result<MutexGuard<'static, RecordingMetadataUpdate>, String> {
     RECORDING_METADATA_UPDATE
         .lock()
         .map_err(|error| format!("Failed to lock recording metadata for update: {error}"))
 }
 
-pub(crate) fn append_manual_marker(
-    recording_path: &Path,
-    timestamp_seconds: f64,
+pub fn write_recording_metadata_snapshot(
+    recording_output_path: &Path,
+    mut snapshot: RecordingMetadataSnapshot,
 ) -> Result<(), String> {
+    if !snapshot.has_content() {
+        return Ok(());
+    }
+
+    let _metadata_update = lock_recording_metadata_update()?;
+    let mut metadata = read_recording_metadata(recording_output_path)?
+        .unwrap_or_else(|| RecordingMetadata::new(recording_output_path));
+    // The recorder owns manual markers even when there is no combat-log watcher.
+    let events_before_markers = snapshot.important_events.len();
+    snapshot.important_events.extend(
+        metadata
+            .important_events
+            .drain(..)
+            .filter(|event| event.event_type == MANUAL_MARKER_EVENT_TYPE),
+    );
+    let marker_count = snapshot.important_events.len() - events_before_markers;
+    if marker_count > 0 {
+        snapshot
+            .important_event_counts
+            .insert(MANUAL_MARKER_EVENT_TYPE.to_string(), marker_count as u64);
+    }
+    metadata.apply_combat_log_snapshot(snapshot);
+
+    write_recording_metadata(recording_output_path, &metadata)?;
+    Ok(())
+}
+
+pub fn append_manual_marker(recording_path: &Path, timestamp_seconds: f64) -> Result<(), String> {
     let _metadata_update = lock_recording_metadata_update()?;
     let mut metadata = read_recording_metadata(recording_path)?
         .unwrap_or_else(|| RecordingMetadata::new(recording_path));
@@ -386,7 +430,7 @@ pub(crate) fn append_manual_marker(
     Ok(())
 }
 
-pub(crate) fn update_manual_marker_name_in_sidecar(
+pub fn update_manual_marker_name_in_sidecar(
     recording_path: &Path,
     timestamp_seconds: f64,
     occurrence: usize,
@@ -411,11 +455,11 @@ pub(crate) fn update_manual_marker_name_in_sidecar(
     Ok(())
 }
 
-pub(crate) fn metadata_sidecar_backup_path(recording_path: &Path) -> PathBuf {
+pub fn metadata_sidecar_backup_path(recording_path: &Path) -> PathBuf {
     recording_path.with_extension("meta.json.bak")
 }
 
-pub(crate) fn backup_recording_metadata(recording_path: &Path) -> Result<Option<PathBuf>, String> {
+fn backup_recording_metadata(recording_path: &Path) -> Result<Option<PathBuf>, String> {
     let sidecar_path = metadata_sidecar_path(recording_path);
     if !sidecar_path.exists() {
         return Ok(None);
@@ -433,9 +477,7 @@ pub(crate) fn backup_recording_metadata(recording_path: &Path) -> Result<Option<
     Ok(Some(backup_path))
 }
 
-pub(crate) fn read_recording_metadata(
-    recording_path: &Path,
-) -> Result<Option<RecordingMetadata>, String> {
+pub fn read_recording_metadata(recording_path: &Path) -> Result<Option<RecordingMetadata>, String> {
     let sidecar_path = metadata_sidecar_path(recording_path);
     let raw_json = match std::fs::read_to_string(&sidecar_path) {
         Ok(content) => content,
@@ -459,7 +501,7 @@ pub(crate) fn read_recording_metadata(
     Ok(Some(metadata))
 }
 
-pub(crate) fn write_recording_metadata(
+fn write_recording_metadata(
     recording_path: &Path,
     metadata: &RecordingMetadata,
 ) -> Result<PathBuf, String> {
@@ -503,7 +545,7 @@ pub(crate) fn write_recording_metadata(
     Ok(sidecar_path)
 }
 
-pub(crate) fn delete_recording_metadata(recording_path: &Path) -> Result<(), String> {
+fn delete_recording_metadata(recording_path: &Path) -> Result<(), String> {
     let sidecar_path = metadata_sidecar_path(recording_path);
     let backup_path = metadata_sidecar_backup_path(recording_path);
     if backup_path.exists() {
@@ -527,8 +569,11 @@ pub(crate) fn delete_recording_metadata(recording_path: &Path) -> Result<(), Str
 
 const LIBRARY_ZONE_SLUG_MAX_CHARS: usize = 48;
 
-pub(crate) fn rename_finalized_recording_if_named(output_path: &str) -> String {
-    match try_rename_finalized_recording(Path::new(output_path)) {
+pub fn rename_finalized_recording_if_named(
+    output_path: &str,
+    fallback_timestamp: impl FnOnce() -> String,
+) -> String {
+    match try_rename_finalized_recording(Path::new(output_path), fallback_timestamp) {
         Ok(Some(renamed_path)) => renamed_path.to_string_lossy().to_string(),
         Ok(None) => output_path.to_string(),
         Err(error) => {
@@ -541,7 +586,10 @@ pub(crate) fn rename_finalized_recording_if_named(output_path: &str) -> String {
     }
 }
 
-fn try_rename_finalized_recording(output_path: &Path) -> Result<Option<PathBuf>, String> {
+fn try_rename_finalized_recording(
+    output_path: &Path,
+    fallback_timestamp: impl FnOnce() -> String,
+) -> Result<Option<PathBuf>, String> {
     let mut metadata_update = lock_recording_metadata_update()?;
     if !output_path.exists() {
         return Ok(None);
@@ -558,7 +606,8 @@ fn try_rename_finalized_recording(output_path: &Path) -> Result<Option<PathBuf>,
         return Ok(None);
     };
 
-    let timestamp_label = timestamp_label_from_recording_path(output_path);
+    let timestamp_label =
+        timestamp_label_from_recording_path(output_path).unwrap_or_else(fallback_timestamp);
     let Some(stem) = library_filename_stem(&zone_name, key_level, &timestamp_label) else {
         return Ok(None);
     };
@@ -590,7 +639,7 @@ fn try_rename_finalized_recording(output_path: &Path) -> Result<Option<PathBuf>,
             Ok(()) => {
                 if let Some(identity) = recorded_file
                     .as_ref()
-                    .and_then(|file| super::storage::recording_file_identity(file).ok())
+                    .and_then(|file| crate::file::recording_file_identity(file).ok())
                 {
                     metadata_update.record_rename(output_path, &target_path, identity);
                 }
@@ -640,11 +689,10 @@ fn unique_library_path(parent_directory: &Path, current_path: &Path, stem: &str)
     ))
 }
 
-fn timestamp_label_from_recording_path(path: &Path) -> String {
+fn timestamp_label_from_recording_path(path: &Path) -> Option<String> {
     path.file_stem()
         .and_then(|value| value.to_str())
         .and_then(timestamp_label_from_stem)
-        .unwrap_or_else(|| chrono::Local::now().format("%Y%m%d-%H%M").to_string())
 }
 
 fn timestamp_label_from_stem(stem: &str) -> Option<String> {
@@ -718,7 +766,7 @@ fn require_mp4_recording_path(recording_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn normalize_note_text(text: &str) -> Result<String, String> {
+fn normalize_note_text(text: &str) -> Result<String, String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err("Note text cannot be empty".to_string());
@@ -774,7 +822,7 @@ fn sort_notes_by_timestamp(notes: &mut [RecordingNoteMetadata]) {
     });
 }
 
-pub(crate) fn upsert_recording_note(
+pub fn upsert_recording_note(
     recording_path: &Path,
     note_id: Option<String>,
     timestamp_seconds: f64,
@@ -814,7 +862,7 @@ pub(crate) fn upsert_recording_note(
     Ok(saved_note)
 }
 
-pub(crate) fn delete_recording_note(recording_path: &Path, note_id: &str) -> Result<(), String> {
+pub fn delete_recording_note(recording_path: &Path, note_id: &str) -> Result<(), String> {
     let trimmed_id = note_id.trim();
     if trimmed_id.is_empty() {
         return Err("Note id cannot be empty".to_string());
@@ -920,11 +968,11 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn failed_write_preserves_sidecar() {
-        use crate::recording::tests::RecordingTestFolder;
         use std::os::windows::fs::OpenOptionsExt;
 
-        let folder = RecordingTestFolder::new();
-        let recording_path = folder.path().join("capture.mp4");
+        let folder = unique_temp_directory();
+        std::fs::create_dir(&folder).unwrap();
+        let recording_path = folder.join("capture.mp4");
         let mut metadata = RecordingMetadata::new(&recording_path);
         let sidecar_path = write_recording_metadata(&recording_path, &metadata)
             .expect("Expected original metadata write to succeed");
@@ -939,11 +987,12 @@ mod tests {
         assert!(write_recording_metadata(&recording_path, &metadata).is_err());
         drop(destination_lock);
         assert_eq!(std::fs::read(&sidecar_path).unwrap(), original);
-        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
 
         write_recording_metadata(&recording_path, &metadata).unwrap();
         let saved = read_recording_metadata(&recording_path).unwrap().unwrap();
         assert_eq!(saved.key_level, Some(12));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -1236,6 +1285,39 @@ mod tests {
     }
 
     #[test]
+    fn renames_a_legacy_recording_with_the_supplied_timestamp_and_next_free_number() {
+        let folder = unique_temp_directory();
+        std::fs::create_dir(&folder).unwrap();
+        let original = folder.join("legacy.mp4");
+        let existing = folder.join("arena-12-20260908-1518.mp4");
+        std::fs::write(&existing, b"other").unwrap();
+        std::fs::write(&original, b"video").unwrap();
+        std::fs::write(
+            metadata_sidecar_path(&original),
+            r#"{
+            "schemaVersion": 2, "recordingFile": "legacy.mp4", "capturedAtUnix": 42,
+            "zoneName": "Arena", "keyLevel": 12,
+            "importantEvents": [{"timestampSeconds": 3.0, "eventType": "MANUAL_MARKER"}],
+            "notes": [{"id": "note-0001_ABC", "timestampSeconds": 2.0, "text": "Keep"}]
+        }"#,
+        )
+        .unwrap();
+
+        let renamed = rename_finalized_recording_if_named(original.to_str().unwrap(), || {
+            "20260908-1518".into()
+        });
+        let expected = folder.join("arena-12-20260908-1518-2.mp4");
+        assert_eq!(Path::new(&renamed), expected);
+        assert_eq!(std::fs::read(existing).unwrap(), b"other");
+        update_manual_marker_name_in_sidecar(&original, 3.0, 0, Some("Late".into())).unwrap();
+        let saved = read_recording_metadata(&expected).unwrap().unwrap();
+        assert_eq!(saved.captured_at_unix, 42);
+        assert_eq!(saved.notes[0].id, "note-0001_ABC");
+        assert_eq!(saved.important_events[0].name.as_deref(), Some("Late"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn renames_finalized_mythic_plus_recording() {
         let temp_directory = unique_temp_directory();
         std::fs::create_dir_all(&temp_directory)
@@ -1254,6 +1336,7 @@ mod tests {
 
         let renamed_path = rename_finalized_recording_if_named(
             recording_path.to_str().expect("test path is utf-8"),
+            || panic!("unexpected timestamp fallback"),
         );
         let expected_path = temp_directory.join("voidscar-arena-14-20260908-1518.mp4");
 
@@ -1315,6 +1398,7 @@ mod tests {
 
         let renamed_path = rename_finalized_recording_if_named(
             recording_path.to_str().expect("test path is utf-8"),
+            || panic!("unexpected timestamp fallback"),
         );
 
         assert_eq!(Path::new(&renamed_path), recording_path.as_path());

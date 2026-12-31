@@ -1,6 +1,6 @@
 # 14. Migration plan
 
-**The code for steps 1–3 is in place. Steps 4–6 remain proposals.**
+**Steps 1–3 and part of step 4 are in place. The remaining work is proposed.**
 The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
 does not authorize the remaining migration. React still runs the automatic policy.
 
@@ -13,7 +13,8 @@ user's library.
 
 The [virtual workspace](../../Cargo.toml) contains the [desktop package](../../src-tauri/Cargo.toml),
 [recording library](../../crates/floorpov-recording/Cargo.toml),
-[combat log library](../../crates/floorpov-combat-log/Cargo.toml) and
+[combat log library](../../crates/floorpov-combat-log/Cargo.toml),
+[storage library](../../crates/floorpov-storage/Cargo.toml) and
 [Warcraft Logs library](../../crates/floorpov-wcl/Cargo.toml). Cargo uses one
 [root lockfile](../../Cargo.lock) and `target/` directory. Add each library with its first behavior.
 
@@ -120,12 +121,18 @@ simultaneous capture and upload in the running app, renderer loss or service del
 
 ## 4. Recording library
 
-Move the [library and quota operations](../../src-tauri/src/settings.rs) and
-[metadata writes](../../src-tauri/src/recording/metadata.rs) to `floorpov-storage`. Replace the
-current calls between settings and recording with app coordination. Keep folder access in Tauri.
+The desktop uses `floorpov-storage` for [metadata updates](09-storage.md#metadata-updates)
+and [regular file access and identity](../../crates/floorpov-storage/src/file.rs).
+Run `cargo test --locked -p floorpov-storage` for [sidecar tests](../../crates/floorpov-storage/src/metadata.rs).
+They cover legacy reads, naming collisions, failed replacement on Windows and delayed marker
+edits before and after another file replaces the renamed video. The desktop tests cover
+[concurrent import, note and marker edits](../../src-tauri/src/combat_log/import.rs) and
+[watch finalization before rename](../../src-tauri/src/combat_log/watch.rs).
 
-- Read legacy recordings and list videos with missing or unreadable sidecars. Preserve notes,
-  manual markers and imports through concurrent edits and a metadata-based rename.
+Remaining proposals for T-11:
+
+- Move [listing and quota operations](../../src-tauri/src/settings.rs) into storage. Keep folder
+  access in Tauri. List videos with missing or unreadable sidecars.
 - Reserve output before cleanup. A failed reservation must leave other files untouched. Test
   explicit deletion, quota cleanup and short-pull discard separately. Preserve the
   [ownership checks](09-storage.md) for renamed, replaced and unrelated files.

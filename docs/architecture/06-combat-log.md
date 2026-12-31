@@ -67,7 +67,8 @@ teardown retains the watch for retry. See the [watch ordering tests](../../src/c
 ## Other writers
 
 - [Manual markers](../../src-tauri/src/recording/mod.rs) use elapsed time from the recorder's
-  start instant and work without a watch. Rust writes before emitting. Snapshot updates
+  start instant and work without a watch. Rust writes before emitting.
+  [Snapshot writes](../../crates/floorpov-storage/src/metadata.rs)
   preserve these markers. Finalization flushes the watch before renaming the recording.
 - [Import](../../src-tauri/src/combat_log/import.rs) parses without the live high-volume
   cap. `commit_import_snapshot` locks metadata updates, aligns events to the recording,

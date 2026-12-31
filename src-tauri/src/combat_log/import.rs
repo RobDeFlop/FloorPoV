@@ -10,10 +10,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::recording::metadata::{
-    backup_recording_metadata, lock_recording_metadata_update, read_recording_metadata,
-    write_recording_metadata, RecordingEncounterMetadata, RecordingEncounterSnapshot,
-    RecordingImportantEventMetadata, RecordingMetadata, RecordingMetadataSnapshot,
-    RecordingPlayerMetadata,
+    lock_recording_metadata_update, read_recording_metadata, RecordingEncounterMetadata,
+    RecordingEncounterSnapshot, RecordingImportantEventMetadata, RecordingMetadata,
+    RecordingMetadataSnapshot, RecordingPlayerMetadata,
 };
 
 use super::metadata::{rebase_recording_metadata_from_log_clock, RecordingMetadataAccumulator};
@@ -114,7 +113,7 @@ fn commit_import_snapshot(
     parsed_snapshot: RecordingMetadataSnapshot,
     video_duration_seconds: f64,
 ) -> Result<ImportCombatLogResult, String> {
-    let _metadata_update = lock_recording_metadata_update()?;
+    let metadata_update = lock_recording_metadata_update()?;
     validate_recording_path(recording_path)?;
     let existing_metadata = read_recording_metadata(recording_path)?;
     let aligned_snapshot = align_snapshot_to_recording(
@@ -129,7 +128,9 @@ fn commit_import_snapshot(
         .as_ref()
         .is_some_and(RecordingMetadata::has_combat_content)
     {
-        backup_recording_metadata(recording_path)?.map(|path| path.to_string_lossy().to_string())
+        metadata_update
+            .backup(recording_path)?
+            .map(|path| path.to_string_lossy().to_string())
     } else {
         None
     };
@@ -147,7 +148,7 @@ fn commit_import_snapshot(
     }
 
     rebase_recording_metadata_from_log_clock(&mut metadata);
-    write_recording_metadata(recording_path, &metadata)?;
+    metadata_update.write(recording_path, &metadata)?;
 
     Ok(ImportCombatLogResult {
         recording_path: recording_path.to_string_lossy().to_string(),
@@ -881,10 +882,10 @@ mod tests {
         RecordingClock, MATCH_SLACK_SECONDS,
     };
     use crate::recording::metadata::{
-        append_manual_marker, backup_recording_metadata, metadata_sidecar_backup_path,
+        append_manual_marker, lock_recording_metadata_update, metadata_sidecar_backup_path,
         metadata_sidecar_path, read_recording_metadata, update_manual_marker_name_in_sidecar,
-        upsert_recording_note, write_recording_metadata, RecordingImportantEventMetadata,
-        RecordingMetadata, RecordingMetadataSnapshot,
+        upsert_recording_note, RecordingImportantEventMetadata, RecordingMetadata,
+        RecordingMetadataSnapshot,
     };
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
@@ -1222,9 +1223,14 @@ mod tests {
 
         let mut metadata = RecordingMetadata::new(&recording_path);
         metadata.zone_name = Some("Voidscar Arena".to_string());
-        write_recording_metadata(&recording_path, &metadata).expect("write sidecar");
+        lock_recording_metadata_update()
+            .unwrap()
+            .write(&recording_path, &metadata)
+            .expect("write sidecar");
 
-        let backup_path = backup_recording_metadata(&recording_path)
+        let backup_path = lock_recording_metadata_update()
+            .unwrap()
+            .backup(&recording_path)
             .expect("backup")
             .expect("backup path");
         assert_eq!(backup_path, metadata_sidecar_backup_path(&recording_path));
@@ -1272,7 +1278,10 @@ mod tests {
         let recording_path = directory.join("screen_recording_20260911_175201.mp4");
         std::fs::write(&recording_path, b"test").unwrap();
         upsert_recording_note(&recording_path, None, 2.0, "Review the pull").unwrap();
-        backup_recording_metadata(&recording_path).unwrap();
+        lock_recording_metadata_update()
+            .unwrap()
+            .backup(&recording_path)
+            .unwrap();
         let log_path = write_log(
             &directory,
             "WoWCombatLog.txt",
@@ -1400,7 +1409,10 @@ mod tests {
                 name: None,
             },
         ];
-        write_recording_metadata(&recording_path, &metadata).expect("write sidecar");
+        lock_recording_metadata_update()
+            .unwrap()
+            .write(&recording_path, &metadata)
+            .expect("write sidecar");
 
         let log_path = write_log(
             &directory,
@@ -1470,7 +1482,10 @@ mod tests {
             key_level: None,
             name: None,
         }];
-        write_recording_metadata(&recording_path, &metadata).expect("write sidecar");
+        lock_recording_metadata_update()
+            .unwrap()
+            .write(&recording_path, &metadata)
+            .expect("write sidecar");
 
         let log_path = write_log(
             &directory,

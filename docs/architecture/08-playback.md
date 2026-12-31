@@ -42,7 +42,8 @@ keeps its own notices. See the [mounted player tests](../../src/components/playb
 
 ## Outputs
 
-- [Notes](../../src/utils/recording-notes.ts) use recording metadata. The
+- [Notes](../../src/utils/recording-notes.ts) share the
+  [recording sidecar](09-storage.md#metadata-updates) with markers. The
   [analysis export](../../src/utils/export-analysis-report.ts) reads metadata again
   and writes Markdown or JSON. Its [payload](../../src/utils/analysis-report.ts)
   includes the dropped-event count but not notes. It is not a full combat report.

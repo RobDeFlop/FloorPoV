@@ -281,7 +281,7 @@ impl Session {
             return Err(RecordingSaveError::Partial);
         }
         metadata.map_err(RecordingSaveError::Metadata)?;
-        let name = super::metadata::rename_finalized_recording_if_named(output);
+        let name = super::rename_finalized_recording_if_named(output);
         (self.emit)(Event::Finalized(&name));
         Ok(())
     }

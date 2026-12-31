@@ -4,6 +4,7 @@ members = [
     "crates/floorpov-recording",
     "crates/floorpov-combat-log",
     "crates/floorpov-wcl",
+    "crates/floorpov-storage",
 ]
 resolver = "2"
 

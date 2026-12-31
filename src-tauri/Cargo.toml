@@ -18,6 +18,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 floorpov-combat-log = { path = "../crates/floorpov-combat-log" }
+floorpov-storage = { path = "../crates/floorpov-storage" }
 floorpov-wcl = { path = "../crates/floorpov-wcl" }
 tauri = { version = "2", features = ["protocol-asset", "image-png", "tray-icon"] }
 tauri-plugin-opener = "2"

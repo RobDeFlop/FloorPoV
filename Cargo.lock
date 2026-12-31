@@ -8,6 +8,7 @@ version = "0.2.4"
 dependencies = [
  "chrono",
  "floorpov-combat-log",
+ "floorpov-storage",
  "floorpov-wcl",
  "keyring",
  "notify",
@@ -1134,6 +1135,16 @@ version = "0.1.0"
 [[package]]
 name = "floorpov-recording"
 version = "0.1.0"
+
+[[package]]
+name = "floorpov-storage"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tracing",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "floorpov-wcl"

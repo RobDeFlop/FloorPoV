@@ -339,7 +339,7 @@ pub async fn delete_recording(file_path: String) -> Result<(), String> {
 }
 
 fn delete_recording_files(path: &Path) -> Result<(), String> {
-    let _metadata_update = recording_metadata::lock_recording_metadata_update()?;
+    let metadata_update = recording_metadata::lock_recording_metadata_update()?;
     if !path.exists() {
         return Err("Recording file does not exist".to_string());
     }
@@ -354,7 +354,7 @@ fn delete_recording_files(path: &Path) -> Result<(), String> {
 
     std::fs::remove_file(path).map_err(|error| format!("Failed to delete recording: {error}"))?;
 
-    if let Err(error) = recording_metadata::delete_recording_metadata(path) {
+    if let Err(error) = metadata_update.delete(path) {
         tracing::warn!(
             recording_path = %path.display(),
             metadata_error = %error,
@@ -560,7 +560,10 @@ mod tests {
         let mut metadata = recording_metadata::RecordingMetadata::new(&original);
         metadata.zone_name = Some("Voidscar Arena".to_string());
         metadata.key_level = Some(14);
-        recording_metadata::write_recording_metadata(&original, &metadata).unwrap();
+        recording_metadata::lock_recording_metadata_update()
+            .unwrap()
+            .write(&original, &metadata)
+            .unwrap();
         let renamed = folder.path().join("voidscar-arena-14-20260908-1518.mp4");
         assert_eq!(
             finish_library_recording(original.to_str().unwrap()),

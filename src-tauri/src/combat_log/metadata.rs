@@ -11,8 +11,8 @@ use floorpov_combat_log::{
 };
 
 use crate::recording::metadata::{
-    RecordingEncounterSnapshot, RecordingImportantEventMetadata, RecordingMetadata,
-    RecordingMetadataSnapshot, RecordingPlayerMetadata,
+    write_recording_metadata_snapshot, RecordingEncounterSnapshot, RecordingImportantEventMetadata,
+    RecordingMetadata, RecordingMetadataSnapshot, RecordingPlayerMetadata,
 };
 use crate::recording::RecordingCutoff;
 
@@ -583,37 +583,6 @@ pub(crate) fn persist_recording_metadata_snapshot(
         accumulator.snapshot()
     };
     write_recording_metadata_snapshot(recording_output_path, snapshot)
-}
-
-pub(super) fn write_recording_metadata_snapshot(
-    recording_output_path: &Path,
-    mut snapshot: RecordingMetadataSnapshot,
-) -> Result<(), String> {
-    if !snapshot.has_content() {
-        return Ok(());
-    }
-
-    let _metadata_update = crate::recording::metadata::lock_recording_metadata_update()?;
-    let mut metadata = crate::recording::metadata::read_recording_metadata(recording_output_path)?
-        .unwrap_or_else(|| RecordingMetadata::new(recording_output_path));
-    // The recorder owns manual markers even when there is no combat-log watcher.
-    let events_before_markers = snapshot.important_events.len();
-    snapshot.important_events.extend(
-        metadata
-            .important_events
-            .drain(..)
-            .filter(|event| event.event_type == EVENT_MANUAL_MARKER),
-    );
-    let marker_count = snapshot.important_events.len() - events_before_markers;
-    if marker_count > 0 {
-        snapshot
-            .important_event_counts
-            .insert(EVENT_MANUAL_MARKER.to_string(), marker_count as u64);
-    }
-    metadata.apply_combat_log_snapshot(snapshot);
-
-    crate::recording::metadata::write_recording_metadata(recording_output_path, &metadata)?;
-    Ok(())
 }
 
 fn merge_player_update(

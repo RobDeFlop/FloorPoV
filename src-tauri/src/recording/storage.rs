@@ -4,73 +4,18 @@ use std::fs::{File, Metadata, OpenOptions};
 use std::io;
 use std::path::Path;
 
-#[cfg(windows)]
-use std::os::windows::{
-    fs::{MetadataExt, OpenOptionsExt},
-    io::AsRawHandle,
+use floorpov_storage::open_regular_recording;
+pub(super) use floorpov_storage::{
+    open_recording_source, recording_file_identity, RecordingFileIdentity,
 };
+
+#[cfg(windows)]
+use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
-    FileDispositionInfo, FileIdInfo, GetFileInformationByHandleEx, SetFileInformationByHandle,
-    DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_INFO,
-    FILE_SHARE_READ,
+    FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_DISPOSITION_INFO,
+    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct RecordingFileIdentity(u64, u128);
-
-impl RecordingFileIdentity {
-    pub(super) fn bytes(self) -> [u8; 24] {
-        let mut bytes = [0; 24];
-        bytes[..8].copy_from_slice(&self.0.to_le_bytes());
-        bytes[8..].copy_from_slice(&self.1.to_le_bytes());
-        bytes
-    }
-}
-
-#[cfg(windows)]
-pub(super) fn recording_file_identity(file: &File) -> io::Result<RecordingFileIdentity> {
-    let mut information = FILE_ID_INFO::default();
-    // SAFETY: The live handle and correctly sized output buffer are valid for this call.
-    let success = unsafe {
-        GetFileInformationByHandleEx(
-            file.as_raw_handle(),
-            FileIdInfo,
-            (&raw mut information).cast(),
-            std::mem::size_of::<FILE_ID_INFO>() as u32,
-        )
-    };
-    if success == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(RecordingFileIdentity(
-        information.VolumeSerialNumber,
-        u128::from_le_bytes(information.FileId.Identifier),
-    ))
-}
-
-#[cfg(unix)]
-pub(super) fn recording_file_identity(file: &File) -> io::Result<RecordingFileIdentity> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = file.metadata()?;
-    Ok(RecordingFileIdentity(metadata.dev(), metadata.ino().into()))
-}
-
-pub(super) fn open_recording_source(path: &Path) -> io::Result<(File, RecordingFileIdentity)> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    options.share_mode(FILE_SHARE_READ);
-    let Some((file, _)) = open_regular_recording(path, options)? else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Not a regular video file",
-        ));
-    };
-    let identity = recording_file_identity(&file)?;
-    Ok((file, identity))
-}
 
 pub(super) fn create_output_reservation(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
@@ -159,30 +104,6 @@ fn open_owned_recording(
     Ok(Some((file, metadata)))
 }
 
-fn open_regular_recording(
-    path: &Path,
-    options: OpenOptions,
-) -> io::Result<Option<(File, Metadata)>> {
-    #[cfg(windows)]
-    let options = {
-        let mut options = options;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
-        options
-    };
-    #[cfg(not(windows))]
-    if !std::fs::symlink_metadata(path)?.is_file() {
-        return Ok(None);
-    }
-
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    #[cfg(windows)]
-    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Ok(None);
-    }
-    Ok(metadata.is_file().then_some((file, metadata)))
-}
-
 #[cfg(windows)]
 fn open_owned_recording_for_deletion(path: &Path) -> io::Result<Option<(File, Metadata)>> {
     let mut options = OpenOptions::new();
@@ -256,7 +177,7 @@ fn mark_recording_for_deletion(file: &File) -> io::Result<()> {
 
 #[cfg(windows)]
 pub(crate) fn delete_owned_recording(path: &Path) -> io::Result<Option<u64>> {
-    let _metadata_update =
+    let metadata_update =
         super::metadata::lock_recording_metadata_update().map_err(io::Error::other)?;
     let Some((file, metadata)) = open_owned_recording_for_deletion(path)? else {
         return Ok(None);
@@ -264,7 +185,7 @@ pub(crate) fn delete_owned_recording(path: &Path) -> io::Result<Option<u64>> {
     mark_recording_for_deletion(&file)?;
 
     // Keep the handle open while deleting the sidecar so another video cannot take this name.
-    if let Err(error) = super::metadata::delete_recording_metadata(path) {
+    if let Err(error) = metadata_update.delete(path) {
         tracing::warn!(path = %path.display(), "Failed to delete recording metadata: {error}");
     }
     Ok(Some(metadata.len()))
