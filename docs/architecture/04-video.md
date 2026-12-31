@@ -22,10 +22,11 @@ require forced termination and leave a [partial save](09-storage.md).
 
 ## Encoder and timing
 
-[ffmpeg.rs](../../src-tauri/src/recording/ffmpeg.rs) searches resource and local executable
-locations, not the shell PATH. The encoder list describes the binary.
-The desktop passes the selected executable path to the
-[packet reader](../../crates/floorpov-capture/src/packets.rs). It streams FFmpeg's `framecrc`
+[The desktop](../../src-tauri/src/recording/ffmpeg.rs) searches resource and local executable
+locations, not the shell PATH. It passes the selected executable path to
+[floorpov-capture](../../crates/floorpov-capture/src/ffmpeg.rs) for encoder listing and
+segment commands. The list describes the binary, not hardware availability. The
+[packet reader](../../crates/floorpov-capture/src/packets.rs) streams FFmpeg's `framecrc`
 report without decoding frames or looking up a separate `ffprobe` binary.
 The [startup probe](../../src-tauri/src/recording/session/probe.rs) checks an actual encode
 and decode and can reuse a recent matching result. Auto can retry another encoder before
@@ -37,7 +38,7 @@ band. High starts at 12 Mbps at the reference workload.
 
 For NVENC windows with audio at 30 or 60 FPS, the default writer and GPU test keep
 both the WGC cap and constant output rate at the selected rate.
-[SegmentConfig](../../src-tauri/src/recording/ffmpeg.rs) assigns each input timestamp to
+[SegmentConfig](../../crates/floorpov-capture/src/ffmpeg.rs) assigns each input timestamp to
 its containing frame interval (`fps=30:round=down` or `fps=60:round=down`). It delays the
 [fragmented MP4 header](09-storage.md) so FFmpeg can account for reordered video and AAC
 priming. This applies to Direct and standard capture, including pre-media fallback to
@@ -82,14 +83,14 @@ selects the [clocked writer](../../src-tauri/src/recording/session/windows/clock
 for windows. A bad pin blocks that explicit start. The clocked writer cuts video and
 audio at the first Stop timestamp. Neither trial establishes a gameplay performance gain.
 
-`FLOORPOV_WGC_4X=1` additionally requests a higher [input cap](../../src-tauri/src/recording/model.rs)
+`FLOORPOV_WGC_4X=1` additionally requests a higher [input cap](../../crates/floorpov-capture/src/ffmpeg.rs)
 for clocked NVENC windows on one verified NVIDIA SDR adapter. A visible, eligible start
 is required even on standard capture. A Direct device retry before media can keep the cap
 on the same eligible adapter. [Device rechecks](../../src-tauri/src/recording/session/windows.rs)
 share one eligibility result between transport and sampling when needed. A change of
 device or loss of eligibility cannot grant 4×.
 A Direct 2× request excludes it, even on fallback. Only live window segments use 120/30
-or 240/60 input/output. At 240/60 only, [the filter](../../src-tauri/src/recording/ffmpeg.rs)
+or 240/60 input/output. At 240/60 only, [the filter](../../crates/floorpov-capture/src/ffmpeg.rs)
 selects the last sample in the output interval to avoid carrying an initial blank ahead
 of a painted sample in that interval. This does not change the default writer’s timing,
 probes, GPU test, black frames or output rate. See [trial 003](../spikes/003-clocked-wgc.md).
@@ -104,7 +105,7 @@ readers. A clean flush with encoded frames ends black at the sampled pre-encode 
 and keeps the short segment. It does not clear and reissue the minimized warning.
 A clean empty attempt with the same window still minimized keeps the black writer
 running, including a minimize before input setup. A later restore can try again.
-[Input setup](../../src-tauri/src/recording/ffmpeg.rs) returns the original window
+[Input setup](../../crates/floorpov-capture/src/ffmpeg.rs) returns the original window
 status. A later minimize cannot override failed identity validation. FFmpeg's
 informational and verbose lines do not count as failures when they print paths.
 If Stop arrives before launch or the new writer shuts down cleanly on Stop without

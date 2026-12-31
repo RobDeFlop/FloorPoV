@@ -41,7 +41,7 @@ from the first PTS or average rate.
 For the controls, vary only 60 FPS windows with audio in the default writer. Keep both
 WGC and output at 60. The comparisons used temporary test builds, not runtime switches.
 
-- **A:** original 30-only [timing gate](../../src-tauri/src/recording/ffmpeg.rs), so
+- **A:** original 30-only [timing gate](../../crates/floorpov-capture/src/ffmpeg.rs), so
   nearest rounding, original fragmented header and `source={n}` at 60.
 - **B:** A plus `+delay_moov` only in `append_mp4` for those windows.
 - **D:** extend the gate to 60. This also selects `fps=60:round=down` and

@@ -23,13 +23,14 @@ an entry and link the replacement.
 | D-11 | Use the saved GPU preference for Direct and, on eligible NVIDIA windows, clocked 4×. Existing opt-ins get the new behavior without migration. A missing or unverified local pin keeps the previous recorder and reports a warning instead of losing the recording. Explicit clocked trials still require the pin. | [Approved scope](../design/specs/enhanced-gpu-recording.md), [selection and retries](04-video.md), [tests](../../src-tauri/src/recording/session/windows/tests.rs) |
 | D-12 | Send session-tagged recording events before their legacy copies. Use the same optional ID on Stop so a delayed cancellation cannot stop the next session. Legacy callers can still omit it. The webview distinguishes late save failures from live status and rejects stale stops and finalizations without changing existing event payloads. | [Event boundary](03-recording.md), [restart tests](../../src/contexts/RecordingContext.test.ts) |
 | D-13 | `FLOORPOV_WGC_4X` was introduced by the explicit sampling trial in `9aa38d2`, before the preference integration in `64ff8b0`. The preference preserves that override. Any value, even empty or invalid, suppresses automatic clocked selection and 4× sampling. Only `1` requests the explicit 4× trial on an eligible clocked window. | [Owner approval for the developer override](../design/specs/enhanced-gpu-recording.md#scope-and-acceptance), [selection](04-video.md), [override tests](../../src-tauri/src/recording/session/windows/tests.rs) |
-| D-14 | Apply native NVENC timing independently of the enhanced preference. Reverting standard capture alone failed marker alignment at 30 FPS and cadence at 60 FPS on one NVIDIA system. This changes standard timing relative to `13ac99c`, not transport selection. | [Comparison](../spikes/005-standard-nvenc-timing.md), [timing gate and regression test](../../src-tauri/src/recording/ffmpeg.rs) |
+| D-14 | Apply native NVENC timing independently of the enhanced preference. Reverting standard capture alone failed marker alignment at 30 FPS and cadence at 60 FPS on one NVIDIA system. This changes standard timing relative to `13ac99c`, not transport selection. | [Comparison](../spikes/005-standard-nvenc-timing.md), [timing regression tests](../../crates/floorpov-capture/src/ffmpeg/tests.rs) |
 
 ## Target decisions
 
 [ADR 0001](../adr/0001-recording-workspace.md) records the owner's acceptance of T-01 through
 T-13. T-07 through T-09, T-12 and T-13 are implemented. T-06 has a standalone implementation.
-For T-10, `floorpov-capture` owns [MP4 and packet checks](09-storage.md#publication-and-recovery).
+For T-10, `floorpov-capture` owns [encoder selection and segment commands](04-video.md#encoder-and-timing)
+and [MP4 and packet checks](09-storage.md#publication-and-recovery).
 The desktop still runs the writers and [GPU diagnostics](04-video.md#on-demand-gpu-test).
 For T-11, `floorpov-storage` owns [sidecars and naming](09-storage.md#metadata-updates),
 [discovery and explicit deletion](09-storage.md#library-operations),

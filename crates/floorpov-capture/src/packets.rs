@@ -1,7 +1,7 @@
 //! Inspect packet timing without decoding frames. The caller supplies the trusted FFmpeg path.
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 #[derive(Default)]
@@ -54,14 +54,7 @@ fn inspect_video_packets(
     path: &Path,
     observe: impl FnMut(&Track, i64),
 ) -> Result<Media, String> {
-    let mut command = Command::new(binary);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = command
+    let mut child = crate::ffmpeg::command(binary)
         .args([
             "-nostdin",
             "-v",

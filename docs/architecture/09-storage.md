@@ -148,7 +148,7 @@ monitor fragments and assembles window segments. [Packet checks](../../crates/fl
 reject changes to stream headers or MP4 color tags at a cut, calculate [join durations](05-audio.md#where-sync-can-change)
 and verify both packet counts after joining.
 
-[uses_nvenc_window_timing](../../src-tauri/src/recording/ffmpeg.rs) enables `delay_moov`
+[uses_nvenc_window_timing](../../crates/floorpov-capture/src/ffmpeg.rs) enables `delay_moov`
 for the [default writer and GPU test](04-video.md) on NVENC windows with audio at
 30 or 60 FPS. This covers Direct and standard capture, including fallback to standard
 with NVENC. It excludes black segments, probes, Direct 2× and the clocked writer.

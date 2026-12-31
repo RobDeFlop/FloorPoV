@@ -2,6 +2,11 @@ use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+pub(crate) use floorpov_capture::ffmpeg::CREATE_NO_WINDOW;
+pub(super) use floorpov_capture::ffmpeg::{
+    CaptureInput, RuntimeCaptureMode, SegmentConfig, Transport, WindowCaptureAvailability,
+};
 use tokio::sync::{mpsc, watch, RwLock};
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -26,51 +31,6 @@ pub struct AvailableVideoEncoder {
     pub(crate) label: String,
 }
 
-#[derive(Clone)]
-pub(crate) enum CaptureInput {
-    Monitor,
-    Window {
-        hwnd: usize,
-        identity: String,
-        title: String,
-    },
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WindowCaptureAvailability {
-    Available,
-    Minimized,
-    Closed,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RuntimeCaptureMode {
-    Monitor,
-    Window,
-    Black,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Transport {
-    Baseline,
-    Direct,
-    Direct2x,
-}
-
-impl Transport {
-    pub(super) fn requested(
-        wgc_override: Option<&std::ffi::OsStr>,
-        enable_direct_gpu_capture: bool,
-    ) -> Self {
-        match wgc_override {
-            None if enable_direct_gpu_capture => Self::Direct,
-            Some(value) if value == "direct" => Self::Direct,
-            Some(value) if value == "direct2x" => Self::Direct2x,
-            _ => Self::Baseline,
-        }
-    }
-}
-
 pub(crate) const FFMPEG_RESOURCE_PATH: &str = "bin/ffmpeg.exe";
 pub(crate) const FFMPEG_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const FFMPEG_MODE_SWITCH_TO_BLACK_TIMEOUT: Duration = Duration::from_secs(4);
@@ -83,8 +43,6 @@ pub(crate) const SYSTEM_AUDIO_EVENT_TIMEOUT: Duration = Duration::from_millis(50
 // Bound PCM start jitter to less than one 20 ms chunk during the initial connection.
 pub(crate) const AUDIO_TCP_ACCEPT_WAIT: Duration = Duration::from_millis(5);
 pub(crate) const SYSTEM_AUDIO_QUEUE_CAPACITY: usize = 256;
-#[cfg(target_os = "windows")]
-pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
 pub(crate) const WINDOW_CAPTURE_STATUS_POLL_INTERVAL: Duration = Duration::from_millis(150);
 pub(crate) const WINDOW_CAPTURE_MINIMIZED_WARNING: &str =
     "Recording black video while the window is minimized. Restore it before stopping to avoid a partial save.";
@@ -159,40 +117,3 @@ impl std::fmt::Display for RecordingSaveError {
 
 pub(crate) type RecordingCompletion = watch::Receiver<Option<Result<(), RecordingSaveError>>>;
 pub type SharedRecordingState = Arc<RwLock<RecordingState>>;
-
-pub(super) struct SegmentConfig<'a> {
-    pub ffmpeg_binary_path: &'a std::path::Path,
-    pub runtime_capture_mode: RuntimeCaptureMode,
-    pub clocked: bool,
-    pub(super) wgc_4x: bool,
-    pub output_path: &'a std::path::Path,
-    pub video_quality: &'a str,
-    pub transport: Transport,
-    pub output_frame_rate: u32,
-    pub bitrate: u32,
-    pub audio_capture_mode: Option<&'a str>,
-    pub enable_diagnostics: bool,
-    pub video_encoder: &'a str,
-    pub capture_width: u32,
-    pub capture_height: u32,
-}
-
-impl SegmentConfig<'_> {
-    pub fn input_rate(&self) -> u32 {
-        let rate = self.output_frame_rate;
-        if self.runtime_capture_mode != RuntimeCaptureMode::Window {
-            return rate;
-        }
-        if self.transport == Transport::Direct2x {
-            return rate.saturating_mul(2);
-        }
-        if self.wgc_4x
-            && self.clocked
-            && self.video_encoder == "h264_nvenc"
-            && matches!(rate, 30 | 60)
-        {
-            return rate * 4;
-        }
-        rate
-    }
-}

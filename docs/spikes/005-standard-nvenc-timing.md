@@ -13,7 +13,7 @@ The segment logs confirmed Baseline, H.264 NVENC and equal input and output rate
 **Procedure.** Run each command once per case, serially from `src-tauri`. For A,
 temporarily return false from `uses_nvenc_window_timing` for standard starts.
 This restores default fps rounding, the original fragmented header and index-only
-clock estimation. For B, use the [current gate](../../src-tauri/src/recording/ffmpeg.rs)
+clock estimation. For B, use the [current gate](../../crates/floorpov-capture/src/ffmpeg.rs)
 without a transport opt-in. Do not change the thresholds.
 
 ```sh

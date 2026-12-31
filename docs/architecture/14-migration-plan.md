@@ -152,14 +152,18 @@ exercise reserved publication and retained inputs after partial recovery or a fa
 
 ## 5. Capture and diagnostics
 
-The desktop uses `floorpov-capture` for [MP4 flags, probes, fragment completeness and color tags](../../crates/floorpov-capture/src/mp4.rs)
+The desktop uses `floorpov-capture` for [encoder selection, listing and segment commands](../../crates/floorpov-capture/src/ffmpeg.rs),
+[MP4 flags, probes, fragment completeness and color tags](../../crates/floorpov-capture/src/mp4.rs)
 and [packet timing, cuts and join verification](../../crates/floorpov-capture/src/packets.rs).
-The desktop supplies the FFmpeg path and still runs the writers, diagnostics and
+The [desktop](../../src-tauri/src/recording/ffmpeg.rs) supplies the FFmpeg path and holds the verified
+clocked executable open. It still checks window identity and runs probes, writers, diagnostics and
 [recovery and publication](09-storage.md#publication-and-recovery). Storage checks ownership.
 
-Run `cargo test --locked -p floorpov-capture` for in-memory MP4 and packet report tests.
-They cover torn fragments, invalid timestamps, reordered frames, changes at cuts,
-rounding, audio end times and lost packets without running FFmpeg. Check that the library
+Run `cargo test --locked -p floorpov-capture` for [encoder and argument tests](../../crates/floorpov-capture/src/ffmpeg/tests.rs).
+They inspect commands without launching FFmpeg and cover Direct input rates, cursor capture,
+NVENC timing and AMF tuning. In-memory MP4 and packet report tests cover torn fragments,
+invalid timestamps, reordered frames, changes at cuts, rounding, audio end times and lost
+packets. Check that the library
 has no dependencies with `cargo tree --locked -p floorpov-capture --depth 1`.
 
 ### Proposed next steps
