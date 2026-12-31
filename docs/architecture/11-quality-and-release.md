@@ -13,7 +13,20 @@ commit conventions and merging.
 
 [The local gate](../../scripts/gate.ps1) runs the frontend and Rust checks after dependency
 installation. Use `bun run check -Full` for both, including the frontend build. The gate
-does not run commitlint or opt-in hardware tests.
+also runs Cargo check in Rust modes. It does not run commitlint or opt-in hardware tests.
+
+For quick feedback use `bun run check -Changed` (optionally with `-Since <commit>`).
+Changes confined to `src/` and `tests/` select frontend checks. Changes confined
+to `src-tauri/` and `crates/` select Rust checks. Other combinations run the full gate.
+`-Backend -Test <name>` and `-Frontend -FrontendTest <file>` run only the named tests
+and source budget. A filter that runs no tests fails. Rerun without filters before review.
+
+[Source budgets](../../scripts/source-budget.ts) apply to the CLI and CI. New files
+have a 600-line budget. Lines exceeding 150 characters count separately, excluding
+Rust documentation table rows. Existing [allowances](../../scripts/source-budget.json)
+record excess lines and wide lines per path. Use `bun scripts/source-budget.ts --tighten`
+after reducing existing exceptions. Do not increase allowances to pass a check.
+[Tests](../../scripts/source-budget.test.ts) cover both boundaries and merge markers.
 
 A browser preview cannot establish that Windows capture or native commands work. For a
 change to recording, exercise start, target loss and recovery, stop and playback of the

@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check source budgets
+        run: bun scripts/source-budget.ts
+
       - name: Check types
         run: bunx tsc --noEmit
 
