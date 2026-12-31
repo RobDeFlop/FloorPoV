@@ -16,10 +16,13 @@ dist
 dist-ssr
 *.local
 
-# Pi: only track shared project instructions
+# Pi: only track shared instructions and the project quality hook
 /.pi/*
 !/.pi/agents/
 !/.pi/prompts/
+!/.pi/extensions/
+/.pi/extensions/*
+!/.pi/extensions/quality.ts
 
 # Editor directories and files
 /.cursor/

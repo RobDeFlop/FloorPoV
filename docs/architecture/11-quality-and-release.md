@@ -13,7 +13,15 @@ commit conventions and merging.
 
 [The local gate](../../scripts/gate.ps1) runs the frontend and Rust checks after dependency
 installation. Use `bun run check -Full` for both, including the frontend build. The gate
-does not run commitlint or opt-in hardware tests.
+also runs `cargo check --workspace --locked` against the app manifest in Rust modes.
+It does not run commitlint or opt-in hardware tests.
+
+In trusted Pi sessions the [quality hook](../../.pi/extensions/quality.ts) adds hints
+after successful edit and write tools on project source. It flags conflict markers,
+files over 600 lines and likely functions over 150 lines. Function detection uses
+indentation and common declarations, so check the code before acting. These are
+advisory thresholds, not review rules. Shell edits do not trigger this hook.
+[Hook tests](../../scripts/pi-quality.test.ts) run with the frontend gate.
 
 A browser preview cannot establish that Windows capture or native commands work. For a
 change to recording, exercise start, target loss and recovery, stop and playback of the

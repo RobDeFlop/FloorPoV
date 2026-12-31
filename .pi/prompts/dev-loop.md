@@ -34,8 +34,9 @@ if another edit would require a fourth review. Otherwise continue through all ch
 3. **Implement.** Assign `worker` the brief, scope, baseline and spec path if present. It alone
    edits code and tests. Implement only the feature. `Behind /` context and comparison pages
    are not deliverables. No design edits, reinterpretation of unresolved choices or progress
-   files. Require relevant project checks with results: `bunx tsc --noEmit` and `bun test`
-   for frontend; `cargo fmt --check`, `cargo check` and `cargo test` in `src-tauri` for Rust.
+   files. Run `bun run check -Frontend` for frontend or Pi tooling, `-Backend` for Rust
+   and `-Full` for mixed or build changes. Include targeted checks from the brief.
+   Size hints are advisory. Verify suspected issues before acting.
    Keep the worker run ID. Require changed paths, test evidence and remaining risks.
    Resolve blocked work and failing checks before review.
 4. **Review.** Give a fresh read-only `reviewer` the brief, spec, exact task diff (including
@@ -72,8 +73,9 @@ if another edit would require a fourth review. Otherwise continue through all ch
    sizes, states and the spec to `designer` in read-only visual check mode. On FIX,
    return to implementation, re-review and capture fresh evidence. Missing evidence means
    visual verification is pending, not passed.
-6. **Close.** Require reviewer approval and any applicable visual verification. Rerun the
-   relevant checks yourself. If a check fails, return to implementation and review.
+6. **Close.** Require reviewer approval and any applicable visual verification. Rerun the selected
+   gate and targeted checks yourself. Report PASS, FAIL and SKIP separately.
+   If a check fails, return to implementation and review.
    Commit and push the verified change, then open or update the PR and monitor CI as
    specified in `AGENTS.md`. Route CI fixes through the same review process. Report
    changed files, checks, review rounds and verdict, visual evidence or skipped stages,
