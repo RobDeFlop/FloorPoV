@@ -123,7 +123,7 @@ simultaneous capture and upload in the running app, renderer loss or service del
 
 The desktop uses `floorpov-storage` for [metadata updates](09-storage.md#metadata-updates)
 and [regular file access and identity](../../crates/floorpov-storage/src/file.rs).
-Run `cargo test --locked -p floorpov-storage` for [sidecar tests](../../crates/floorpov-storage/src/metadata.rs).
+Run `cargo test --locked -p floorpov-storage` for [sidecar tests](../../crates/floorpov-storage/src/metadata/tests.rs).
 They cover legacy reads, naming collisions, failed replacement on Windows and delayed marker
 edits before and after another file replaces the renamed video. The desktop tests cover
 [concurrent import, note and marker edits](../../src-tauri/src/combat_log/import.rs) and

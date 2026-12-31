@@ -77,5 +77,5 @@ teardown retains the watch for retry. See the [watch ordering tests](../../src/c
 
 See the [parser tests](../../crates/floorpov-combat-log/tests/interpretation.rs),
 [media clock and cutoff tests](../../src-tauri/src/combat_log/tests.rs) and the locked-log,
-partial-line and pre-rename tests in `watch.rs`. When investigating a missing marker,
+partial-line and pre-rename tests in [watch/tests.rs](../../src-tauri/src/combat_log/watch/tests.rs). When investigating a missing marker,
 compare the input line, session binding, sidecar and playback projection in that order.

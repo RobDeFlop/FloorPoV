@@ -118,10 +118,10 @@ checks at [30 FPS](../spikes/001-nvenc-window-timing.md) and [60 FPS](../spikes/
 A complete segmented save cleans up its workspace. Partial recovery can produce a
 playable MP4 but reports an incomplete save. Both partial recovery and failed publication
 retain the workspace, which can include private, untrimmed tracks. Check the logged
-path before removing anything. [Metadata naming](../../crates/floorpov-storage/src/metadata.rs)
+path before removing anything. [Metadata naming](../../crates/floorpov-storage/src/metadata/naming.rs)
 can use the zone and key level to rename a finalized MP4 and its `.meta.json` sidecar.
 Use the [finalization event](03-recording.md) for the resulting path.
 
-Regression cases in `settings.rs` cover unrelated files with sidecars, renamed Mythic+
+Regression cases in [settings/tests.rs](../../src-tauri/src/settings/tests.rs) cover unrelated files with sidecars, renamed Mythic+
 recordings and failed stamps. `segments.rs` covers torn media and failed publication.
 Use disposable directories for deletion tests.
