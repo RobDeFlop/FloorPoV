@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub(super) use floorpov_capture::audio_pipeline::{
     AudioPipelineStats, SYSTEM_AUDIO_CHANNEL_COUNT, SYSTEM_AUDIO_QUEUE_CAPACITY,
@@ -27,12 +27,6 @@ pub struct AvailableVideoEncoder {
 }
 
 pub(crate) const FFMPEG_RESOURCE_PATH: &str = "bin/ffmpeg.exe";
-pub(crate) const FFMPEG_STOP_TIMEOUT: Duration = Duration::from_secs(30);
-pub(crate) const FFMPEG_MODE_SWITCH_TO_BLACK_TIMEOUT: Duration = Duration::from_secs(4);
-pub(crate) const FFMPEG_MODE_SWITCH_TO_WINDOW_TIMEOUT: Duration = Duration::from_secs(2);
-// Bound PCM start jitter to less than one 20 ms chunk during the initial connection.
-pub(crate) const AUDIO_TCP_ACCEPT_WAIT: Duration = Duration::from_millis(5);
-pub(crate) const WINDOW_CAPTURE_STATUS_POLL_INTERVAL: Duration = Duration::from_millis(150);
 pub(crate) const WINDOW_CAPTURE_MINIMIZED_WARNING: &str =
     "Recording black video while the window is minimized. Restore it before stopping to avoid a partial save.";
 pub(crate) const CLOCKED_MINIMIZED_WARNING: &str =

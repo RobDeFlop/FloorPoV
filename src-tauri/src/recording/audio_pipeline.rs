@@ -4,10 +4,8 @@ use std::sync::mpsc as std_mpsc;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub(super) use floorpov_capture::audio_pipeline::is_wow_process_running;
 use floorpov_capture::audio_pipeline::{self, AudioPipelineStats, SYSTEM_AUDIO_CHUNK_FRAMES};
-pub(super) use floorpov_capture::audio_pipeline::{
-    is_expected_audio_disconnect_error, is_wow_process_running, run_audio_queue_to_writer,
-};
 
 pub(crate) fn validate_system_audio_capture_available(
     audio_capture_mode: &str,

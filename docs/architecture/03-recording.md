@@ -20,8 +20,11 @@ at the media origin. The frontend can also bind the watch after startup.
 
 The worker selects and verifies the [window writer](04-video.md) before reserving storage.
 For an eligible saved request with an unavailable pin, the session keeps a visible-window
-warning. The [segment runner](../../src-tauri/src/recording/session/segment_runner.rs)
-emits one effective `recording-warning` after confirmed media: a minimized message on
+warning. The [segment runner](../../crates/floorpov-capture/src/segment_runner.rs)
+reports the media origin to [Session::media_started](../../src-tauri/src/recording/session/mod.rs).
+The session rejects late media under the stop lock. After confirmation and any restore
+reply, the [desktop](../../src-tauri/src/recording/session/windows.rs) emits one effective
+`recording-warning`: a minimized message on
 black, then the fallback again on restore. Without a fallback, visible media emits
 `recording-warning-cleared`. The status expires on a failed start, successful cancellation,
 Stop or the next start. While cancellation is pending, the webview keeps accepting
@@ -144,7 +147,7 @@ For regression coverage see the quit, reservation and manual marker tests in
 
 ### Diagnosing a visible clocked Stop
 
-The [segment runner](../../src-tauri/src/recording/session/segment_runner.rs) logs
+The [segment runner](../../crates/floorpov-capture/src/segment_runner.rs) logs
 `Clocked window stop offsets` in milliseconds from the first Stop cutoff. `stop_request_ms`
 marks the worker's shutdown request, `q_written_ms` a successful pipe write and flush,
 and `q_seen_ms` the stderr reader observing a line containing only FFmpeg's

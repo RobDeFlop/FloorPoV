@@ -1,5 +1,5 @@
 //! Own one FFmpeg process, including every reader and audio worker, until it is reaped.
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,19 +7,43 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::super::audio_pipeline::{
-    is_expected_audio_disconnect_error, run_audio_queue_to_writer,
-    run_system_audio_capture_to_queue,
+use crate::audio_pipeline::{
+    is_expected_audio_disconnect_error, run_audio_queue_to_writer, AudioPipelineStats,
+    SYSTEM_AUDIO_CHANNEL_COUNT, SYSTEM_AUDIO_QUEUE_CAPACITY, SYSTEM_AUDIO_SAMPLE_RATE_HZ,
 };
-use super::super::model::*;
-use super::super::mp4;
-use super::super::window_capture::availability;
-use super::common::{request_ffmpeg_graceful_stop, signal_audio_threads_stop};
-use super::probe::Failure;
-use super::{Event, Session};
+use crate::ffmpeg::{
+    CaptureInput, RuntimeCaptureMode, SegmentConfig, Transport, WindowCaptureAvailability,
+};
+use crate::mp4;
+use crate::probe::Failure;
+use crate::window_capture::availability;
+
+pub const FFMPEG_STOP_TIMEOUT: Duration = Duration::from_secs(30);
+const FFMPEG_MODE_SWITCH_TO_BLACK_TIMEOUT: Duration = Duration::from_secs(4);
+const FFMPEG_MODE_SWITCH_TO_WINDOW_TIMEOUT: Duration = Duration::from_secs(2);
+// Bound PCM start jitter to less than one 20 ms chunk during the initial connection.
+const AUDIO_TCP_ACCEPT_WAIT: Duration = Duration::from_millis(5);
+pub const WINDOW_CAPTURE_STATUS_POLL_INTERVAL: Duration = Duration::from_millis(150);
+
+/// The caller owns the stop cutoff and can reject media that arrived after Stop.
+pub trait SegmentControl {
+    fn stopping(&self) -> bool;
+    fn stop_cutoff(&self) -> Option<Instant>;
+    fn media_started(&mut self, origin: Instant) -> Result<(), String>;
+    fn update_warning(&self, mode: RuntimeCaptureMode, clocked: bool);
+}
+
+/// The default writer uses the same PCM source as the continuous clocked writer.
+pub type AudioCapture = fn(
+    mpsc::SyncSender<Vec<u8>>,
+    mpsc::Receiver<()>,
+    Arc<AudioPipelineStats>,
+    String,
+    Option<mpsc::Sender<Instant>>,
+) -> Result<(), String>;
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Transition {
+pub enum Transition {
     Stop,
     Switch(RuntimeCaptureMode),
     Failure(Failure),
@@ -27,12 +51,12 @@ pub(super) enum Transition {
 
 /// Each restore attempt owns one reply. Dropping it interrupts the waiting black writer.
 #[derive(Debug)]
-pub(super) enum Restart {
+pub enum Restart {
     Window(Instant),
     KeepBlack,
 }
 
-pub(super) struct Outcome {
+pub struct Outcome {
     pub transition: Transition,
     pub frames: u64,
     pub duration: Duration,
@@ -40,11 +64,11 @@ pub(super) struct Outcome {
 }
 
 impl Outcome {
-    pub(super) fn clean(&self) -> bool {
+    pub fn clean(&self) -> bool {
         !self.damaged && !matches!(self.transition, Transition::Failure(_))
     }
 
-    pub(super) fn bounced(&self) -> bool {
+    pub fn bounced(&self) -> bool {
         !self.damaged
             && self.frames == 0
             && matches!(
@@ -53,34 +77,32 @@ impl Outcome {
             )
     }
 
-    pub(super) fn before_spawn(
-        session: &Session,
+    pub fn before_spawn(
+        control: &impl SegmentControl,
         restart: &mut Option<mpsc::Sender<Restart>>,
         availability: impl FnOnce() -> WindowCaptureAvailability,
     ) -> Option<Self> {
-        if !session.stopping() {
+        if !control.stopping() {
             return None;
         }
         Some(match restart.take() {
-            Some(reply) => Self::empty(Transition::Stop).finish_restart(
-                reply,
-                None,
-                availability(),
-                &session.state,
-            ),
+            Some(reply) => {
+                Self::empty(Transition::Stop)
+                    .finish_restart(reply, None, availability(), || control.stop_cutoff())
+            }
             None => Self::failed(Failure::Cancelled),
         })
     }
 
-    pub(super) fn finish_restart(
+    pub fn finish_restart(
         mut self,
         reply: mpsc::Sender<Restart>,
         sample: Option<Instant>,
         availability: WindowCaptureAvailability,
-        state: &SharedRecordingState,
+        stop_cutoff: impl FnOnce() -> Option<Instant>,
     ) -> Self {
         let stopped = matches!(self.transition, Transition::Stop);
-        if stopped && state.blocking_read().stop_requested_at().is_none() {
+        if stopped && stop_cutoff().is_none() {
             self.damaged = true;
         }
         if !self.clean() {
@@ -118,6 +140,42 @@ impl Outcome {
     }
 }
 
+fn signal_audio_threads_stop(
+    audio_capture_stop_tx: &Option<&mpsc::Sender<()>>,
+    audio_writer_stop_tx: &Option<&mpsc::Sender<()>>,
+) {
+    if let Some(capture_stop_tx) = audio_capture_stop_tx {
+        if let Err(error) = capture_stop_tx.send(()) {
+            tracing::debug!("Audio capture stop signal channel is closed: {error}");
+        }
+    }
+
+    if let Some(writer_stop_tx) = audio_writer_stop_tx {
+        if let Err(error) = writer_stop_tx.send(()) {
+            tracing::debug!("Audio writer stop signal channel is closed: {error}");
+        }
+    }
+}
+
+fn request_ffmpeg_graceful_stop(
+    stop_requested_at: &mut Option<Instant>,
+    child: &mut std::process::Child,
+    audio_capture_stop_tx: &Option<&mpsc::Sender<()>>,
+    audio_writer_stop_tx: &Option<&mpsc::Sender<()>>,
+) -> Option<Instant> {
+    if stop_requested_at.is_some() {
+        return None;
+    }
+    *stop_requested_at = Some(Instant::now());
+    signal_audio_threads_stop(audio_capture_stop_tx, audio_writer_stop_tx);
+
+    // FFmpeg may already have exited. A successful write is not an acknowledgement.
+    let mut stdin = child.stdin.take()?;
+    let written = stdin.write_all(b"q\n");
+    let flushed = stdin.flush();
+    (written.is_ok() && flushed.is_ok()).then(Instant::now)
+}
+
 struct AudioWorkers {
     capture_stop: mpsc::Sender<()>,
     writer_stop: mpsc::Sender<()>,
@@ -126,7 +184,7 @@ struct AudioWorkers {
     stats: Arc<AudioPipelineStats>,
 }
 
-fn start_audio(listener: TcpListener, mode: String) -> AudioWorkers {
+fn start_audio(listener: TcpListener, mode: String, capture_audio: AudioCapture) -> AudioWorkers {
     let (audio_tx, audio_rx) = mpsc::sync_channel(SYSTEM_AUDIO_QUEUE_CAPACITY);
     let (capture_stop, capture_rx) = mpsc::channel();
     let (writer_stop, writer_rx) = mpsc::channel();
@@ -165,9 +223,8 @@ fn start_audio(listener: TcpListener, mode: String) -> AudioWorkers {
         run_audio_queue_to_writer(stream, audio_rx, writer_rx, writer_stats)
     });
     let capture_stats = stats.clone();
-    let capture = thread::spawn(move || {
-        run_system_audio_capture_to_queue(audio_tx, capture_rx, capture_stats, mode, None)
-    });
+    let capture =
+        thread::spawn(move || capture_audio(audio_tx, capture_rx, capture_stats, mode, None));
     AudioWorkers {
         capture_stop,
         writer_stop,
@@ -257,9 +314,15 @@ fn stop_offset_ms(stop: Instant, observed: Instant) -> i128 {
 
 /// WGC may need one more frame after q before it can flush the encoder. Let black
 /// start immediately, but always reap this writer before restoring or publishing.
-pub(super) struct WindowDrain {
+pub struct WindowDrain {
     pub black_deadline: Instant,
-    pub finish: Box<dyn FnOnce() -> Option<u64>>,
+    finish: Box<dyn FnOnce() -> Option<u64>>,
+}
+
+impl WindowDrain {
+    pub fn finish(self) -> Option<u64> {
+        (self.finish)()
+    }
 }
 
 fn source_elapsed(value: &str, rate: f64) -> Option<Duration> {
@@ -277,29 +340,14 @@ fn source_elapsed(value: &str, rate: f64) -> Option<Duration> {
     Duration::try_from_secs_f64((position + 1.0) / rate).ok()
 }
 
-fn media_status(
-    mode: RuntimeCaptureMode,
-    clocked: bool,
-    visible_warning: Option<&str>,
-) -> Event<'_> {
-    if mode == RuntimeCaptureMode::Black {
-        Event::Warning(if clocked {
-            CLOCKED_MINIMIZED_WARNING
-        } else {
-            WINDOW_CAPTURE_MINIMIZED_WARNING
-        })
-    } else {
-        visible_warning.map_or(Event::ClearWarning, Event::Warning)
-    }
-}
-
-pub(super) fn run_segment(
+pub fn run_segment(
     config: &SegmentConfig,
     input: &CaptureInput,
-    session: &mut Session,
+    control: &mut impl SegmentControl,
     deadline: Instant,
     drain: &mut Option<WindowDrain>,
     mut restart: Option<mpsc::Sender<Restart>>,
+    capture_audio: AudioCapture,
 ) -> Outcome {
     let mut command = config.command(false);
     let verbose = config.enable_diagnostics || config.transport != Transport::Baseline;
@@ -322,7 +370,7 @@ pub(super) fn run_segment(
                     return Outcome::failed(Failure::Access);
                 };
                 return Outcome::empty(Transition::Switch(RuntimeCaptureMode::Black))
-                    .finish_restart(reply, None, unavailable, &session.state);
+                    .finish_restart(reply, None, unavailable, || control.stop_cutoff());
             }
         };
     let listener = if let Some(scope) = config.audio_capture_mode {
@@ -390,7 +438,7 @@ pub(super) fn run_segment(
         },
     ]);
     config.append_output(&mut command);
-    if let Some(cancelled) = Outcome::before_spawn(session, &mut restart, || availability(input)) {
+    if let Some(cancelled) = Outcome::before_spawn(control, &mut restart, || availability(input)) {
         return cancelled;
     }
     let mode = config.runtime_capture_mode;
@@ -440,7 +488,7 @@ pub(super) fn run_segment(
         .stderr
         .take()
         .map(|stream| thread::spawn(move || diagnostics(stream)));
-    let audio = listener.map(|(listener, mode)| start_audio(listener, mode));
+    let audio = listener.map(|(listener, mode)| start_audio(listener, mode, capture_audio));
     let mut transition = None;
     let mut stop_at = None;
     let mut q_written = None;
@@ -449,7 +497,7 @@ pub(super) fn run_segment(
     let mut drop_warned = false;
     let status = loop {
         if transition.is_none() {
-            if session.stopping() {
+            if control.stopping() {
                 transition = Some(Transition::Stop);
             } else if Instant::now() >= next_check {
                 next_check = Instant::now() + WINDOW_CAPTURE_STATUS_POLL_INTERVAL;
@@ -489,8 +537,8 @@ pub(super) fn run_segment(
                     .is_none_or(|audio| audio.stats.written_chunks.load(Ordering::Relaxed) > 0);
                 let clock = media_clock.lock().ok().and_then(|sample| *sample);
                 if let Some(start) = clock.filter(|_| count > 0 && ready) {
-                    if let Err(reason) = session.media_started(start) {
-                        transition = Some(if session.stopping() {
+                    if let Err(reason) = control.media_started(start) {
+                        transition = Some(if control.stopping() {
                             Transition::Stop
                         } else {
                             tracing::warn!(%reason, "Recording media was not ready");
@@ -504,11 +552,7 @@ pub(super) fn run_segment(
                         {
                             transition = Some(Transition::Failure(Failure::Unknown));
                         } else {
-                            (session.emit)(media_status(
-                                mode,
-                                config.clocked,
-                                session.visible_warning,
-                            ));
+                            control.update_warning(mode, config.clocked);
                         }
                     }
                 } else if Instant::now() >= deadline {
@@ -534,9 +578,7 @@ pub(super) fn run_segment(
     let audio_ok = audio.is_none_or(AudioWorkers::join);
     let count = frames.load(Ordering::Relaxed);
     let clocked = config.clocked;
-    let stopped =
-        (clocked && matches!(transition, Some(Transition::Stop))).then(|| session.state.clone());
-    let finish = move || {
+    let finish = move |stopped: Option<&dyn SegmentControl>| {
         let status = match status {
             Some(status) => status,
             None => wait_for_stop(&mut child, stop_at, transition, origin.is_some(), clocked),
@@ -566,8 +608,7 @@ pub(super) fn run_segment(
             .and_then(|reader| reader.join().ok())
             .unwrap_or((Failure::Unknown, None));
         let drained = Instant::now();
-        let cutoff = stopped.and_then(|state| state.blocking_read().stop_requested_at());
-        if let Some(stop) = cutoff {
+        if let Some(stop) = stopped.and_then(SegmentControl::stop_cutoff) {
             let offset = |at| stop_offset_ms(stop, at);
             tracing::info!(
                 stop_request_ms = stop_at.map(offset),
@@ -604,7 +645,7 @@ pub(super) fn run_segment(
             *drain = Some(WindowDrain {
                 black_deadline: requested + FFMPEG_MODE_SWITCH_TO_BLACK_TIMEOUT,
                 finish: Box::new(move || {
-                    let (complete, frames, _) = finish();
+                    let (complete, frames, _) = finish(None);
                     complete.then_some(frames)
                 }),
             });
@@ -616,9 +657,11 @@ pub(super) fn run_segment(
             };
         }
     }
-    let (complete, count, failure) = finish();
+    let stopped = (clocked && matches!(transition, Some(Transition::Stop)))
+        .then_some(&*control as &dyn SegmentControl);
+    let (complete, count, failure) = finish(stopped);
     let transition = transition.unwrap_or_else(|| {
-        if session.stopping() {
+        if control.stopping() {
             Transition::Stop
         } else if !audio_ok {
             Transition::Failure(Failure::Audio)
@@ -643,7 +686,8 @@ pub(super) fn run_segment(
             || failure != Failure::Unknown
             || (count == 0 && mp4::probe_mp4(config.output_path).is_usable_segment());
         let sample = media_clock.lock().ok().and_then(|sample| *sample);
-        return outcome.finish_restart(reply, sample, availability(input), &session.state);
+        return outcome
+            .finish_restart(reply, sample, availability(input), || control.stop_cutoff());
     }
     outcome
 }
@@ -685,6 +729,43 @@ fn wait_for_stop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_restore_needs_both_a_cutoff_and_a_waiting_black_writer() {
+        for (cutoff, waiting) in [(None, true), (Some(Instant::now()), false)] {
+            let (reply, result) = mpsc::channel();
+            let result = waiting.then_some(result);
+            let outcome = Outcome::empty(Transition::Stop).finish_restart(
+                reply,
+                None,
+                WindowCaptureAvailability::Available,
+                || cutoff,
+            );
+            assert!(outcome.damaged);
+            if let Some(result) = result {
+                assert_eq!(
+                    result.try_recv().unwrap_err(),
+                    mpsc::TryRecvError::Disconnected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_flushed_restore_uses_the_sample_without_consulting_a_later_stop() {
+        let origin = Instant::now();
+        let (reply, result) = mpsc::channel();
+        let mut window = Outcome::empty(Transition::Switch(RuntimeCaptureMode::Black));
+        window.frames = 1;
+        let outcome = window.finish_restart(
+            reply,
+            Some(origin),
+            WindowCaptureAvailability::Minimized,
+            || panic!("A later Stop cannot move the restore boundary"),
+        );
+        assert!(outcome.clean() && !outcome.bounced());
+        assert!(matches!(result.try_recv(), Ok(Restart::Window(at)) if at == origin));
+    }
 
     #[test]
     fn stop_offsets_distinguish_old_progress_from_shutdown() {
@@ -729,33 +810,6 @@ mod tests {
                 expected
             );
         }
-    }
-
-    #[test]
-    fn minimized_status_replaces_the_visible_warning_until_restore() {
-        use RuntimeCaptureMode::{Black, Window};
-        let fallback = Some("previous recorder");
-        for clocked in [false, true] {
-            let minimized = if clocked {
-                CLOCKED_MINIMIZED_WARNING
-            } else {
-                WINDOW_CAPTURE_MINIMIZED_WARNING
-            };
-            for mode in [Window, Black, Window] {
-                let expected = if mode == Black {
-                    minimized
-                } else {
-                    "previous recorder"
-                };
-                assert!(
-                    matches!(media_status(mode, clocked, fallback), Event::Warning(text) if text == expected)
-                );
-            }
-        }
-        assert!(matches!(
-            media_status(Window, false, None),
-            Event::ClearWarning
-        ));
     }
 
     #[test]

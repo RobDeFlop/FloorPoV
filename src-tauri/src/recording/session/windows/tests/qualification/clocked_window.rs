@@ -688,6 +688,22 @@ fn isolated_stop_job() -> &'static RecorderJob {
     job
 }
 
+fn visible_stop_log_target(target: &str) -> bool {
+    target.contains("recording::session") || target == "floorpov_capture::segment_runner"
+}
+
+#[test]
+fn visible_stop_log_includes_session_and_segment_runner_events_only() {
+    assert!(visible_stop_log_target(
+        "floorpov_lib::recording::session::windows::clocked"
+    ));
+    assert!(visible_stop_log_target("floorpov_capture::segment_runner"));
+    assert!(!visible_stop_log_target("floorpov_capture::probe"));
+    assert!(!visible_stop_log_target(
+        "floorpov_lib::recording::segments"
+    ));
+}
+
 #[test]
 #[ignore = "one process, no trial overrides, installed clocked pin and interactive NVIDIA SDR"]
 fn saved_enhanced_visible_stop_60() {
@@ -714,7 +730,7 @@ fn saved_enhanced_visible_stop_60() {
         .with_writer(
             std::io::stdout
                 .and(|| LOG.make_writer())
-                .with_filter(|meta| meta.target().contains("recording::session")),
+                .with_filter(|meta| visible_stop_log_target(meta.target())),
         )
         .init();
     let folder = RecordingTestFolder::new();

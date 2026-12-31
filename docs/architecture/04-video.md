@@ -20,7 +20,13 @@ minimized window.
 | Black | Black frames paced by `realtime` | Keeps the video timeline running while minimized. |
 
 The [Windows recorder](../../src-tauri/src/recording/session/windows.rs) switches between
-window and black segments. A closed or changed target interrupts capture. Restore the
+window and black segments. The [segment runner](../../crates/floorpov-capture/src/segment_runner.rs)
+checks cancellation before launch and monitors the target and FFmpeg progress. On a
+switch to black, it requests shutdown and joins the segment audio workers. Black can
+start while the previous window process drains. The desktop calls `WindowDrain::finish`
+to reap that process and join its readers before restoring or publishing.
+
+A closed or changed target interrupts capture. Restore the
 window before stopping the default recorder: without another frame the old writer can
 require forced termination and leave a [partial save](09-storage.md).
 
@@ -109,7 +115,7 @@ probes, GPU test, black frames or output rate. See [trial 003](../spikes/003-clo
 On restore, the [paced black writer](../../src-tauri/src/recording/session/windows/clocked.rs)
 waits up to six seconds for that window attempt. A live restart ends black at its
 confirmed media origin. If the window minimizes again before confirmation, the
-[segment runner](../../src-tauri/src/recording/session/segment_runner.rs) joins the
+[segment runner](../../crates/floorpov-capture/src/segment_runner.rs) joins the
 readers. A clean flush with encoded frames ends black at the sampled pre-encode origin
 and keeps the short segment. It does not clear and reissue the minimized warning.
 A clean empty attempt with the same window still minimized keeps the black writer

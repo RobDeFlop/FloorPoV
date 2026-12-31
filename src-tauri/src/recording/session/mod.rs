@@ -1,8 +1,6 @@
 //! One start gate and media timeline for manual and unattended recordings.
-mod common;
 pub(crate) mod diagnostics;
 mod events;
-mod segment_runner;
 #[cfg(test)]
 mod tests;
 mod windows;

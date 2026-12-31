@@ -1,7 +1,10 @@
 //! Opt-in window recorder. One monotonic cutoff controls continuous audio and paced black video.
-use super::super::{segment_runner::Restart, AudioStart};
+use super::super::AudioStart;
 use super::*;
 use crate::recording::{mp4, packets};
+use floorpov_capture::segment_runner::{
+    Restart, FFMPEG_STOP_TIMEOUT, WINDOW_CAPTURE_STATUS_POLL_INTERVAL,
+};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::process::{ChildStdin, Command, Stdio};
@@ -498,11 +501,12 @@ impl WindowsRecorder {
                     plan.deadline,
                     &mut drain,
                     restart,
+                    audio_pipeline::run_system_audio_capture_to_queue,
                 ))
             });
             // Reap both writers even when one fails. Black ends at the next confirmed
             // window origin, not when the OS first reports the window as available.
-            let flushed = drain.map(|writer| (writer.finish)());
+            let flushed = drain.map(WindowDrain::finish);
             // A flush-only restore never cleared the minimized warning.
             let visible = closing.is_none() || flushed.is_some();
             if closing.is_some() {
@@ -754,7 +758,7 @@ pub(super) fn finish_tracks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::recording::session::segment_runner::Outcome;
+    use floorpov_capture::segment_runner::Outcome;
     use WindowCaptureAvailability::{Available, Closed, Minimized};
 
     fn switched(frames: u64) -> Outcome {
@@ -822,6 +826,23 @@ mod tests {
     }
 
     #[test]
+    fn stop_cancels_an_initial_segment_and_rejects_late_media() {
+        let mut session = restoring_session(Instant::now());
+        let cutoff = request_stop(&session.state);
+        let outcome =
+            Outcome::before_spawn(&session, &mut None, || panic!("No restore pending")).unwrap();
+        assert!(matches!(
+            outcome.transition,
+            Transition::Failure(Failure::Cancelled)
+        ));
+        assert!(
+            SegmentControl::media_started(&mut session, cutoff + Duration::from_secs(1)).is_err()
+        );
+        assert_eq!(session.stop_cutoff(), Some(cutoff));
+        assert!(session.state.blocking_read().segment_started_at.is_none());
+    }
+
+    #[test]
     fn stop_before_spawn_ends_black_at_the_first_cutoff_while_available() {
         let start = Instant::now() - Duration::from_secs(2);
         let session = restoring_session(start);
@@ -871,7 +892,9 @@ mod tests {
         let black = black_writer(state);
         let reply = black.next.recv_timeout(Duration::from_secs(1)).unwrap();
         let cutoff = request_stop(state);
-        let window = stopped(0).finish_restart(reply, None, Available, state);
+        let window = stopped(0).finish_restart(reply, None, Available, || {
+            state.blocking_read().stop_requested_at()
+        });
         assert!(window.clean() && !window.bounced());
         let written = black.finish(&mut Vec::new()).unwrap();
         assert_eq!(60 + written, frame_index(start, cutoff, 60));
@@ -896,7 +919,9 @@ mod tests {
                 .unwrap();
             gate.is_stopping = true;
         }
-        let window = switched(6).finish_restart(reply, Some(sampled), Minimized, &state);
+        let window = switched(6).finish_restart(reply, Some(sampled), Minimized, || {
+            state.blocking_read().stop_requested_at()
+        });
         assert!(!window.damaged && !window.bounced());
         let written = black.finish(&mut Vec::new()).unwrap();
         assert_eq!(
@@ -915,7 +940,9 @@ mod tests {
             let retry = || black.next.recv_timeout(Duration::from_secs(1)).unwrap();
             for _ in 0..2 {
                 assert!(switched(0)
-                    .finish_restart(retry(), None, Minimized, &state)
+                    .finish_restart(retry(), None, Minimized, || state
+                        .blocking_read()
+                        .stop_requested_at())
                     .bounced());
             }
             let reply = retry();
@@ -926,7 +953,9 @@ mod tests {
                 gate.is_stopping = true;
                 drop(gate);
                 assert!(switched(0)
-                    .finish_restart(reply, None, Minimized, &state)
+                    .finish_restart(reply, None, Minimized, || state
+                        .blocking_read()
+                        .stop_requested_at())
                     .bounced());
                 assert!(black.next.recv_timeout(Duration::from_secs(1)).is_err());
             } else {
@@ -941,7 +970,6 @@ mod tests {
 
     #[test]
     fn a_failed_or_ambiguous_restart_cannot_resume_black() {
-        let state = SharedRecordingState::default();
         let mut damaged = switched(0);
         damaged.damaged = true;
         let mut device = switched(0);
@@ -954,7 +982,7 @@ mod tests {
             (switched(6), Minimized),
         ] {
             let (reply, result) = mpsc::channel();
-            let window = window.finish_restart(reply, None, availability, &state);
+            let window = window.finish_restart(reply, None, availability, || None);
             assert!(!window.clean() && !window.bounced());
             assert!(result.recv().is_err());
         }
@@ -978,7 +1006,7 @@ mod tests {
             (stopped(6), None, Available),
         ] {
             let (reply, result) = mpsc::channel();
-            let window = window.finish_restart(reply, sample, availability, state);
+            let window = window.finish_restart(reply, sample, availability, || Some(cutoff));
             assert!(!window.clean() && !window.bounced());
             assert!(result.recv().is_err());
         }

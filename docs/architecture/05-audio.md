@@ -19,8 +19,11 @@ before reserving storage. Failure does not silently switch to desktop audio. The
 creates another client, configures its event handle and starts the stream later. Check
 the thread join logs for errors after a successful preflight.
 
-The [segment runner](../../src-tauri/src/recording/session/segment_runner.rs) sets up the
-audio threads and local socket for each segment:
+The [segment runner](../../crates/floorpov-capture/src/segment_runner.rs) sets up the
+audio threads and local socket for each segment. The desktop passes the
+[WASAPI source](../../crates/floorpov-capture/src/audio_pipeline.rs) to the runner.
+The runner discards queued preroll when FFmpeg connects and requires a successful PCM
+write before reporting first media:
 
 ```text
 WASAPI capture → bounded queue → TCP writer → FFmpeg on loopback

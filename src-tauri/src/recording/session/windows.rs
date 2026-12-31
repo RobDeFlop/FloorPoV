@@ -14,12 +14,46 @@ use super::super::{
     window_capture::{self, availability, single_adapter, Adapter},
 };
 use super::probe::{self, Failure};
-use super::segment_runner::{run_segment, Transition, WindowDrain};
 use super::{
     cancelled, events, start, Audio, Event, Ready, Recorder, Request, Session, Source, StartError,
     StartResult, Stop,
 };
 use crate::settings::RecordingSettings;
+use floorpov_capture::segment_runner::{run_segment, SegmentControl, Transition, WindowDrain};
+
+impl SegmentControl for Session {
+    fn stopping(&self) -> bool {
+        self.stopping()
+    }
+
+    fn stop_cutoff(&self) -> Option<Instant> {
+        self.state.blocking_read().stop_requested_at()
+    }
+
+    fn media_started(&mut self, origin: Instant) -> Result<(), String> {
+        self.media_started(origin)
+    }
+
+    fn update_warning(&self, mode: RuntimeCaptureMode, clocked: bool) {
+        (self.emit)(media_status(mode, clocked, self.visible_warning));
+    }
+}
+
+fn media_status(
+    mode: RuntimeCaptureMode,
+    clocked: bool,
+    visible_warning: Option<&str>,
+) -> Event<'_> {
+    if mode == RuntimeCaptureMode::Black {
+        Event::Warning(if clocked {
+            CLOCKED_MINIMIZED_WARNING
+        } else {
+            WINDOW_CAPTURE_MINIMIZED_WARNING
+        })
+    } else {
+        visible_warning.map_or(Event::ClearWarning, Event::Warning)
+    }
+}
 
 struct Selection {
     hwnd: String,
@@ -525,7 +559,7 @@ impl WindowsRecorder {
         session.visible_warning = plan.writer.visible_warning();
         let mut drain = None;
         let result = self.record_segments(plan, session, &mut drain, index);
-        if drain.is_some_and(|window| (window.finish)().is_none()) {
+        if drain.is_some_and(|window| window.finish().is_none()) {
             return Err("The window writer did not finish cleanly.".into());
         }
         result
@@ -602,9 +636,7 @@ impl WindowsRecorder {
                 _ => {}
             }
             if plan.mode == RuntimeCaptureMode::Window {
-                interrupted |= drain
-                    .take()
-                    .is_some_and(|window| (window.finish)().is_none());
+                interrupted |= drain.take().is_some_and(|window| window.finish().is_none());
             }
             if self.recheck_device(plan, session)? {
                 plan.verify(self, &session.stop)?;
@@ -623,7 +655,15 @@ impl WindowsRecorder {
             } else {
                 Instant::now() + Duration::from_secs(10)
             };
-            let outcome = run_segment(&config, &plan.input, session, deadline, drain, None);
+            let outcome = run_segment(
+                &config,
+                &plan.input,
+                session,
+                deadline,
+                drain,
+                None,
+                audio_pipeline::run_system_audio_capture_to_queue,
+            );
             let nonempty = path.metadata().is_ok_and(|file| file.len() > 0);
             let media =
                 outcome.frames > 0 || super::super::mp4::probe_mp4(&path).is_usable_segment();

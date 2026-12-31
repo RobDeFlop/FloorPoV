@@ -9,6 +9,33 @@ use std::fs;
 use std::process::{Child, Command};
 use std::thread::sleep;
 
+#[test]
+fn minimized_status_replaces_the_visible_warning_until_restore() {
+    use RuntimeCaptureMode::{Black, Window};
+    let fallback = Some("previous recorder");
+    for clocked in [false, true] {
+        let minimized = if clocked {
+            CLOCKED_MINIMIZED_WARNING
+        } else {
+            WINDOW_CAPTURE_MINIMIZED_WARNING
+        };
+        for mode in [Window, Black, Window] {
+            let expected = if mode == Black {
+                minimized
+            } else {
+                "previous recorder"
+            };
+            assert!(
+                matches!(media_status(mode, clocked, fallback), Event::Warning(text) if text == expected)
+            );
+        }
+    }
+    assert!(matches!(
+        media_status(Window, false, None),
+        Event::ClearWarning
+    ));
+}
+
 // Only the synthetic tests accept a candidate. The launcher checks its hash before use.
 fn qualification_binary() -> PathBuf {
     std::env::var_os("FLOORPOV_TEST_FFMPEG")
