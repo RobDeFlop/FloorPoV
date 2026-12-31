@@ -3,9 +3,11 @@
 mod auth_service;
 mod client;
 mod error;
+mod live;
 mod payload;
 mod selection;
 mod upload;
+pub use live::{LiveEvent, LiveLog, LiveUpload, LIVE_MAX_READ_LINES_PER_POLL};
 pub use upload::{
     check_cancelled, FileUpload, ReportSegments, ReportTransport, UploadParser, BATCH_SIZE,
 };

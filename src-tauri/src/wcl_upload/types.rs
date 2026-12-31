@@ -1,12 +1,8 @@
-use floorpov_wcl::{ReportSegments, WclActivityGroup, WclGuild};
+use floorpov_wcl::{WclActivityGroup, WclGuild};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Instant;
-
-use crate::wcl_upload::parser::ParserBridge;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,30 +136,6 @@ pub(crate) struct ActiveLiveUpload {
 pub(crate) struct ParseLinesResponse {
     pub ok: bool,
     pub error: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct UploadSessionParams {
-    pub region: u8,
-    pub visibility: u8,
-    pub guild_id: Option<u32>,
-    pub description: String,
-}
-
-pub(crate) struct LiveUploadRuntime {
-    pub parser: ParserBridge,
-    pub parser_version: u32,
-    pub segments: Option<ReportSegments>,
-    pub upload_params: UploadSessionParams,
-    pub wow_folder: String,
-    pub file_name: String,
-    pub log_path: PathBuf,
-    pub file_offset: u64,
-    pub last_flush_at: Instant,
-    pub total_uploaded_lines: u64,
-    pub initial_complete_end_offset: u64,
-    pub include_existing_contents: bool,
-    pub reported_existing_contents: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

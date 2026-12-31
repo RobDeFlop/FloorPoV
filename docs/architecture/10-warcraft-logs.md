@@ -74,12 +74,19 @@ if the response omits it. See `segment_number_uses_server_value_or_advances_once
   A failed send stops the upload without closing the report. Completion requires successful
   termination. See the [offline delivery tests](../../crates/floorpov-wcl/src/upload/tests.rs).
 - **Live:** [PendingLiveUpload](../../src-tauri/src/wcl_upload/state.rs) reserves a slot
-  before session restoration. Stop can invalidate a pending start. Once active, the worker
-  retries partial lines while following the same file. On rotation it drains complete
-  lines and abandons the incomplete tail of the old file.
-  [Limits](../../src-tauri/src/wcl_upload/constants.rs) set a one-second poll, 4,000 lines
-  per poll and a five-second flush interval. On explicit stop the worker drains complete
-  lines from bounded snapshots and attempts report closure even on final send failure.
+  before session restoration. Stop can invalidate a pending start. The desktop worker
+  prepares the restricted parser. [DesktopLiveLog](../../src-tauri/src/wcl_upload/core.rs)
+  starts at byte zero or after the last complete line, retries partial lines and drains
+  complete lines before abandoning a rotated file's incomplete tail.
+  [LiveUpload](../../crates/floorpov-wcl/src/live.rs) checks Stop before report creation
+  and announces the report before sending segments. It polls up to 4,000 lines once per
+  second and flushes at 100,000 lines or after five seconds with buffered input. If no
+  encounter matches, it prefers fights without a challenge start, then all fights.
+  Stop lets an in-flight send finish. The desktop fixes byte limits for the current and
+  next log before the library drains complete lines in batches of up to 100,000. The
+  library forces a final parser flush even with an empty buffer. It attempts termination
+  once per open report, including on failure. If both delivery and termination fail, the
+  desktop logs a warning without the secondary error details and reports the original error.
 
 A successful `stop_wcl_live_upload` reply does not guarantee upload success. The worker
 signals completion even after an error. Observe `wcl-live-upload-complete` or
@@ -89,6 +96,7 @@ signals completion even after an error. Observe `wcl-live-upload-complete` or
 one-, two- and four-second delays. Report creation and segment submissions can be retried.
 A lost response does not establish whether the remote service accepted the request.
 
-See the stop-during-restore tests in `state.rs` and rotation, final-drain and send-failure
-tests in `core.rs`. They do not prove [remote deduplication or exit behavior](12-decisions.md).
+See the startup and overlapping Stop tests in `state.rs`, rotation and late-append tests
+in `core.rs` and [offline live report tests](../../crates/floorpov-wcl/src/live/tests.rs).
+They do not prove [remote deduplication or exit behavior](12-decisions.md).
 Never include credentials, cookies or private report links in trial reports.
