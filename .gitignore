@@ -16,9 +16,24 @@ dist
 dist-ssr
 *.local
 
-# Local assistant configuration
-/.pi/
+# Only share the project workflow. Ignore personal settings and other local tools.
 /.claude/
+/.pi/**
+!/.pi/**/
+!/.pi/brief.md
+!/.pi/agents/designer.md
+!/.pi/agents/worker.md
+!/.pi/agents/reviewer.md
+!/.pi/extensions/quality.ts
+!/.pi/prompts/dev-loop.md
+!/.pi/rules/capture.md
+!/.pi/rules/domain.md
+!/.pi/rules/index.md
+!/.pi/rules/ui.md
+!/.pi/skills/spike-report/SKILL.md
+!/.pi/skills/spike-report/template.md
+!/.pi/tools/review-snapshot.ts
+!/.pi/tools/review-tools.ts
 
 # Editor directories and files
 /.cursor/

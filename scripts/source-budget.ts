@@ -10,7 +10,7 @@ export interface Budget {
 
 const root = realpathSync(resolve(import.meta.dir, ".."));
 const limits: Record<string, Budget> = allowances;
-const source = /^(?:(?:src|src-tauri|scripts|crates|tests|\.github)\/.*|[^/]+)\.(?:[cm]?[jt]sx?|css|rs|ps1|py|sh|wgsl|hlsl)$/i;
+const source = /^(?:(?:src|src-tauri|scripts|crates|tests|\.github|\.pi)\/.*|[^/]+)\.(?:[cm]?[jt]sx?|css|rs|ps1|py|sh|wgsl|hlsl)$/i;
 
 function covered(name: string): boolean {
   return source.test(name) && !/^(src-tauri\/(gen|target))\//.test(name);

@@ -38,6 +38,13 @@ Missing or uncovered paths fail. For editor integrations, `--edited <path>` skip
 uncovered paths. [Tests](../../scripts/source-budget.test.ts) cover the limits,
 baseline changes, single-file checks and merge markers.
 
+The optional [editor hook](../../.pi/extensions/quality.ts) calls the same checker
+after edits. The [review tool](../../.pi/tools/review-tools.ts) runs the gate on
+a [copy](../../.pi/tools/review-snapshot.ts) of the working files. The copy protects
+the checkout from build output, not from untrusted code. The CLI and CI run without
+the editor. [Hook tests](../../scripts/quality-hook.test.ts) and
+[copy tests](../../scripts/review-snapshot.test.ts) run under Bun.
+
 A browser preview cannot establish that Windows capture or native commands work. For a
 change to recording, exercise start, target loss and recovery, stop and playback of the
 saved file. Verify audio and log alignment separately. For window changes run the
