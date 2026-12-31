@@ -1,7 +1,7 @@
 # 08. Playback and analysis
 
 [useRecordingsList](../../src/hooks/useRecordingsList.ts) tracks the latest folder
-request. The [Rust listing](../../src-tauri/src/settings.rs) scans that directory,
+request. The [storage library](../../crates/floorpov-storage/src/library.rs) scans that directory,
 not its subdirectories, for lowercase `.mp4` entries. It returns rows in ascending
 creation order. A bad sidecar logs a warning but does not hide the video. A visible
 recording is not necessarily [eligible for cleanup](09-storage.md).

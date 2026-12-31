@@ -24,7 +24,8 @@ fn storage_ignores_unrelated_and_legacy_videos_even_with_sidecars() {
     assert_eq!(cleanup.deleted_count, 0);
     assert_eq!(measure_folder_size(&folder), 0);
     assert!(unrelated.is_file() && legacy.is_file() && renamed_legacy.is_file());
-    assert_eq!(read_recordings_list(&folder.path_arg()).unwrap().len(), 3);
+    let listed = tauri::async_runtime::block_on(get_recordings_list(folder.path_arg())).unwrap();
+    assert_eq!(listed.len(), 3);
 }
 
 #[test]

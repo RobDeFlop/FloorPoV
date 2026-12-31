@@ -129,12 +129,17 @@ edits before and after another file replaces the renamed video. The desktop test
 [concurrent import, note and marker edits](../../src-tauri/src/combat_log/import.rs) and
 [watch finalization before rename](../../src-tauri/src/combat_log/watch.rs).
 
+[Discovery and explicit deletion](09-storage.md#library-operations) also run in storage.
+The [library tests](../../crates/floorpov-storage/src/library/tests.rs) check creation order,
+serialized fields, legacy and unreadable sidecars, rejection of invalid paths and cleanup
+of only the selected video's files. The [desktop tests](../../src-tauri/src/settings/tests.rs)
+check that listing includes videos that quota cleanup ignores.
+
 Remaining proposals for T-11:
 
-- Move [listing and quota operations](../../src-tauri/src/settings.rs) into storage. Keep folder
-  access in Tauri. List videos with missing or unreadable sidecars.
-- Reserve output before cleanup. A failed reservation must leave other files untouched. Test
-  explicit deletion, quota cleanup and short-pull discard separately. Preserve the
+- Move [quota operations](../../src-tauri/src/settings.rs) into storage. Keep folder access
+  in Tauri and preserve reservation before cleanup. A failed reservation must leave other
+  files untouched. Test quota cleanup separately from explicit deletion. Preserve the
   [ownership checks](09-storage.md) for renamed, replaced and unrelated files.
 - Test [short-pull deletion](13-target-architecture.md#short-raid-recordings) with a complete
   automatic raid recording below the minimum. Verify deletion of the matching file. Replace

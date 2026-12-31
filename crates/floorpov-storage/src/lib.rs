@@ -1,6 +1,7 @@
-//! Recording sidecars, library naming and file identity.
+//! Recording library, sidecars and file identity.
 
 mod file;
+pub mod library;
 pub mod metadata;
 
 pub use file::{

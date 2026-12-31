@@ -10,6 +10,16 @@ different properties. In particular, never infer ownership from a filename or si
 | Folder usage and quota cleanup | Top-level regular lowercase `.mp4` files with a recognized embedded FloorPoV ownership marker. Windows reparse points are excluded. |
 | Explicit `delete_recording` | Existing file with a lowercase `.mp4` extension; no ownership check |
 
+## Library operations
+
+The [desktop commands](../../src-tauri/src/settings.rs) dispatch `get_recordings_list` and
+`delete_recording` to blocking workers. The desktop grants playback access separately.
+[Storage](../../crates/floorpov-storage/src/library.rs) lists videos in creation order and
+omits unavailable metadata fields. Explicit deletion holds the [metadata lock](#metadata-updates)
+from path validation through cleanup. It removes the video first. If that fails, it leaves
+the sidecars alone. If removing the sidecar or its backup fails, it logs a warning and
+still reports success. See the [library tests](../../crates/floorpov-storage/src/library/tests.rs).
+
 ## GPU test reports
 
 The [isolated GPU test](03-recording.md) uses one create-new temporary file in the app
@@ -77,9 +87,8 @@ needed, cleanup returns an error. Otherwise skipped deletions or the protected n
 file can leave usage above target.
 
 On Windows, [delete_owned_recording](../../src-tauri/src/recording/storage.rs) rechecks
-ownership through a handle and holds it through sidecar cleanup. Explicit deletion also
-serializes with metadata updates. A sidecar cleanup failure can leave metadata behind
-after the MP4 is gone.
+ownership through a handle and holds it through sidecar cleanup. A sidecar cleanup failure
+can leave metadata behind after the MP4 is gone.
 
 ## Metadata updates
 
@@ -87,7 +96,7 @@ after the MP4 is gone.
 sidecars. One lock covers the full read, edit and replacement sequence for
 [combat imports](../../src-tauri/src/combat_log/import.rs), notes, manual markers,
 live snapshots and renames. Imports can back up the previous sidecar as `.meta.json.bak`.
-The desktop also holds this lock while deleting a recording and its sidecars.
+Explicit deletion and desktop quota cleanup use this same lock.
 
 A delayed marker name edit can follow one of the last 32 renames if the original video and
 sidecar paths are absent. Storage checks the [file identity](../../crates/floorpov-storage/src/file.rs)

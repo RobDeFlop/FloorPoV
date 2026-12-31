@@ -49,8 +49,9 @@ for the target: reconsider the start on native save completion, not a UI timeout
 
 For an automatic raid stop, the context compares elapsed wall time with the configured
 minimum. A manual stop bypasses discard. The delete attempt requires a finalized event
-but uses the path captured before stop. The [final path](03-recording.md) can differ;
-check which naming rules apply before changing this behavior.
+but uses the path captured before stop. The [final path](03-recording.md) can differ.
+React calls the same [explicit deletion command](09-storage.md#library-operations) as the
+library. It does not yet have the [exact-file guard](13-target-architecture.md#short-raid-recordings).
 
 Run `bun test src/utils/auto-record-policy.test.ts` for the decision table. Test delayed
 stop events with the [mounted session tests](../../src/contexts/RecordingContext.test.ts):
