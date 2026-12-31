@@ -1134,6 +1134,7 @@ name = "floorpov-capture"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "tracing",
  "windows 0.62.2",
  "windows-sys 0.61.2",
 ]

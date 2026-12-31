@@ -633,7 +633,13 @@ fn owned_standard_window_reports_measured_sync_without_assuming_a_pass() {
     let deadline = Instant::now() + TIMEOUT;
     let mut report = Report::new(Options::parse("auto", "high", 30).unwrap());
     let start = Instant::now();
-    probe::verify_generated(&config, &stop, deadline, Some(workspace.output().unwrap())).unwrap();
+    probe::verify_generated(
+        &config,
+        &|| cancelled(&stop),
+        deadline,
+        Some(workspace.output().unwrap()),
+    )
+    .unwrap();
     report.checks.probe_ms = start.elapsed().as_millis() as u64;
     let capture = Instant::now();
     fixture::record(

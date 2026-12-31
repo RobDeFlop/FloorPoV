@@ -197,6 +197,16 @@ pub struct Adapter {
 }
 
 impl Adapter {
+    #[cfg(test)]
+    pub(crate) fn synthetic(driver: Option<i64>) -> Self {
+        Self {
+            vendor: 0x10de,
+            luid: (0, 0),
+            driver,
+            outputs: Vec::new(),
+        }
+    }
+
     pub fn class(&self) -> &'static str {
         match self.vendor {
             0x10de => "nvidia",

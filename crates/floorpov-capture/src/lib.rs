@@ -4,4 +4,6 @@ pub mod ffmpeg;
 pub mod mp4;
 pub mod packets;
 #[cfg(windows)]
+pub mod probe;
+#[cfg(windows)]
 pub mod window_capture;

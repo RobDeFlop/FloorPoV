@@ -2,7 +2,6 @@
 mod common;
 pub(crate) mod diagnostics;
 mod events;
-mod probe;
 mod segment_runner;
 #[cfg(test)]
 mod tests;
@@ -10,6 +9,8 @@ mod windows;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use floorpov_capture::probe::{self, CANCELLED};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::model::{RecordingSaveError, RecordingStartedPayload, SharedRecordingState};
@@ -66,7 +67,6 @@ impl From<String> for StartError {
     }
 }
 
-const CANCELLED: &str = "Recording start cancelled.";
 type Stop = mpsc::Receiver<()>;
 fn cancelled(stop: &Stop) -> bool {
     !stop.is_empty() || stop.is_closed()

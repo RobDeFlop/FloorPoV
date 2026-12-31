@@ -154,10 +154,14 @@ exercise reserved publication and retained inputs after partial recovery or a fa
 
 The desktop uses `floorpov-capture` for [Windows targets and Direct eligibility](../../crates/floorpov-capture/src/window_capture.rs),
 [encoder selection, listing and segment commands](../../crates/floorpov-capture/src/ffmpeg.rs),
+[generated encoder probes and startup hints](../../crates/floorpov-capture/src/probe.rs),
 [MP4 flags, probes, fragment completeness and color tags](../../crates/floorpov-capture/src/mp4.rs)
 and [packet timing, cuts and join verification](../../crates/floorpov-capture/src/packets.rs).
 The [desktop](../../src-tauri/src/recording/ffmpeg.rs) supplies the FFmpeg path and holds the verified
-clocked executable open. It still runs probes, writers, diagnostics and
+clocked executable open. The [recorder](../../src-tauri/src/recording/session/windows.rs)
+chooses candidates, manages scratch files and decides retries. The [GPU test](../../src-tauri/src/recording/session/diagnostics/mod.rs)
+supplies its own output handle. Both pass a deadline and cancellation check to capture.
+The desktop still runs the writers, audio, GPU test and
 [recovery and publication](09-storage.md#publication-and-recovery). Storage checks ownership.
 
 Run `cargo test --locked -p floorpov-capture` for [encoder and argument tests](../../crates/floorpov-capture/src/ffmpeg/tests.rs).
@@ -166,11 +170,14 @@ NVENC timing and AMF tuning. In-memory MP4 and packet report tests cover torn fr
 invalid timestamps, reordered frames, changes at cuts, rounding, audio end times and lost
 packets.
 
-On Windows, the [target tests](../../crates/floorpov-capture/src/window_capture.rs) use synthetic
+On Windows, the [probe tests](../../crates/floorpov-capture/src/probe/tests.rs) check failure
+classification, bounded pipe reads, cancellation and timeout before launch, and startup hint
+matching, expiry and invalidation without running FFmpeg.
+The [target tests](../../crates/floorpov-capture/src/window_capture.rs) use synthetic
 window lists and adapters to check same-title replacements, changed process identities,
 SDR outputs and Direct encoder selection. The [desktop serialization test](../../src-tauri/src/recording/tests.rs)
 checks string handles and nullable fields. These tests do not verify live Windows capture.
-Run `cargo tree --locked -p floorpov-capture --depth 1` on Windows. Expect only `serde`,
+Run `cargo tree --locked -p floorpov-capture --depth 1` on Windows. Expect only `serde`, `tracing`,
 `windows` and `windows-sys`, with no Tauri or workspace dependencies.
 
 ### Proposed next steps

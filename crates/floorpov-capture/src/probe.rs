@@ -7,13 +7,13 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use super::super::ffmpeg::DIRECT_COLOR;
-use super::super::model::{SegmentConfig, Transport, CREATE_NO_WINDOW};
-use super::super::window_capture::Adapter;
-use super::{cancelled, Stop};
+use crate::ffmpeg::{SegmentConfig, Transport, CREATE_NO_WINDOW, DIRECT_COLOR};
+use crate::window_capture::Adapter;
+
+pub const CANCELLED: &str = "Recording start cancelled.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Failure {
+pub enum Failure {
     Cancelled,
     Timeout,
     Storage,
@@ -98,7 +98,7 @@ impl Failure {
             Self::Size => format!("The encoder cannot record {width}×{height}. Reduce the window size or choose another encoder."),
             Self::Encoder | Self::Device => format!("The selected encoder could not record {width}×{height}. Close other recorders or choose another encoder in Settings."),
             Self::Timeout => "Recording did not start in time. Check the source and encoder.".into(),
-            Self::Cancelled => super::CANCELLED.into(),
+            Self::Cancelled => CANCELLED.into(),
             Self::Storage => "Cannot write the recording. Check the folder and free disk space.".into(),
             Self::Access => "Capture access was lost. Choose the recording source again in Settings.".into(),
             Self::Audio => "Could not capture the selected audio. Check the audio source in Settings.".into(),
@@ -124,13 +124,13 @@ struct Hint {
 
 static LAST_SUCCESS: Mutex<Option<(Instant, Hint)>> = Mutex::new(None);
 
-pub(super) fn invalidate() {
+pub fn invalidate() {
     if let Ok(mut hint) = LAST_SUCCESS.lock() {
         *hint = None;
     }
 }
 
-pub(super) fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
+pub fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
     thread::spawn(move || {
         let mut data = Vec::new();
         if let Some(mut pipe) = pipe {
@@ -145,21 +145,21 @@ pub(super) fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHan
     })
 }
 
-pub(super) fn run(
+pub fn run(
     command: &mut Command,
-    stop: &Stop,
+    cancelled: &dyn Fn() -> bool,
     deadline: Instant,
 ) -> Result<(Vec<u8>, Vec<u8>), Failure> {
-    run_with_output(command, stop, deadline, Stdio::piped())
+    run_with_output(command, cancelled, deadline, Stdio::piped())
 }
 
 fn run_with_output(
     command: &mut Command,
-    stop: &Stop,
+    cancelled: &dyn Fn() -> bool,
     deadline: Instant,
     output: Stdio,
 ) -> Result<(Vec<u8>, Vec<u8>), Failure> {
-    if cancelled(stop) {
+    if cancelled() {
         return Err(Failure::Cancelled);
     }
     if Instant::now() >= deadline {
@@ -175,7 +175,7 @@ fn run_with_output(
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let status = loop {
-        if cancelled(stop) {
+        if cancelled() {
             break Err(Failure::Cancelled);
         }
         if Instant::now() >= deadline {
@@ -230,7 +230,7 @@ fn hint(config: &SegmentConfig, adapter: Option<&Adapter>, auto: bool) -> Option
         })
 }
 
-pub(super) fn recent(config: &SegmentConfig, adapter: Option<&Adapter>, auto: bool) -> bool {
+pub fn recent(config: &SegmentConfig, adapter: Option<&Adapter>, auto: bool) -> bool {
     let Some(key) = hint(config, adapter, auto) else {
         return false;
     };
@@ -241,17 +241,17 @@ pub(super) fn recent(config: &SegmentConfig, adapter: Option<&Adapter>, auto: bo
     })
 }
 
-pub(super) fn verify(
+pub fn verify(
     config: &SegmentConfig,
     adapter: Option<&Adapter>,
     auto: bool,
-    stop: &Stop,
+    cancelled: &dyn Fn() -> bool,
     deadline: Instant,
 ) -> Result<(), Failure> {
     let key = hint(config, adapter, auto);
     invalidate();
     let deadline = deadline.min(Instant::now() + Duration::from_secs(5));
-    verify_generated(config, stop, deadline, None)?;
+    verify_generated(config, cancelled, deadline, None)?;
     if let Ok(mut last) = LAST_SUCCESS.lock() {
         *last = key.map(|key| (Instant::now(), key));
     }
@@ -259,9 +259,9 @@ pub(super) fn verify(
 }
 
 /// Diagnostics must neither consume nor populate a real recording's startup hint.
-pub(super) fn verify_generated(
+pub fn verify_generated(
     config: &SegmentConfig,
-    stop: &Stop,
+    cancelled: &dyn Fn() -> bool,
     deadline: Instant,
     fixture_output: Option<std::fs::File>,
 ) -> Result<(), Failure> {
@@ -291,9 +291,9 @@ pub(super) fn verify_generated(
     let path = fixture_output.is_none().then_some(config.output_path);
     config.append_mp4(&mut encode, path, false);
     if let Some(output) = fixture_output {
-        run_with_output(&mut encode, stop, deadline, output.into())?;
+        run_with_output(&mut encode, cancelled, deadline, output.into())?;
     } else {
-        run(&mut encode, stop, deadline)?;
+        run(&mut encode, cancelled, deadline)?;
     }
     let mut decode = Command::new(config.ffmpeg_binary_path);
     decode
@@ -316,7 +316,7 @@ pub(super) fn verify_generated(
     } else {
         Failure::Encoder
     };
-    let (bytes, report) = run(&mut decode, stop, deadline).map_err(|error| {
+    let (bytes, report) = run(&mut decode, cancelled, deadline).map_err(|error| {
         if error == Failure::Encoder {
             invalid_video
         } else {
@@ -361,3 +361,6 @@ pub(super) fn verify_generated(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

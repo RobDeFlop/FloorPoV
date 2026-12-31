@@ -342,7 +342,13 @@ impl Plan {
                 }
                 let path = segments::build_segment_output_path(&scratch, attempt);
                 let config = self.config(recorder, &path);
-                match probe::verify(&config, self.adapter.as_ref(), auto, stop, self.deadline) {
+                match probe::verify(
+                    &config,
+                    self.adapter.as_ref(),
+                    auto,
+                    &|| cancelled(stop),
+                    self.deadline,
+                ) {
                     Ok(()) => return Ok(()),
                     Err(failure) => {
                         self.retry(failure)?;

@@ -485,9 +485,9 @@ fn capture(
             capture_height: HEIGHT,
         };
         let probe_started = Instant::now();
-        let probe = workspace
-            .output()
-            .and_then(|output| probe::verify_generated(&config, stop, deadline, Some(output)));
+        let probe = workspace.output().and_then(|output| {
+            probe::verify_generated(&config, &|| cancelled(stop), deadline, Some(output))
+        });
         report.checks.probe_ms += probe_started.elapsed().as_millis() as u64;
         let attempt = probe.and_then(|()| {
             if window_capture::single_adapter().as_ref() != Some(adapter)

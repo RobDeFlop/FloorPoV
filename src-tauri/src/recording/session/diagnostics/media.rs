@@ -59,7 +59,7 @@ pub(super) fn verify(
             .args(["-abort_on", "empty_output+empty_output_stream"])
             .args(options)
             .arg("-");
-        probe::run(&mut command, stop, deadline)
+        probe::run(&mut command, &|| super::cancelled(stop), deadline)
             .inspect_err(|cause| tracing::warn!(step, ?cause, "GPU test decode failed"))
             .map(|(bytes, _)| bytes)
     };

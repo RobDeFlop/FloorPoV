@@ -32,9 +32,14 @@ locations, not the shell PATH. It passes the selected executable path to
 segment commands. The list describes the binary, not hardware availability. The
 [packet reader](../../crates/floorpov-capture/src/packets.rs) streams FFmpeg's `framecrc`
 report without decoding frames or looking up a separate `ffprobe` binary.
-The [startup probe](../../src-tauri/src/recording/session/probe.rs) checks an actual encode
-and decode and can reuse a recent matching result. Auto can retry another encoder before
-media starts. An explicit choice cannot silently change encoder.
+
+The [desktop recorder](../../src-tauri/src/recording/session/windows.rs) supplies a scratch
+path, cancellation check and startup deadline to the [encoder probe](../../crates/floorpov-capture/src/probe.rs).
+Each attempt has at most five seconds for encode and decode together, within that deadline.
+Cancellation takes priority over timeout. The recorder can reuse a successful startup probe
+for less than 30 seconds. The driver must be known. The binary, adapter, encoder, quality,
+dimensions, frame rate, bitrate, Direct mode and Auto choice must match.
+A new recording probe clears the hint before running. The GPU test neither reads nor updates it.
 
 [effective_bitrate](../../src-tauri/src/settings.rs) scales the preset by
 `(width × height × fps / (1920 × 1080 × 30)) ^ 0.85`, rounds and clamps to the quality
@@ -69,8 +74,8 @@ keeps the previous writer, bundled FFmpeg and original Direct request at the sel
 rate and reports the [fallback](03-recording.md). Ineligibility alone is not a pin failure.
 The selected audio mode, including off, does not affect eligibility.
 
-The [generated probe](../../src-tauri/src/recording/session/probe.rs) requires an actual
-encode and decode. Direct also checks a known color conversion, decoded 4:2:0 and color
+The probe encodes 12 generated frames and decodes them without opening the capture source.
+Direct also checks a known color conversion, decoded 4:2:0 and color
 signaling. A pre-media device or encoder failure can retry standard capture with the same
 encoder. Only Auto can then change encoders. If Auto leaves NVENC before media, the
 saved option returns to the bundled recorder without 4×. A device recheck can also end
