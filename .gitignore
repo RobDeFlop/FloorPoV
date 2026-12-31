@@ -20,6 +20,9 @@ dist-ssr
 /.pi/*
 !/.pi/agents/
 !/.pi/prompts/
+!/.pi/skills/
+/.pi/skills/*
+!/.pi/skills/spike-report/
 !/.pi/extensions/
 /.pi/extensions/*
 !/.pi/extensions/quality.ts

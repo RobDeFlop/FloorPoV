@@ -6,6 +6,11 @@ the next free number. Link it from the relevant [architecture page](../architect
 or [decision](../architecture/12-decisions.md). Use synthetic data. Omit credentials,
 personal paths, player identities and private logs.
 
+Use [the spike-report skill](../../.pi/skills/spike-report/SKILL.md) and its
+[report template](../../.pi/skills/spike-report/template.md). Label findings observed,
+reported or assumed. Ask before opening windows, recording, playing audio or accessing
+devices. A request to document results alone does not grant permission.
+
 ## Report template
 
 - **Question:** What choice depends on the result? What outcome would change it?
