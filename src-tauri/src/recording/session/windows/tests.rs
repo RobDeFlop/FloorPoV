@@ -5,6 +5,7 @@ use crate::recording::{self, tests::RecordingTestFolder, RecordingOnQuit};
 use floorpov_capture::window_capture::{
     CaptureWindowInfo, DEFAULT_CAPTURE_HEIGHT, DEFAULT_CAPTURE_WIDTH,
 };
+use floorpov_capture::{probe, window_capture::single_adapter};
 use std::fs;
 use std::process::{Child, Command};
 use std::thread::sleep;
@@ -147,12 +148,17 @@ fn setup(
     (
         request,
         WindowsRecorder {
-            binary: binary.to_owned(),
+            options: CaptureOptions {
+                binary: binary.to_owned(),
+                encoder_preference: settings.video_encoder_preference.clone(),
+                diagnostics: settings.enable_recording_diagnostics,
+                capture_audio: audio_pipeline::run_system_audio_capture_to_queue,
+                requested,
+                clocked: std::env::var_os("FLOORPOV_TEST_CLOCKED").is_some(),
+                sampling_override: std::env::var("FLOORPOV_WGC_4X").ok(),
+                enhanced_binary: None,
+            },
             settings,
-            requested,
-            clocked: std::env::var_os("FLOORPOV_TEST_CLOCKED").is_some(),
-            sampling_override: std::env::var("FLOORPOV_WGC_4X").ok(),
-            enhanced_binary: None,
             fault: Default::default(),
         },
     )
@@ -228,61 +234,29 @@ pub(super) fn enhanced_recorder(pin: &Path) -> WindowsRecorder {
         60,
     );
     recorder.settings.enable_direct_gpu_capture = true;
-    recorder.clocked = false;
-    recorder.sampling_override = None;
-    recorder.enhanced_binary = Some(Ok(pin.to_owned()));
+    recorder.options.clocked = false;
+    recorder.options.sampling_override = None;
+    recorder.options.enhanced_binary = Some(Ok(pin.to_owned()));
     recorder
 }
 
 #[test]
-fn only_effective_direct_nvenc_at_saved_rates_checks_the_local_pin() {
-    let recorder = enhanced_recorder(Path::new("trial"));
-    // Display, black first, unverified devices and mismatched encoders resolve to baseline.
-    for (transport, encoder, rate) in [
-        (Transport::Baseline, "h264_nvenc", 30),
-        (Transport::Direct, "h264_amf", 60),
-        (Transport::Baseline, "libx264", 60),
-        (Transport::Baseline, "h264_qsv", 30),
-        (Transport::Direct, "h264_nvenc", 120),
-        (Transport::Direct2x, "h264_nvenc", 60),
-    ] {
-        let writer = Writer::select(&recorder, transport, encoder, rate, |_| {
-            panic!("unexpected pin check")
-        })
-        .unwrap();
-        assert!(matches!(writer, Writer::Previous));
-        assert_eq!(writer.visible_warning(), None);
-    }
-}
-
-#[test]
-fn slow_pin_verification_preserves_only_the_remaining_startup_budget() {
-    use std::cell::Cell;
-    for explicit in [false, true] {
-        let mut recorder = enhanced_recorder(Path::new("trial"));
-        recorder.clocked = explicit;
-        let started = Instant::now();
-        let mut deadline = started + Duration::from_secs(15);
-        let now = Cell::new(started + Duration::from_secs(3));
-        let writer = Writer::select(&recorder, Transport::Direct, "h264_nvenc", 60, |_| {
-            verify_pin(
-                &mut deadline,
-                || now.get(),
-                || {
-                    now.set(now.get() + Duration::from_secs(20));
-                    if explicit {
-                        Ok(fs::File::open(std::env::current_exe().unwrap()).unwrap())
-                    } else {
-                        Err("wrong pin".into())
-                    }
-                },
-            )
-        })
-        .unwrap();
-        assert_eq!(writer.clocked_binary().is_some(), explicit);
-        assert_eq!(writer.visible_warning().is_some(), !explicit);
-        assert_eq!(deadline.duration_since(now.get()), Duration::from_secs(12));
-    }
+fn publication_uses_the_locked_clocked_binary_until_the_plan_drops() {
+    let folder = RecordingTestFolder::new();
+    let path = folder.path().join("fixture");
+    fs::write(&path, b"not an executable").unwrap();
+    let recorder = enhanced_recorder(&path);
+    let plan = clocked::select_pin(&recorder.options, |pin| {
+        Ok(recording::storage::open_recording_source(pin).unwrap().0)
+    })
+    .unwrap();
+    assert_eq!(
+        WindowsRecorder::publication_tool(&plan),
+        Some(path.as_path())
+    );
+    assert!(fs::OpenOptions::new().write(true).open(&path).is_err());
+    drop(plan);
+    fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -293,13 +267,7 @@ fn missing_locked_or_mismatched_pin_falls_back_only_for_the_saved_option() {
     let check = || {
         let mut recorder = enhanced_recorder(&path);
         let select = |recorder: &WindowsRecorder| {
-            Writer::select(
-                recorder,
-                Transport::Direct,
-                "h264_nvenc",
-                60,
-                ffmpeg::verify_clocked_binary,
-            )
+            clocked::select_pin(&recorder.options, ffmpeg::verify_clocked_binary)
         };
         let writer = select(&recorder).unwrap();
         assert_eq!(
@@ -307,10 +275,10 @@ fn missing_locked_or_mismatched_pin_falls_back_only_for_the_saved_option() {
             Some("Enhanced recording is unavailable. Using the previous recorder.")
         );
         assert_eq!(writer.clocked_binary(), None);
-        assert_eq!(recorder.requested, Transport::Direct);
-        recorder.clocked = true;
-        recorder.binary = path.clone();
-        recorder.enhanced_binary = None;
+        assert_eq!(recorder.options.requested, Transport::Direct);
+        recorder.options.clocked = true;
+        recorder.options.binary = path.clone();
+        recorder.options.enhanced_binary = None;
         assert!(select(&recorder).is_err());
     };
     check();
@@ -672,219 +640,5 @@ fn controlled_window_motion_and_overlay() {
             println!("{mode:?} {rate} fps: {moving} moving, {repeats} repeated, {still} static");
             assert!(still > 0 && moving > rate && repeats < moving as usize);
         }
-    }
-}
-
-pub(super) fn direct_plan(
-    writer: Writer,
-    encoders: Vec<&'static str>,
-    rate: u32,
-    audio: Option<&'static str>,
-) -> Plan {
-    Plan {
-        wgc_4x: writer.enhanced(),
-        writer,
-        input: CaptureInput::Window {
-            hwnd: 1,
-            title: "fixture".into(),
-            identity: "owned".into(),
-        },
-        mode: RuntimeCaptureMode::Window,
-        adapter: None,
-        transport: Transport::Direct,
-        encoders,
-        width: 640,
-        height: 360,
-        rate,
-        bitrate: 8_000_000,
-        quality: "high".into(),
-        audio,
-        deadline: Instant::now(),
-    }
-}
-
-#[test]
-fn live_clocked_retries_probe_the_same_writer_but_defer_the_replacement() {
-    let recorder = enhanced_recorder(Path::new("trial"));
-    let writer = Writer::Clocked {
-        binary: "trial".into(),
-        _lock: fs::File::open(std::env::current_exe().unwrap()).unwrap(),
-        enhanced: true,
-    };
-    let mut plan = direct_plan(writer, vec!["h264_nvenc", "h264_qsv"], 60, None);
-    // An expired deadline trips the first probe check without touching a capture device.
-    let stop = || false;
-    let timeout = Failure::Timeout.message(plan.width, plan.height);
-    plan.retry(Failure::Encoder).unwrap();
-    assert_eq!(
-        plan.verify_clocked_candidates(&recorder, &stop),
-        Err(timeout.clone())
-    );
-    plan.retry(Failure::Encoder).unwrap();
-    assert_eq!(plan.verify_clocked_candidates(&recorder, &stop), Ok(()));
-    assert_eq!(plan.verify(&recorder, &stop), Err(timeout));
-}
-
-#[test]
-fn enhanced_nvenc_keeps_the_pin_for_standard_but_auto_leaves_it_before_other_encoders() {
-    let folder = RecordingTestFolder::new();
-    let pin = folder.path().join("fixture");
-    fs::write(&pin, b"not an executable").unwrap();
-    let recorder = enhanced_recorder(&pin);
-    for (preference, failure) in [("auto", Failure::Device), ("h264_nvenc", Failure::Encoder)] {
-        for (rate, audio) in [(30, None), (60, Some("test-pulses"))] {
-            let (encoders, direct) = ffmpeg::encoder_candidates(preference, Some("h264_nvenc"));
-            assert!(direct);
-            let writer = Writer::select(&recorder, Transport::Direct, encoders[0], rate, |path| {
-                assert_eq!(path, pin);
-                Ok(crate::recording::storage::open_recording_source(path)
-                    .unwrap()
-                    .0)
-            })
-            .unwrap();
-            assert!(writer.enhanced());
-            let mut plan = direct_plan(writer, encoders, rate, audio);
-            for other in [
-                Failure::Audio,
-                Failure::Access,
-                Failure::Storage,
-                Failure::Timeout,
-                Failure::Unknown,
-            ] {
-                assert!(plan.retry(other).is_err());
-            }
-            for transport in [Transport::Direct, Transport::Baseline] {
-                if transport == Transport::Baseline {
-                    plan.retry(failure).unwrap();
-                }
-                let config = plan.config(&recorder, Path::new("out.mp4"));
-                assert_eq!(config.transport, transport);
-                assert_eq!(config.video_encoder, "h264_nvenc");
-                assert_eq!(config.audio_capture_mode, audio);
-                assert!(config.clocked);
-                assert_eq!(config.input_rate(), rate * 4);
-                assert_eq!(config.output_frame_rate, rate);
-                assert_eq!(config.ffmpeg_binary_path, pin);
-                assert_eq!(
-                    WindowsRecorder::publication_tool(&plan),
-                    Some(pin.as_path())
-                );
-                assert!(fs::OpenOptions::new().write(true).open(&pin).is_err());
-            }
-            if preference == "auto" {
-                plan.retry(Failure::Encoder).unwrap();
-                let config = plan.config(&recorder, Path::new("out.mp4"));
-                assert_eq!(config.video_encoder, "h264_qsv");
-                assert_eq!(config.input_rate(), rate);
-                assert!(!config.clocked && !config.wgc_4x);
-                assert_eq!(config.ffmpeg_binary_path, recorder.binary);
-                assert_eq!(WindowsRecorder::publication_tool(&plan), None);
-                assert_eq!(plan.writer.visible_warning(), None);
-            } else {
-                assert!(plan.retry(Failure::Encoder).is_err());
-            }
-        }
-    }
-    fs::remove_file(pin).unwrap();
-}
-
-#[test]
-fn direct_failure_keeps_the_explicit_encoder_and_rate_for_standard_capture() {
-    let window = CaptureWindowInfo {
-        hwnd: "1".into(),
-        title: "fixture".into(),
-        process_name: None,
-        identity: Some("owned".into()),
-    };
-    for (encoder, rate) in [("h264_nvenc", 30), ("h264_nvenc", 60), ("h264_amf", 30)] {
-        let (_, recorder) = setup(
-            Path::new("."),
-            &window,
-            Path::new("ffmpeg"),
-            encoder,
-            Transport::Direct,
-            rate,
-        );
-        for (failure, audio) in [
-            (Failure::Device, None),
-            (Failure::Encoder, None),
-            (Failure::Device, Some("test-pulses")),
-            (Failure::Encoder, Some("test-pulses")),
-        ] {
-            let mut plan = direct_plan(Writer::Previous, vec![encoder], rate, audio);
-            assert!(plan.retry(Failure::Access).is_err());
-            assert_eq!(plan.transport, Transport::Direct);
-            plan.retry(failure).unwrap();
-            assert_eq!(plan.transport, Transport::Baseline);
-            assert_eq!(plan.encoders, [encoder]);
-            let config = plan.config(&recorder, Path::new("out.mp4"));
-            assert_eq!(config.input_rate(), rate);
-            assert_eq!(config.output_frame_rate, rate);
-            assert_eq!(config.audio_capture_mode, audio);
-            assert_eq!(
-                config.uses_nvenc_window_timing(config.audio_capture_mode.is_some()),
-                encoder == "h264_nvenc" && audio.is_some()
-            );
-            assert!(plan.retry(failure).is_err());
-        }
-    }
-}
-
-#[test]
-fn fourfold_sampling_requires_the_clocked_nvidia_window_opt_in() {
-    for value in [None, Some(""), Some("0"), Some("true"), Some("1")] {
-        for clocked in [false, true] {
-            for transport in [Transport::Direct, Transport::Baseline, Transport::Direct2x] {
-                for eligible in [false, true] {
-                    assert_eq!(
-                        wgc_4x_enabled(value, clocked, transport, eligible),
-                        value == Some("1")
-                            && clocked
-                            && transport != Transport::Direct2x
-                            && eligible
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn clocked_device_fallback_keeps_the_cap_and_does_not_retry_other_failures() {
-    for rate in [30, 60] {
-        let writer = Writer::Clocked {
-            binary: "ffmpeg".into(),
-            _lock: fs::File::open(std::env::current_exe().unwrap()).unwrap(),
-            enhanced: false,
-        };
-        let mut plan = direct_plan(writer, vec!["h264_nvenc"], rate, None);
-        plan.wgc_4x = true;
-        let window = CaptureWindowInfo {
-            hwnd: "1".into(),
-            title: "fixture".into(),
-            process_name: None,
-            identity: Some("owned".into()),
-        };
-        let (_, recorder) = setup(
-            Path::new("."),
-            &window,
-            Path::new("ffmpeg"),
-            "h264_nvenc",
-            Transport::Direct,
-            rate,
-        );
-        assert!(plan.retry(Failure::Encoder).is_err());
-        assert!(plan.retry(Failure::Access).is_err());
-        for transport in [Transport::Direct, Transport::Baseline] {
-            if transport == Transport::Baseline {
-                plan.retry(Failure::Device).unwrap();
-            }
-            let config = plan.config(&recorder, Path::new("out.mp4"));
-            assert_eq!(config.transport, transport);
-            assert_eq!(config.video_encoder, "h264_nvenc");
-            assert_eq!(config.input_rate(), rate * 4);
-            assert_eq!(config.output_frame_rate, rate);
-        }
-        assert!(plan.retry(Failure::Device).is_err());
     }
 }

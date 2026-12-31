@@ -18,7 +18,9 @@ succeed before the command returns `output_path`, `width`, `height` and `elapsed
 The media clock excludes probing. Rust attaches an available [combat log watch](06-combat-log.md)
 at the media origin. The frontend can also bind the watch after startup.
 
-The worker selects and verifies the [window writer](04-video.md) before reserving storage.
+The [desktop adapter](../../src-tauri/src/recording/session/windows.rs) passes the selected
+source and audio scope to [capture](../../crates/floorpov-capture/src/recorder.rs). Capture
+selects and verifies the [window writer](04-video.md) before the session reserves storage.
 For an eligible saved request with an unavailable pin, the session keeps a visible-window
 warning. The [segment runner](../../crates/floorpov-capture/src/segment_runner.rs)
 reports the media origin to [Session::media_started](../../src-tauri/src/recording/session/mod.rs).

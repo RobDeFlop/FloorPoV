@@ -19,11 +19,11 @@ minimized window.
 | Window | `gfxcapture` with HWND | Captures only the selected window. |
 | Black | Black frames paced by `realtime` | Keeps the video timeline running while minimized. |
 
-The [Windows recorder](../../src-tauri/src/recording/session/windows.rs) switches between
+The [Windows recorder](../../crates/floorpov-capture/src/recorder.rs) switches between
 window and black segments. The [segment runner](../../crates/floorpov-capture/src/segment_runner.rs)
 checks cancellation before launch and monitors the target and FFmpeg progress. On a
 switch to black, it requests shutdown and joins the segment audio workers. Black can
-start while the previous window process drains. The desktop calls `WindowDrain::finish`
+start while the previous window process drains. The recorder calls `WindowDrain::finish`
 to reap that process and join its readers before restoring or publishing.
 
 A closed or changed target interrupts capture. Restore the
@@ -39,7 +39,7 @@ segment commands. The list describes the binary, not hardware availability. The
 [packet reader](../../crates/floorpov-capture/src/packets.rs) streams FFmpeg's `framecrc`
 report without decoding frames or looking up a separate `ffprobe` binary.
 
-The [desktop recorder](../../src-tauri/src/recording/session/windows.rs) supplies a scratch
+The [capture library](../../crates/floorpov-capture/src/recorder.rs) supplies a scratch
 path, cancellation check and startup deadline to the [encoder probe](../../crates/floorpov-capture/src/probe.rs).
 Each attempt has at most five seconds for encode and decode together, within that deadline.
 Cancellation takes priority over timeout. The recorder can reuse a successful startup probe
@@ -70,10 +70,11 @@ be known and all attached outputs must report SDR. Auto tries the matching encod
 An explicit mismatch, unknown or mixed hardware, display capture and a minimized start
 stay on standard capture. AMD Direct stays on the default recorder at the selected rate.
 
-With no trial overrides, [Writer::select](../../src-tauri/src/recording/session/windows.rs)
+With no trial overrides, [Writer::select](../../crates/floorpov-capture/src/recorder.rs)
 also selects the clocked writer and 4× input for eligible NVIDIA windows using NVENC,
-including Auto. The worker verifies the [local pin](../ffmpeg.md). Both saved and explicit
-starts exclude only the pin check from the 15-second preparation budget. A failed check
+including Auto. The [desktop](../../src-tauri/src/recording/ffmpeg.rs) verifies the [local pin](../ffmpeg.md).
+Both saved and explicit starts exclude only the pin check from the 15-second preparation
+budget. A failed check
 also leaves the remaining time intact. The worker checks cancellation before probing.
 If the pin is unavailable for a saved request, the worker
 keeps the previous writer, bundled FFmpeg and original Direct request at the selected
@@ -91,19 +92,19 @@ keeps preroll. [Stop cancels fallback](03-recording.md#stop-and-save) during the
 join, probe or handoff. Without Stop, a verified replacement continues in the original
 session. Once media starts the recorder cannot
 switch writer, transport or encoder to hide a failure. See [eligibility](../../crates/floorpov-capture/src/window_capture.rs)
-and [fallback tests](../../src-tauri/src/recording/session/windows/tests.rs).
+and [fallback tests](../../crates/floorpov-capture/src/recorder/tests.rs).
 
 Setting **any** of `FLOORPOV_WGC`, `FLOORPOV_RECORDER` or `FLOORPOV_WGC_4X`, even
 to an empty or invalid value, suppresses the saved clocked and 4× request. Only
 `FLOORPOV_WGC` overrides the saved transport. `FLOORPOV_RECORDER=clocked` explicitly
-selects the [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs)
+selects the [clocked writer](../../crates/floorpov-capture/src/recorder/clocked.rs)
 for windows. A bad pin blocks that explicit start. The clocked writer cuts video and
 audio at the first Stop timestamp. Neither trial establishes a gameplay performance gain.
 
 `FLOORPOV_WGC_4X=1` additionally requests a higher [input cap](../../crates/floorpov-capture/src/ffmpeg.rs)
 for clocked NVENC windows on one verified NVIDIA SDR adapter. A visible, eligible start
 is required even on standard capture. A Direct device retry before media can keep the cap
-on the same eligible adapter. [Device rechecks](../../src-tauri/src/recording/session/windows.rs)
+on the same eligible adapter. [Device rechecks](../../crates/floorpov-capture/src/recorder.rs)
 share one eligibility result between transport and sampling when needed. A change of
 device or loss of eligibility cannot grant 4×.
 A Direct 2× request excludes it, even on fallback. Only live window segments use 120/30
@@ -114,7 +115,7 @@ probes, GPU test, black frames or output rate. See [trial 003](../spikes/003-clo
 
 ### Clocked window restarts
 
-On restore, the [paced black writer](../../src-tauri/src/recording/session/windows/clocked.rs)
+On restore, the [paced black writer](../../crates/floorpov-capture/src/recorder/clocked.rs)
 waits up to six seconds for that window attempt. A live restart ends black at its
 confirmed media origin. If the window minimizes again before confirmation, the
 [segment runner](../../crates/floorpov-capture/src/segment_runner.rs) joins the
@@ -132,7 +133,7 @@ capture instead of filling the gap with black. Even after an apparently clean sw
 `WindowDrain::finish` can report a failed flush. `finish_window_drain` then signals
 [peer interruption](05-audio.md) before joining black so a stalled pipe has a deadline.
 
-See the [restart and Stop tests](../../src-tauri/src/recording/session/windows/clocked.rs).
+See the [restart and Stop tests](../../src-tauri/src/recording/session/windows/clocked_tests.rs).
 For the [short hardware check](../../src-tauri/src/recording/session/windows/tests/qualification/clocked_window.rs),
 set `FLOORPOV_TEST_FFMPEG` to the [clocked pin](../ffmpeg.md). Run this test alone from
 `src-tauri` on an interactive NVIDIA SDR desktop. It targets the first status poll

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use floorpov_capture::probe::{self, CANCELLED};
+use floorpov_capture::recorder::AudioStart;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::model::{RecordingSaveError, RecordingStartedPayload, SharedRecordingState};
@@ -98,7 +99,6 @@ enum Event<'a> {
 }
 
 type StartResult = Result<RecordingStartedPayload, String>;
-type AudioStart = Box<dyn FnOnce(Instant) -> Result<(), String>>;
 
 struct Session {
     state: SharedRecordingState,
@@ -123,21 +123,6 @@ impl Session {
 
     fn capture_cancelled(&self) -> bool {
         self.writer_interrupted.load(Ordering::Acquire) || self.stopping()
-    }
-
-    // A replacement may take time to probe or hit the cache immediately. Stop wins in both cases.
-    fn verify_replacement(
-        &self,
-        verify: impl FnOnce(&Self) -> Result<(), String>,
-    ) -> Result<(), String> {
-        if self.capture_cancelled() {
-            return Err(CANCELLED.into());
-        }
-        let result = verify(self);
-        if self.capture_cancelled() {
-            return Err(CANCELLED.into());
-        }
-        result
     }
 
     /// The recorder maps its first confirmed video timestamp to the monotonic session clock.

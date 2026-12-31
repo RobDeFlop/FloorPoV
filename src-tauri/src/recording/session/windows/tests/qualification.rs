@@ -538,7 +538,7 @@ fn encounter(seconds: u32, transport: Transport, rate: u32) {
         rate,
     );
     if transport != Transport::Direct2x {
-        assert!(!recorder.clocked);
+        assert!(!recorder.options.clocked);
     }
     request.audio = Audio::Pulses;
     let job = RecorderJob::new();
@@ -657,7 +657,7 @@ fn transitions(transport: Transport, rate: u32, seconds: u64, cuts: &[(u64, u64)
         rate,
     );
     if transport != Transport::Direct2x {
-        assert!(!recorder.clocked);
+        assert!(!recorder.options.clocked);
     }
     request.audio = Audio::Pulses;
     let (tx, rx) = std::sync::mpsc::channel();

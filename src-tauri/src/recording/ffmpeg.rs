@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 pub(super) use floorpov_capture::ffmpeg::{
-    encoder_candidates, list_available_video_encoders, video_encoder_label, DIRECT_COLOR, ENCODERS,
+    encoder_candidates, list_available_video_encoders, video_encoder_label, ENCODERS,
 };
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Manager};

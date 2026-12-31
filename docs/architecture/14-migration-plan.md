@@ -158,18 +158,19 @@ The desktop uses `floorpov-capture` for [Windows targets and Direct eligibility]
 [WASAPI loopback, PCM buffering and queue writes](../../crates/floorpov-capture/src/audio_pipeline.rs),
 [MP4 flags, probes, fragment completeness and color tags](../../crates/floorpov-capture/src/mp4.rs)
 and [packet timing, cuts and join verification](../../crates/floorpov-capture/src/packets.rs).
-The [desktop](../../src-tauri/src/recording/ffmpeg.rs) supplies the FFmpeg path and holds the verified
-clocked executable open. The [recorder](../../src-tauri/src/recording/session/windows.rs)
-chooses candidates, manages scratch files and decides retries. The [GPU test](../../src-tauri/src/recording/session/diagnostics/mod.rs)
-supplies its own output handle. Both pass a deadline and cancellation check to capture.
+The [desktop](../../src-tauri/src/recording/ffmpeg.rs) resolves FFmpeg paths and verifies the
+clocked pin. The [capture plan](../../crates/floorpov-capture/src/recorder.rs) holds the verified
+file open through publication while that writer is selected. Capture chooses candidates,
+manages probe files and decides retries. The [GPU test](../../src-tauri/src/recording/session/diagnostics/mod.rs)
+supplies its own output handle and cancellation check.
 
+The [desktop adapter](../../src-tauri/src/recording/session/windows.rs) translates the request
+into `CaptureOptions` and `CaptureTarget`. It implements `CaptureControl` and `SegmentControl`
+to report cancellation and the first Stop cutoff, accept media, emit warnings and collect
+segments. The session owns admission, [recovery and publication](09-storage.md#publication-and-recovery).
 The [segment runner](../../crates/floorpov-capture/src/segment_runner.rs) owns one FFmpeg process,
-its readers and any per-segment audio workers. The desktop implements `SegmentControl`
-to check cancellation, read the first Stop cutoff, accept or reject a media origin and
-emit warnings. The [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs)
-uses the runner for window video. The desktop still coordinates writer changes, runs
-continuous audio, paced black video and the GPU test, and handles
-[recovery and publication](09-storage.md#publication-and-recovery). Storage checks ownership.
+its readers and any per-segment audio workers. The [clocked writer](../../crates/floorpov-capture/src/recorder/clocked.rs)
+uses that runner for window video and coordinates continuous audio and paced black video.
 
 Run `cargo test --locked -p floorpov-capture` for [encoder and argument tests](../../crates/floorpov-capture/src/ffmpeg/tests.rs).
 They inspect commands without launching FFmpeg and cover Direct input rates, cursor capture,
@@ -186,9 +187,14 @@ The [scripted recorder](../../src-tauri/src/recording/session/tests.rs) checks
 [Stop during fallback](13-target-architecture.md#stop-during-a-writer-switch), late media
 from both writers, repeated Stop and retention after an interrupted save. Without Stop,
 the replacement uses the same session and completion channel.
-The [Windows tests](../../src-tauri/src/recording/session/windows/clocked.rs) simulate
+The [writer tests](../../crates/floorpov-capture/src/recorder/tests.rs) check pin selection,
+startup deadlines, sampling and fallback before media. The [desktop dev-dependency](../../src-tauri/Cargo.toml)
+enables the [qualification feature](../../crates/floorpov-capture/src/recorder/qualification.rs)
+for synthetic tests and fault injection. Normal app builds omit it.
+The [Windows tests](../../src-tauri/src/recording/session/windows/clocked_tests.rs) simulate
 Stop during the preroll join, replacement probe and audio handoff. They check that a
-peer failure interrupts a waiting writer without accepting Stop. On restore they compare
+peer failure interrupts a waiting writer without accepting Stop and that unavailable game
+audio does not open desktop loopback. On restore they compare
 black frames, generated PCM and combat events against the same cutoff.
 The [audio tests](../../crates/floorpov-capture/src/audio_pipeline/tests.rs) check process names,
 loopback selection, PCM format, backpressure, write timeouts, failure and Stop in memory.
@@ -202,13 +208,6 @@ Run `cargo tree --locked -p floorpov-capture --depth 1` on Windows. Expect only 
 `windows` and `windows-sys`, with no Tauri or workspace dependencies.
 
 ### Proposed next steps
-
-For the remaining writers, adapt the [Recorder interface](../../src-tauri/src/recording/session/mod.rs) so
-`floorpov-capture` receives capture options, a target and cancellation rather than the app's
-`Session`. Keep resource lookup, session admission and quit coordination in the app. Verify that a stale
-window requires reselection, unavailable game audio cannot fall back to desktop audio, and
-minimize, restore and stop use the same timeline. Keep hardware selection and fallback behavior
-consistent with [video capture](04-video.md).
 
 Test GPU diagnostics separately from real capture. Use an owned synthetic window and generated
 audio. Check that real recording can preempt the diagnostic worker without waiting for temporary

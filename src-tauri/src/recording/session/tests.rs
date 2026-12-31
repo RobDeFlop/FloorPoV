@@ -4,6 +4,7 @@ use crate::recording::{
     tests::{write_library_mp4_fixture, RecordingTestFolder},
     RecordingOnQuit,
 };
+use floorpov_capture::recorder::CaptureControl;
 use std::fs;
 use std::sync::{Arc, Mutex};
 

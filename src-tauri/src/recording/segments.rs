@@ -30,9 +30,8 @@ pub(crate) fn create_segment_workspace(output_path: impl AsRef<Path>) -> Result<
     Ok(workspace)
 }
 
-pub(crate) fn build_segment_output_path(segment_workspace: &Path, index: usize) -> PathBuf {
-    segment_workspace.join(format!("segment_{index:04}.mp4"))
-}
+#[cfg(test)]
+pub(crate) use floorpov_capture::recorder::build_segment_output_path;
 
 fn concat_file_path(segment_workspace: &Path) -> PathBuf {
     segment_workspace.join("segments.txt")

@@ -8,6 +8,8 @@ pub mod packets;
 #[cfg(windows)]
 pub mod probe;
 #[cfg(windows)]
+pub mod recorder;
+#[cfg(windows)]
 pub mod segment_runner;
 #[cfg(windows)]
 pub mod window_capture;

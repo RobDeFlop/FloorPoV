@@ -144,7 +144,9 @@ and reports the last complete fragment boundary for a torn segment. Neither chec
 establishes ownership. A failed stamp can leave playable footage outside the automatic quota.
 
 The [desktop](../../src-tauri/src/recording/segments.rs) decides what to recover, remuxes
-monitor fragments and assembles window segments. [Packet checks](../../crates/floorpov-capture/src/packets.rs)
+monitor fragments and assembles window segments. For a clocked recording, `join_video`
+assembles the video in the workspace without deleting the inputs. The [clocked writer](../../crates/floorpov-capture/src/recorder/clocked.rs)
+then cuts and verifies the tracks before handing the result back to the session. [Packet checks](../../crates/floorpov-capture/src/packets.rs)
 reject changes to stream headers or MP4 color tags at a cut, calculate [join durations](05-audio.md#where-sync-can-change)
 and verify both packet counts after joining.
 

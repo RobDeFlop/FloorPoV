@@ -43,6 +43,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 keyring = "3"
 
 [dev-dependencies]
+floorpov-capture = { path = "../crates/floorpov-capture", features = ["qualification"] }
 windows-sys = { version = "0.61", features = ["Win32_System_JobObjects", "Win32_System_ProcessStatus"] }
 
 [lints]

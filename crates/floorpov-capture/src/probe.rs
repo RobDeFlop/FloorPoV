@@ -122,6 +122,10 @@ struct Hint {
     auto: bool,
 }
 
+// Retry tests invalidate the same process-wide hint that the probe test seeds.
+#[cfg(test)]
+pub(crate) static HINT_TEST: Mutex<()> = Mutex::new(());
+
 static LAST_SUCCESS: Mutex<Option<(Instant, Hint)>> = Mutex::new(None);
 
 pub fn invalidate() {

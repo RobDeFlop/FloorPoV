@@ -39,6 +39,7 @@ fn drain_keeps_only_the_first_256_kib() {
 
 #[test]
 fn only_a_recent_matching_recording_hint_can_skip_the_probe() {
+    let _guard = crate::probe::HINT_TEST.lock().unwrap();
     let directory = std::env::temp_dir().join(format!("floorpov-probe-{}", std::process::id()));
     std::fs::create_dir(&directory).unwrap();
     let binary = directory.join("synthetic.exe");

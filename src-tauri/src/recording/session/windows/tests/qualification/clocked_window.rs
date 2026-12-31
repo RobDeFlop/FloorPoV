@@ -402,7 +402,7 @@ fn capture(transport: Transport, rate: u32, scenario: Scenario) {
         transport,
         rate,
     );
-    assert!(recorder.clocked);
+    assert!(recorder.options.clocked);
     request.audio = Audio::Pulses;
     let state = SharedRecordingState::default();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -598,7 +598,7 @@ fn immediate_visible_stop() {
         Transport::Direct,
         60,
     );
-    assert!(recorder.clocked);
+    assert!(recorder.options.clocked);
     request.audio = Audio::Pulses;
     let state = SharedRecordingState::default();
     let job = RecorderJob::new();
@@ -689,15 +689,25 @@ fn isolated_stop_job() -> &'static RecorderJob {
 }
 
 fn visible_stop_log_target(target: &str) -> bool {
-    target.contains("recording::session") || target == "floorpov_capture::segment_runner"
+    target.contains("recording::session")
+        || matches!(
+            target,
+            "floorpov_capture::segment_runner"
+                | "floorpov_capture::recorder"
+                | "floorpov_capture::recorder::clocked"
+        )
 }
 
 #[test]
 fn visible_stop_log_includes_session_and_segment_runner_events_only() {
     assert!(visible_stop_log_target(
-        "floorpov_lib::recording::session::windows::clocked"
+        "floorpov_lib::recording::session::windows"
     ));
     assert!(visible_stop_log_target("floorpov_capture::segment_runner"));
+    assert!(visible_stop_log_target("floorpov_capture::recorder"));
+    assert!(visible_stop_log_target(
+        "floorpov_capture::recorder::clocked"
+    ));
     assert!(!visible_stop_log_target("floorpov_capture::probe"));
     assert!(!visible_stop_log_target(
         "floorpov_lib::recording::segments"
@@ -926,8 +936,8 @@ fn reminimize_during_direct_restart_60() {
         Transport::Direct,
         60,
     );
-    recorder.clocked = true;
-    recorder.sampling_override = Some("1".into());
+    recorder.options.clocked = true;
+    recorder.options.sampling_override = Some("1".into());
     let job = isolated_stop_job();
     let state = SharedRecordingState::default();
     let (tx, rx) = std::sync::mpsc::channel();

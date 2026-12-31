@@ -1,10 +1,6 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-pub(super) use floorpov_capture::audio_pipeline::{
-    AudioPipelineStats, SYSTEM_AUDIO_CHANNEL_COUNT, SYSTEM_AUDIO_QUEUE_CAPACITY,
-    SYSTEM_AUDIO_SAMPLE_RATE_HZ,
-};
 #[cfg(windows)]
 pub(crate) use floorpov_capture::ffmpeg::CREATE_NO_WINDOW;
 pub(super) use floorpov_capture::ffmpeg::{

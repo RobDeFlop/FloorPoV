@@ -35,7 +35,7 @@ The [capture library](../../crates/floorpov-capture/src/audio_pipeline.rs) queue
 48 kHz, signed 16-bit stereo. Each full chunk represents 20 ms. FFmpeg maps one video
 stream and one AAC track at 192 kb/s. Without audio it uses `-an`.
 
-The opt-in [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs)
+The opt-in [clocked writer](../../crates/floorpov-capture/src/recorder/clocked.rs)
 keeps a separate AAC stream across window and black segments. The capture worker sends
 the audio origin after WASAPI starts the stream. The writer aligns both tracks to
 the same stop time. Before media, `finish_attempt` disconnects the pending video origin
