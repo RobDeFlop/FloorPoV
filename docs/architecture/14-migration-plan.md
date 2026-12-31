@@ -1,6 +1,6 @@
 # 14. Migration plan
 
-**Steps 1–4 are in place. Step 5 has started. The remaining work is proposed.**
+**Steps 1–5 are in place. The remaining work is proposed.**
 The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
 does not authorize the remaining migration. React still runs the automatic policy.
 
@@ -161,8 +161,9 @@ and [packet timing, cuts and join verification](../../crates/floorpov-capture/sr
 The [desktop](../../src-tauri/src/recording/ffmpeg.rs) resolves FFmpeg paths and verifies the
 clocked pin. The [capture plan](../../crates/floorpov-capture/src/recorder.rs) holds the verified
 file open through publication while that writer is selected. Capture chooses candidates,
-manages probe files and decides retries. The [GPU test](../../src-tauri/src/recording/session/diagnostics/mod.rs)
-supplies its own output handle and cancellation check.
+manages probe files and decides retries. For the [GPU test](../../crates/floorpov-capture/src/diagnostics.rs),
+the desktop supplies a [reserved file](09-storage.md#gpu-test-reports), a cancellation check
+and one deadline for probe, capture and playback.
 
 The [desktop adapter](../../src-tauri/src/recording/session/windows.rs) translates the request
 into `CaptureOptions` and `CaptureTarget`. It implements `CaptureControl` and `SegmentControl`
@@ -205,14 +206,17 @@ window lists and adapters to check same-title replacements, changed process iden
 SDR outputs and Direct encoder selection. The [desktop serialization test](../../src-tauri/src/recording/tests.rs)
 checks string handles and nullable fields. These tests do not verify live Windows capture.
 Run `cargo tree --locked -p floorpov-capture --depth 1` on Windows. Expect only `serde`, `tracing`, `wasapi`,
-`windows` and `windows-sys`, with no Tauri or workspace dependencies.
+`windows` and `windows-sys` at runtime, with no Tauri or workspace dependencies.
+Tests also use `serde_json` and `tracing-subscriber`.
 
-### Proposed next steps
-
-Test GPU diagnostics separately from real capture. Use an owned synthetic window and generated
-audio. Check that real recording can preempt the diagnostic worker without waiting for temporary
-file deletion. A passing fixture says nothing about gameplay or device audio. Record Windows
-capture, playback and [audio sync](05-audio.md) observations in a [trial report](../spikes/README.md).
+The [GPU test](04-video.md#on-demand-gpu-test) uses an owned window and generated PCM.
+[Capture tests](../../crates/floorpov-capture/src/diagnostics/tests.rs) check cancellation and
+expiry before target setup, bounded traces and retries. [Writer tests](../../crates/floorpov-capture/src/diagnostics/fixture.rs)
+check interrupted attempts. [Playback tests](../../crates/floorpov-capture/src/diagnostics/media.rs)
+check synthetic colors, motion, restore and cue timing. [Desktop tests](../../src-tauri/src/recording/session/diagnostics/tests.rs)
+cover early cancellation, quit, report privacy and scripted starts that preempt a test
+without waiting for file deletion. The interactive tests remain ignored by default.
+These checks do not qualify hardware, gameplay or device audio.
 
 ## 6. Switch control to Rust
 

@@ -4,9 +4,9 @@ Audio is optional and independent of the video target. Selecting a game window d
 restrict desktop loopback to that game. The frontend defaults to audio off with `wow` as
 the selected mode. There is no separate microphone track in this pipeline.
 
-The [GPU test](04-video.md) is not a recording audio mode. Its [generated PCM](../../src-tauri/src/recording/session/diagnostics/fixture.rs)
+The [GPU test](04-video.md) is not a recording audio mode. Its [generated PCM](../../crates/floorpov-capture/src/diagnostics/fixture.rs)
 uses a local outbound-only named pipe restricted to the test FFmpeg child. It never
-opens an audio device. The [decoded cue check](../../src-tauri/src/recording/session/diagnostics/media.rs)
+opens an audio device. The [decoded cue check](../../crates/floorpov-capture/src/diagnostics/media.rs)
 compares both the click and flash to each other and to the generated cue on each side
 of restore. It applies no offset. See the [three strict timing bounds](04-video.md).
 

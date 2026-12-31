@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use floorpov_capture::probe::{self, CANCELLED};
+use floorpov_capture::probe::CANCELLED;
 use floorpov_capture::recorder::AudioStart;
 use tokio::sync::{mpsc, oneshot, watch};
 

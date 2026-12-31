@@ -74,8 +74,10 @@ combat watcher, reserve library storage, run retention or emit recording events.
 `run_gpu_capture_test` owns the worker through its terminal reply. A client nonce matches
 `cancel_gpu_capture_test` even if cancellation arrives first. A completed report wins over
 a late cancellation. Canceled work has no report. The 60-second test deadline covers
-probing, [capture and playback](04-video.md) together. The worker reaps its child, closes
-the target and hands off [temporary file cleanup](09-storage.md). Failed deletion delays
+probing, [capture and playback](04-video.md#on-demand-gpu-test) together. The desktop passes
+that deadline and a cancellation check to [capture](../../crates/floorpov-capture/src/diagnostics.rs).
+Capture reaps its child and closes the target before the desktop signals worker completion
+and starts [temporary file cleanup](09-storage.md#gpu-test-reports). Failed deletion delays
 the terminal reply, including cancellation. The native gate rejects another test and
 report export while checking or retrying. `gpu_capture_cleanup_pending` reads only the
 deletion status. An unknown status rejects the query. Settings retries reads and keeps a

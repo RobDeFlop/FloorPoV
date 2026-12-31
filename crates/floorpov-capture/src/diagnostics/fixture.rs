@@ -19,10 +19,10 @@ use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::{
-    cancelled, unique_id, CapturePath, EncoderEvidence, Failure, Report, SegmentConfig, Stop,
-    Transport, HEIGHT, WIDTH,
+    CapturePath, DiagnosticResult, EncoderEvidence, Failure, SegmentConfig, Transport, HEIGHT,
+    WIDTH,
 };
-use crate::recording::mp4;
+use crate::mp4;
 
 const CLASS: *const u16 = w!("FloorPoV.GpuTest");
 const STYLES: u32 = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
@@ -38,10 +38,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     }
 }
 
-pub(super) struct Target(HWND);
+pub struct Target(HWND);
 
 impl Target {
-    pub(super) fn open() -> Result<Self, Failure> {
+    pub fn open() -> Result<Self, Failure> {
         // SAFETY: the class, title and procedure live for the process lifetime. No
         // owner, child controls, user data or external handles enter this window.
         unsafe {
@@ -79,7 +79,7 @@ impl Target {
         }
     }
 
-    pub(super) fn hwnd(&self) -> usize {
+    pub fn hwnd(&self) -> usize {
         self.0 as usize
     }
 
@@ -202,8 +202,15 @@ impl Drop for Target {
 // origin after it opens video. No audio devices, sockets or microphone permissions.
 fn audio_pipe() -> Result<(String, File), Failure> {
     let name = format!(
-        r"\\.\pipe\floorpov-{}",
-        unique_id().map_err(|_| Failure::Audio)?
+        r"\\.\pipe\floorpov-{:?}",
+        windows::core::GUID::new().map_err(|error| {
+            tracing::warn!(
+                step = "id",
+                code = error.code().0,
+                "GPU diagnostic ID unavailable"
+            );
+            Failure::Audio
+        })?
     );
     let wide: Vec<_> = name.encode_utf16().chain([0]).collect();
     // SAFETY: the unique local pipe has one non-inheritable owner and one reader.
@@ -258,9 +265,9 @@ fn drive(
     child: &mut Child,
     target: &Target,
     pipe: File,
-    stop: &Stop,
+    cancelled: &dyn Fn() -> bool,
     deadline: Instant,
-    report: &mut Report,
+    report: &mut DiagnosticResult,
 ) -> Result<bool, Failure> {
     let mut pipe = Some(pipe);
     let mut origin = None;
@@ -270,7 +277,7 @@ fn drive(
     let mut restored = false;
     let mut stopping = false;
     loop {
-        if cancelled(stop) {
+        if cancelled() {
             return Err(Failure::Cancelled);
         }
         if Instant::now() >= deadline {
@@ -337,13 +344,13 @@ fn drive(
     }
 }
 
-pub(super) fn record(
+pub fn record(
     config: &SegmentConfig,
     output: File,
     target: &Target,
-    stop: &Stop,
+    cancelled: &dyn Fn() -> bool,
     deadline: Instant,
-    report: &mut Report,
+    report: &mut DiagnosticResult,
 ) -> Result<(), Failure> {
     target.check(false)?;
     let (name, pipe) = audio_pipe()?;
@@ -381,7 +388,7 @@ pub(super) fn record(
         .stdin(Stdio::piped())
         .stdout(output)
         .stderr(Stdio::piped());
-    if cancelled(stop) {
+    if cancelled() {
         return Err(Failure::Cancelled);
     }
     if Instant::now() >= deadline {
@@ -389,7 +396,7 @@ pub(super) fn record(
     }
     let mut writer = Writer(command.spawn().map_err(|_| Failure::Unknown)?);
     let diagnostics = super::probe::drain(writer.0.stderr.take());
-    let result = drive(&mut writer.0, target, pipe, stop, deadline, report);
+    let result = drive(&mut writer.0, target, pipe, cancelled, deadline, report);
     drop(writer);
     // Never leave FFmpeg logs (which can include paths) in the workspace.
     let bytes = diagnostics.join().unwrap_or_else(|_| {
@@ -409,7 +416,7 @@ pub(super) fn record(
 }
 
 fn writer_outcome(
-    report: &mut Report,
+    report: &mut DiagnosticResult,
     result: Result<bool, Failure>,
     logs: &str,
     hwnd: usize,
@@ -474,7 +481,7 @@ fn evidence(
         }
         _ => CapturePath::Unknown,
     };
-    let actual = crate::recording::ffmpeg::ENCODERS
+    let actual = crate::ffmpeg::ENCODERS
         .into_iter()
         .find(|name| *name == encoder && logs.contains(&format!("-> h264 ({name})")))
         .map_or(EncoderEvidence::Unknown, EncoderEvidence::Confirmed);
@@ -503,7 +510,7 @@ mod tests {
                 None,
             ),
         ] {
-            let mut report = Report::new(super::super::Options::parse("auto", "high", 30).unwrap());
+            let mut report = DiagnosticResult::default();
             assert_eq!(
                 writer_outcome(
                     &mut report,
@@ -517,16 +524,13 @@ mod tests {
                 Err(Failure::Timeout)
             );
             assert_eq!((report.path, report.encoder), (path, encoder));
-            let mut state = super::super::DiagnosticState::default();
-            state.begin("run".into()).unwrap();
-            assert!(matches!(state.finish("id".into(), report),
-                super::super::Terminal::Report { frame_rate, .. } if frame_rate == rate));
+            assert_eq!(report.encoder.confirmed_rate(30), rate);
         }
     }
 
     #[test]
     fn only_a_pre_media_writer_failure_can_retry_even_when_evidence_is_missing() {
-        let mut report = Report::new(super::super::Options::parse("auto", "high", 30).unwrap());
+        let mut report = DiagnosticResult::default();
         for (logs, usable, failure, encoder) in [
             (
                 "Error while opening encoder",

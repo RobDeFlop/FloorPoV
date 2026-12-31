@@ -5,8 +5,8 @@ use std::time::Instant;
 use serde::Serialize;
 
 use super::fixture::{CUES_MS, PATCHES};
-use super::{probe, Reason, Report, SegmentConfig, Stop, Transport};
-use crate::recording::mp4;
+use super::{probe, DiagnosticResult, Reason, SegmentConfig, Transport};
+use crate::mp4;
 
 const SAMPLE_FPS: usize = 60;
 const AUDIO_HZ: usize = 8000;
@@ -17,11 +17,11 @@ const MIN_PLAYBACK_MS: u64 = 3500;
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Checks {
-    pub(super) probe_ms: u64,
-    pub(super) capture_ms: u64,
-    pub(super) decode_ms: Option<u64>,
-    pub(super) encoded_frames: Option<usize>,
+pub struct Checks {
+    pub probe_ms: u64,
+    pub capture_ms: u64,
+    pub decode_ms: Option<u64>,
+    pub encoded_frames: Option<usize>,
     pub(super) minimized_ms: Option<u64>,
     pub(super) restored_ms: Option<u64>,
     playback: Option<bool>,
@@ -37,19 +37,19 @@ pub(super) struct Checks {
     marker_ms: Option<[u64; 2]>,
     flash_ms: Vec<f64>,
     click_ms: Vec<f64>,
-    pub(super) sync_offset_ms: Option<[f64; 2]>,
-    pub(super) flash_marker_offset_ms: Option<[f64; 2]>,
-    pub(super) click_marker_offset_ms: Option<[f64; 2]>,
+    pub sync_offset_ms: Option<[f64; 2]>,
+    pub flash_marker_offset_ms: Option<[f64; 2]>,
+    pub click_marker_offset_ms: Option<[f64; 2]>,
     sync_limit_ms_exclusive: Option<f64>,
     decoded_video_ms: Option<u64>,
     decoded_audio_ms: Option<u64>,
 }
 
-pub(super) fn verify(
+pub fn verify(
     config: &SegmentConfig,
-    stop: &Stop,
+    cancelled: &dyn Fn() -> bool,
     deadline: Instant,
-    report: &mut Report,
+    report: &mut DiagnosticResult,
 ) -> Reason {
     let decode = |step: &'static str, options: &[&str]| {
         let mut command = Command::new(config.ffmpeg_binary_path);
@@ -59,7 +59,7 @@ pub(super) fn verify(
             .args(["-abort_on", "empty_output+empty_output_stream"])
             .args(options)
             .arg("-");
-        probe::run(&mut command, &|| super::cancelled(stop), deadline)
+        probe::run(&mut command, cancelled, deadline)
             .inspect_err(|cause| tracing::warn!(step, ?cause, "GPU test decode failed"))
             .map(|(bytes, _)| bytes)
     };

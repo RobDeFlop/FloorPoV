@@ -2,6 +2,8 @@
 
 #[cfg(windows)]
 pub mod audio_pipeline;
+#[cfg(windows)]
+pub mod diagnostics;
 pub mod ffmpeg;
 pub mod mp4;
 pub mod packets;

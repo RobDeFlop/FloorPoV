@@ -4,7 +4,7 @@ use std::time::Instant;
 #[cfg(windows)]
 pub(crate) use floorpov_capture::ffmpeg::CREATE_NO_WINDOW;
 pub(super) use floorpov_capture::ffmpeg::{
-    CaptureInput, RuntimeCaptureMode, SegmentConfig, Transport, WindowCaptureAvailability,
+    CaptureInput, RuntimeCaptureMode, Transport, WindowCaptureAvailability,
 };
 use tokio::sync::{mpsc, watch, RwLock};
 

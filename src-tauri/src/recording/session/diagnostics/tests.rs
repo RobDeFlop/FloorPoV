@@ -1,4 +1,5 @@
 use super::*;
+use floorpov_capture::{diagnostics::qualification, ffmpeg::SegmentConfig, probe};
 
 #[test]
 #[ignore = "requires an interactive single NVIDIA or AMD SDR desktop and bundled FFmpeg"]
@@ -6,11 +7,11 @@ fn owned_window_capture() {
     let (_tx, stop) = mpsc::channel(1);
     let binary = Path::new(env!("CARGO_MANIFEST_DIR")).join(FFMPEG_RESOURCE_PATH);
     for rate in [30, 60] {
-        let mut report = Report::new(Options::parse("auto", "high", rate).unwrap());
+        let options = Options::parse("auto", "high", rate).unwrap();
         let start = Instant::now();
         let folder = crate::recording::tests::RecordingTestFolder::new();
         let workspace = Workspace::create(folder.path()).unwrap();
-        report.reason = run(&binary, &workspace, &stop, start + TIMEOUT, &mut report);
+        let mut report = run(&binary, &workspace, &stop, start + TIMEOUT, options);
         drop(workspace);
         assert_eq!(workspace::remove(folder.path()).unwrap(), Cleanup::Clear);
         report.duration_ms = start.elapsed().as_millis() as u64;
@@ -27,49 +28,10 @@ fn owned_window_capture() {
 }
 
 fn report() -> Report {
-    Report::new(Options::parse("h264_amf", "high", 60).unwrap())
-}
-
-#[test]
-fn failed_attempts_trace_only_the_step_category_and_retry_policy() {
-    use tracing_subscriber::fmt::MakeWriter;
-
-    static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_target(false)
-        .with_level(false)
-        .with_writer(|| LOG.make_writer())
-        .finish();
-    let mut finding = report();
-    tracing::subscriber::with_default(subscriber, || {
-        let denied = Failure::classify(r"access denied: C:\private\clip.mp4");
-        assert_eq!(
-            failed_attempt("probe", denied, &finding),
-            Some(Reason::Capture)
-        );
-        for cause in [Failure::Device, Failure::Encoder, Failure::Size] {
-            assert_eq!(failed_attempt("probe", cause, &finding), None);
-        }
-        finding.path = CapturePath::Unknown;
-        finding.encoder = EncoderEvidence::Unknown;
-        let audio = Failure::classify("error opening audio: private pipe");
-        assert_eq!(
-            failed_attempt("capture", audio, &finding),
-            Some(Reason::Unknown)
-        );
-        assert_eq!(
-            failed_attempt("capture", Failure::Timeout, &finding),
-            Some(Reason::Timeout)
-        );
-    });
-    let lines = String::from_utf8(std::mem::take(&mut *LOG.lock().unwrap())).unwrap();
-    assert_eq!(lines.lines().count(), 6);
-    assert!(lines.contains(r#"step="probe" cause=Access retryable=false"#));
-    assert!(lines.contains(r#"step="probe" cause=Device retryable=true"#));
-    assert!(lines.contains(r#"step="capture" cause=Audio retryable=false"#));
-    assert!(!lines.contains("private"));
+    Report::new(
+        Options::parse("h264_amf", "high", 60).unwrap(),
+        DiagnosticResult::default(),
+    )
 }
 
 #[test]
@@ -224,7 +186,17 @@ fn export_schema_rejects_personal_inputs_and_omits_handles_and_paths() {
     }
     let mut state = DiagnosticState::default();
     state.begin("personal-window-title".into()).unwrap();
-    state.finish("private-id".into(), report());
+    let mut result = DiagnosticResult {
+        vendor: "amd",
+        adapter_count: "single",
+        sdr_eligible: Some(true),
+        path: CapturePath::Standard,
+        encoder: EncoderEvidence::Confirmed("h264_amf"),
+        reason: Reason::Restore,
+        ..DiagnosticResult::default()
+    };
+    result.checks.encoded_frames = Some(42);
+    state.finish("private-id".into(), Report::new(report().requested, result));
     let bytes = state.begin_export("private-id").unwrap().0;
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let mut keys: Vec<_> = json
@@ -254,6 +226,15 @@ fn export_schema_rejects_personal_inputs_and_omits_handles_and_paths() {
         json["requested"],
         serde_json::json!({"videoEncoderPreference":"h264_amf", "videoQuality":"high", "frameRate":60})
     );
+    assert_eq!(json["appVersion"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(json["schemaVersion"], 1);
+    assert_eq!(json["vendor"], "amd");
+    assert_eq!(json["adapterCount"], "single");
+    assert_eq!(json["sdrEligible"], true);
+    assert_eq!(json["path"], "standard");
+    assert_eq!(json["encoder"], "h264_amf");
+    assert_eq!(json["reason"], "restore");
+    assert_eq!(json["checks"]["encodedFrames"], 42);
     assert!(json["checks"]
         .as_object()
         .unwrap()
@@ -570,17 +551,14 @@ fn quit_blocks_new_runs_until_cleanup_and_expired_tests_do_not_open_a_target() {
         .unwrap();
     let folder = crate::recording::tests::RecordingTestFolder::new();
     let workspace = Workspace::create(folder.path()).unwrap();
-    let mut expired = report();
-    assert_eq!(
-        run(
-            Path::new("missing"),
-            &workspace,
-            &stop,
-            Instant::now(),
-            &mut expired
-        ),
-        Reason::Timeout
+    let expired = run(
+        Path::new("missing"),
+        &workspace,
+        &stop,
+        Instant::now(),
+        report().requested,
     );
+    assert_eq!(expired.reason, Reason::Timeout);
     assert_eq!(expired.path, CapturePath::None);
     assert_eq!(expired.encoder, EncoderEvidence::None);
     let closing = state.clone();
@@ -611,7 +589,7 @@ fn owned_standard_window_reports_measured_sync_without_assuming_a_pass() {
     let (_tx, stop) = mpsc::channel(1);
     let binary = Path::new(env!("CARGO_MANIFEST_DIR")).join(FFMPEG_RESOURCE_PATH);
     let folder = crate::recording::tests::RecordingTestFolder::new();
-    let target = fixture::Target::open().unwrap();
+    let target = qualification::Target::open().unwrap();
     let workspace = Workspace::create(folder.path()).unwrap();
     let output = workspace.path.clone();
     let config = SegmentConfig {
@@ -631,7 +609,7 @@ fn owned_standard_window_reports_measured_sync_without_assuming_a_pass() {
         capture_height: HEIGHT,
     };
     let deadline = Instant::now() + TIMEOUT;
-    let mut report = Report::new(Options::parse("auto", "high", 30).unwrap());
+    let mut report = DiagnosticResult::default();
     let start = Instant::now();
     probe::verify_generated(
         &config,
@@ -642,19 +620,20 @@ fn owned_standard_window_reports_measured_sync_without_assuming_a_pass() {
     .unwrap();
     report.checks.probe_ms = start.elapsed().as_millis() as u64;
     let capture = Instant::now();
-    fixture::record(
+    qualification::record(
         &config,
         workspace.output().unwrap(),
         &target,
-        &stop,
+        &|| cancelled(&stop),
         deadline,
         &mut report,
     )
     .unwrap();
     report.checks.capture_ms = capture.elapsed().as_millis() as u64;
     let decode = Instant::now();
-    report.reason = media::verify(&config, &stop, deadline, &mut report);
+    report.reason = qualification::verify(&config, &|| cancelled(&stop), deadline, &mut report);
     report.checks.decode_ms = Some(decode.elapsed().as_millis() as u64);
+    let mut report = Report::new(Options::parse("auto", "high", 30).unwrap(), report);
     report.duration_ms = start.elapsed().as_millis() as u64;
     println!("{}", serde_json::to_string(&report).unwrap());
     drop(workspace);
@@ -694,8 +673,8 @@ fn owned_window_cleanup_after_cancel_and_deadline() {
     for cancel in [true, false] {
         let folder = crate::recording::tests::RecordingTestFolder::new();
         let workspace = Workspace::create(folder.path()).unwrap();
-        let mut report = report();
-        let target = fixture::Target::open().unwrap();
+        let mut report = DiagnosticResult::default();
+        let target = qualification::Target::open().unwrap();
         let hwnd = target.hwnd();
         let output = workspace.path.clone();
         let config = SegmentConfig {
@@ -729,11 +708,11 @@ fn owned_window_cleanup_after_cancel_and_deadline() {
             } else {
                 Duration::from_secs(1)
             };
-        let result = fixture::record(
+        let result = qualification::record(
             &config,
             workspace.output().unwrap(),
             &target,
-            &stop,
+            &|| cancelled(&stop),
             deadline,
             &mut report,
         );

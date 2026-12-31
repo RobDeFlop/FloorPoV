@@ -146,7 +146,11 @@ cargo test --locked --lib recording::session::windows::tests::qualification::clo
 
 ## On-demand GPU test
 
-The [fixture](../../src-tauri/src/recording/session/diagnostics/fixture.rs) draws known
+The [desktop adapter](../../src-tauri/src/recording/session/diagnostics/mod.rs) validates the
+three draft options, scales the fixture bitrate and resolves the bundled FFmpeg path.
+[Capture](../../crates/floorpov-capture/src/diagnostics.rs) checks adapter eligibility,
+tries Direct before standard capture and returns the evidence and playback measurements.
+The [fixture](../../crates/floorpov-capture/src/diagnostics/fixture.rs) draws known
 RGB patches, a flash, a restore bit and changing binary IDs in a nonactivating tool window.
 It checks the owning process, thread, style, visibility and minimized state. The recorder's
 window graph addresses that HWND only, without cursor capture. Generated stereo PCM goes
@@ -161,10 +165,10 @@ separately. Missing evidence cannot pass. A confirmed failure before encoding re
 missing evidence. The [terminal result](../../src-tauri/src/recording/session/diagnostics/mod.rs)
 and [Settings](../../src/components/settings/GpuCaptureDiagnostics.tsx) show the 30 or
 60 FPS target only for a confirmed encoder, even if the path is unknown. The rate does
-not establish a path or a pass. See the [interrupted writer test](../../src-tauri/src/recording/session/diagnostics/fixture.rs).
+not establish a path or a pass. See the [interrupted writer test](../../crates/floorpov-capture/src/diagnostics/fixture.rs).
 A [lost worker result](../../src-tauri/src/recording/session/diagnostics/tests.rs)
 leaves both unknown. A classified device, encoder or size failure can retry only before
-media, not merely because path or encoder evidence is missing. The [decoder](../../src-tauri/src/recording/session/diagnostics/media.rs)
+media, not merely because path or encoder evidence is missing. The [decoder](../../crates/floorpov-capture/src/diagnostics/media.rs)
 checks the MP4, video and audio spans, color patches, Direct color tag, distinct increasing
 IDs on both sides of restore and the first decoded frame carrying the restore bit. The
 report includes its time, the 100 ms transition tolerance and both cue measurements.
@@ -175,11 +179,11 @@ be strictly below 50 ms. Both signals must precede minimize for the first cue an
 both restore and the decoded restore bit for the second. Only a confirmed post-restore
 flash–click mismatch gets the specific sync message.
 
-[Local failure traces](../../src-tauri/src/recording/session/diagnostics/mod.rs) identify
+[Local failure traces](../../crates/floorpov-capture/src/diagnostics.rs) identify
 target setup, probe, capture, video or audio decode, validation and deadline failures.
 They record bounded causes such as access loss or audio failure and whether an attempt
 can retry. They do not include raw errors, FFmpeg output, device or window identifiers,
-paths or report handles. See the [trace and retry test](../../src-tauri/src/recording/session/diagnostics/tests.rs).
+paths or report handles. See the [trace and retry test](../../crates/floorpov-capture/src/diagnostics/tests.rs).
 
 The [local report](09-storage.md) describes only this run. A standard fallback never
 counts as Direct. These checks do not qualify AMD hardware, gameplay, sustained sync,

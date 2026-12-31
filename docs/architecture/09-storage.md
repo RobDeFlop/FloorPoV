@@ -23,8 +23,9 @@ still reports success. See the [library tests](../../crates/floorpov-storage/src
 ## GPU test reports
 
 The [isolated GPU test](03-recording.md) uses one create-new temporary file in the app
-cache, not the library. It pipes the probe and capture in turn to that handle. FFmpeg
-logs stay in memory. It never applies a library stamp or publishes clips. Before writing
+cache, not the library. The desktop supplies [capture](../../crates/floorpov-capture/src/diagnostics.rs)
+with the pinned path for playback and a fresh handle to the same file for each write. FFmpeg
+logs stay in memory. The test never applies a library stamp or publishes clips. Before writing
 media the [workspace owner](../../src-tauri/src/recording/session/diagnostics/workspace.rs)
 reserves the file with Windows delete-on-close. Closing the handle, including on process
 exit, removes an incomplete reservation. Once the 32-byte alternate-stream marker is
@@ -66,8 +67,9 @@ the replacement. A changed destination, failed write or unsupported volume fails
 TxF is a legacy facility and may be unavailable even on NTFS. There is no unguarded
 rename fallback. Use a new name instead.
 
-The JSON allowlist contains versions, broad hardware eligibility, requested video options,
-effective path and encoder, bounded reasons, durations, checks, measurements and limits.
+The [desktop report allowlist](../../src-tauri/src/recording/session/diagnostics/mod.rs) contains
+versions, broad hardware eligibility, requested video options, effective path and encoder,
+bounded reasons, durations, checks, measurements and limits.
 It excludes the handle, logs, wall times, media, paths, window and device identities and
 account data. There is no upload. See [report, race and rollback tests](../../src-tauri/src/recording/session/diagnostics/tests.rs).
 
