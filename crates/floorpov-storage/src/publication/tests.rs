@@ -1,8 +1,6 @@
 use super::*;
 use crate::{owned_recording_metadata, stamp_recording_ownership, with_library};
 use std::fs;
-use std::os::windows::fs::OpenOptionsExt;
-use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
 const VIDEO: &[u8] = b"\0\0\0\x08ftyp\0\0\0\x08moov\0\0\0\x09mdatx";
 
@@ -59,6 +57,36 @@ fn discards_only_the_renamed_publication_and_its_sidecars() {
 }
 
 #[test]
+fn delayed_marker_edit_follows_the_rename_while_the_stamp_writer_is_open() {
+    with_library(|folder| {
+        let mut recording = publish(folder);
+        let original = recording.path().to_owned();
+        let mut sidecar = metadata::RecordingMetadata::new(&original);
+        sidecar.zone_name = Some("Arena".into());
+        sidecar.key_level = Some(12);
+        metadata::lock_recording_metadata_update()
+            .unwrap()
+            .write(&original, &sidecar)
+            .unwrap();
+        metadata::append_manual_marker(&original, 3.0).unwrap();
+        recording.rename_if_named(|| unreachable!());
+        assert_eq!(recording.path(), folder.join("arena-12-20260908-1518.mp4"));
+        assert!(!original.exists());
+        assert!(!metadata::metadata_sidecar_path(&original).exists());
+        assert!(file::open_recording_source(recording.path()).is_err());
+
+        metadata::update_manual_marker_name_in_sidecar(&original, 3.0, 0, Some("Late".into()))
+            .unwrap();
+        let saved = metadata::read_recording_metadata(recording.path())
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.important_events[0].name.as_deref(), Some("Late"));
+        assert!(!metadata::metadata_sidecar_path(&original).exists());
+        assert!(fs::write(recording.path(), b"replacement").is_err());
+    });
+}
+
+#[test]
 fn keeps_replacements_even_with_identical_media_and_stamp() {
     for owned in [false, true] {
         with_library(|folder| {
@@ -77,6 +105,67 @@ fn keeps_replacements_even_with_identical_media_and_stamp() {
             assert!(moved.is_file());
         });
     }
+}
+
+#[test]
+fn excludes_equal_length_overwrites_before_the_stamp_is_written() {
+    with_library(|folder| {
+        let source = folder.join("stage.mp4");
+        fs::write(&source, VIDEO).unwrap();
+        let mut pin = PublicationProof::open_staged(&source, true).unwrap();
+        let mut other = VIDEO.to_vec();
+        *other.last_mut().unwrap() = b'y';
+        let error = fs::write(&source, other).unwrap_err();
+        assert_eq!(
+            error.raw_os_error(),
+            Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32)
+        );
+        quota::stamp_open_recording(&mut pin).unwrap();
+        assert!(fs::read(&source).unwrap().starts_with(VIDEO));
+        assert!(owned_recording_metadata(&source).unwrap().is_some());
+    });
+}
+
+#[test]
+fn rejects_a_different_stamped_video_written_during_the_warning_handoff() {
+    with_library(|folder| {
+        let recording = publish(folder);
+        let identity = recording.proof.as_ref().unwrap().identity;
+        let path = recording.path().to_owned();
+        let mut replacement = fs::read(&path).unwrap();
+        replacement[VIDEO.len() - 1] = b'y';
+        let result = recording.warning_version_after_release(|| {
+            let modified = path.metadata().unwrap().modified().unwrap();
+            fs::write(&path, &replacement).unwrap();
+            OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+            assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
+        });
+        assert_eq!(result.unwrap_err().to_string(), "Published video changed");
+        assert_eq!(file::open_recording_source(&path).unwrap().1, identity);
+        assert!(owned_recording_metadata(&path).unwrap().is_some());
+        assert_eq!(fs::read(path).unwrap(), replacement);
+    });
+}
+
+#[test]
+fn allows_shared_playback_then_releases_the_pin_on_drop() {
+    use std::io::Read;
+    with_library(|folder| {
+        let recording = publish(folder);
+        let path = recording.path().to_owned();
+        let mut media = Vec::new();
+        File::open(&path).unwrap().read_to_end(&mut media).unwrap();
+        assert!(media.starts_with(VIDEO));
+        drop(recording);
+        assert!(file::open_recording_source(&path).is_ok());
+        fs::write(&path, b"other").unwrap();
+        fs::remove_file(path).unwrap();
+    });
 }
 
 #[test]
@@ -108,7 +197,7 @@ fn keeps_the_same_file_after_loss_of_ownership() {
         let mut recording = publish(folder);
         // Bypass only the write exclusion to exercise the deleting handle's marker check.
         let reader = File::open(recording.path()).unwrap();
-        recording.proof.as_mut().unwrap()._pin = reader;
+        recording.proof.as_mut().unwrap().pin = reader;
         fs::write(recording.path(), VIDEO).unwrap();
         assert!(owned_recording_metadata(recording.path())
             .unwrap()
@@ -127,7 +216,7 @@ fn keeps_video_when_delete_access_is_unavailable() {
         let recording = publish(folder);
         let _reader = OpenOptions::new()
             .read(true)
-            .share_mode(FILE_SHARE_READ)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .open(recording.path())
             .unwrap();
         expect_retained(recording);

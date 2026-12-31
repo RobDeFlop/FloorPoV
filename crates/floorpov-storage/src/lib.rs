@@ -5,6 +5,7 @@ pub mod library;
 pub mod metadata;
 mod publication;
 pub mod quota;
+pub mod save_warnings;
 
 #[cfg(windows)]
 pub use file::discard_synthetic_file;

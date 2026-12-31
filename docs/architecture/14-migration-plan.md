@@ -146,7 +146,8 @@ The [short-pull guard](09-storage.md#short-pull-discard) and step 2 policy run s
 The [policy tests](../../crates/floorpov-recording/tests/decisions.rs) require a short
 automatic raid, automatic Stop and a complete save. The [Windows storage tests](../../crates/floorpov-storage/src/publication/tests.rs)
 check the matching renamed video and sidecars, unrelated and stamped replacements, lost
-ownership, missing evidence and denied deletion. They also verify that Windows blocks an
+ownership, missing evidence and denied deletion. While the stamp writer remains open, a
+marker edit at the original path must reach the renamed sidecar and Windows must block an
 in-place overwrite with a different stamped MP4. The [segment tests](../../src-tauri/src/recording/segments.rs)
 exercise reserved publication and retained inputs after partial recovery or a failed move.
 
@@ -219,6 +220,18 @@ without waiting for file deletion. The interactive tests remain ignored by defau
 These checks do not qualify hardware, gameplay or device audio.
 
 ## 6. Switch control to Rust
+
+The [save warning store](09-storage.md#save-warnings) runs independently of the controller.
+Run `cargo test --locked -p floorpov-storage` on Windows. The [publication tests](../../crates/floorpov-storage/src/publication/tests.rs)
+try an overwrite before stamping and inject a different stamped MP4 as the writer closes.
+The [warning tests](../../crates/floorpov-storage/src/save_warnings/tests.rs) check an equal-size
+replacement with a restored timestamp after restart, unstamped saves, missing evidence,
+retry and stale dismissal. These tests do not exercise desktop classification, event delivery
+or display.
+
+When integrating, keep `PublishedRecording` for confirmed partial and metadata failures.
+Move it to a blocking worker for `into_warning_version` and persistence. Verify that even a
+slow hash does not delay a pending start. Never submit that publication for discard.
 
 Connect the native controller to applied settings, the watcher, WoW process checks and session
 completion. In the same change, retire React's automatic timers, pending starts and discard calls.

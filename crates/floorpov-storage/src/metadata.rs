@@ -32,6 +32,25 @@ struct RecentRecordingRename {
     identity: crate::file::RecordingFileIdentity,
 }
 
+impl RecentRecordingRename {
+    fn open_for_marker_edit(&self) -> Option<File> {
+        let mut options = File::options();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+            // A sidecar edit needs a stable path, not video bytes. Share the stamp
+            // writer but exclude rename and deletion until the edit finishes.
+            options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+        }
+        let (file, _) = crate::file::open_regular_recording(&self.finalized, options).ok()??;
+        let identity = crate::file::recording_file_identity(&file).ok()?;
+        (identity == self.identity).then_some(file)
+    }
+}
+
 impl RecordingMetadataUpdate {
     pub fn write(
         &self,
@@ -79,9 +98,9 @@ impl RecordingMetadataUpdate {
         else {
             return (path, None);
         };
-        match crate::file::open_recording_source(&rename.finalized) {
-            Ok((file, identity)) if identity == rename.identity => (&rename.finalized, Some(file)),
-            _ => (path, None),
+        match rename.open_for_marker_edit() {
+            Some(file) => (&rename.finalized, Some(file)),
+            None => (path, None),
         }
     }
 }

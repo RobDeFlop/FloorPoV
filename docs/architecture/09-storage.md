@@ -20,6 +20,49 @@ from path validation through cleanup. It removes the video first. If that fails,
 the sidecars alone. If removing the sidecar or its backup fails, it logs a warning and
 still reports success. See the [library tests](../../crates/floorpov-storage/src/library/tests.rs).
 
+## Save warnings
+
+The standalone [save warning store](../../crates/floorpov-storage/src/save_warnings.rs)
+implements persistence for the [approved outcomes](13-target-architecture.md#after-a-save-error).
+The desktop does not use it yet. It changes neither existing library responses nor sidecars.
+
+Only for a confirmed partial video or metadata loss, move the [publication](#short-pull-discard)
+to a blocking worker after any library rename. Do not hold the recording gate or delay the
+next automatic start for hashing or persistence. `PublishedRecording::into_warning_version`
+consumes the publication, so it cannot also authorize discard. Normal saves do not hash
+video content.
+
+On Windows, the worker hashes the entire pinned video with SHA-256. Closing the stamp
+writer can finalize the modification time. Storage keeps the file ID live across that
+handoff and checks the identity and full digest again on a reader that denies writes
+and replacement. These two reads cost time on large recordings but catch another stamped
+video written in place during the handoff. If the file cannot be pinned or verified, or
+the platform lacks support, the method returns an error. Do not guess from the path or
+report a missing video instead.
+
+Pass the resulting `VideoVersion` and confirmed flags to `record_entry`. Incomplete video
+and missing combat metadata accumulate independently. On a blocking worker, pass the
+library row's [open_recording_source](../../crates/floorpov-storage/src/file.rs) handle to
+`SaveWarnings::warnings_for`. It compares volume and file ID, creation and modification
+times and size before hashing only matching candidates. A rename preserves the key.
+An equal-size overwrite with a restored timestamp still needs matching bytes. The store
+keeps old keys because a missing path can mean a rename or an offline library.
+
+Use one `SaveWarningStore` on a blocking worker with a private app data directory, not
+the recording folder. Call `record_missing` once per confirmed attempt without video.
+Time in Unix milliseconds, activity and a classified reason are optional. Keep diagnostics
+out of these fields. `snapshot` returns the persisted revision and `attempts()` yields all
+remaining attempts newest first. `dismiss` removes only the submitted IDs. Each attempt
+uses its insertion revision as its ID. The counter survives dismissal of the last attempt.
+
+Under `save-warnings.lock`, storage rereads `save-warnings-v1.json` before each update,
+flushes a temporary file and replaces the snapshot by rename. Only an absent file starts
+empty. On a read or write error, keep the last confirmed display. The store queues new
+losses in memory until a successful update or `snapshot` retry. Do not resubmit them.
+Closing the process before persistence succeeds loses those queued changes. Failed
+dismissals do not queue. Retry them explicitly after reconciling the list. See the
+[disposable storage tests](../../crates/floorpov-storage/src/save_warnings/tests.rs).
+
 ## GPU test reports
 
 The [isolated GPU test](03-recording.md) uses one create-new temporary file in the app
@@ -101,19 +144,23 @@ Outside Windows, guarded stamping, rollback and quota deletion remain unsupporte
 ## Short-pull discard
 
 Unlike quota cleanup, [publish_recording](../../crates/floorpov-storage/src/publication.rs)
-tracks one particular video. On Windows it takes the file identity from the stamped segment
-or staged MP4, not the empty reservation. Storage keeps that identity live while closing
-the stamp writer and opening a read handle that denies writes but allows renames.
-Before publication it rechecks the marker and identity on that handle. It keeps the handle
-open through the no-replace move, library naming and discard decision so another writer
-cannot overwrite the published video in place. Storage also checks that the destination
-matches the staged file. A missing reservation, failed stamp or unverified file prevents
-discard without turning a successful publication into a save error.
+tracks one particular video. On Windows it opens the staged segment or MP4 before
+stamping. The same handle denies other writers but allows renames through the no-replace
+move, library naming and discard decision. Storage verifies the destination's identity
+and ownership marker, not the empty reservation's identity. Ordinary `File::open` readers
+can read the video immediately. Readers that deny write sharing must wait for the stamp
+handle to close.
+
+If storage cannot open the writer, it tries a read-only handle that also excludes writers.
+A failed stamp, missing reservation or naming error disables discard without losing a
+verified [warning candidate](#save-warnings). Missing evidence prevents discard without
+turning a successful publication into a save error.
 
 `PublishedRecording::discard_short_pull` takes no path. Under the metadata lock it opens
-the final path without following a reparse point or allowing writes or replacement. It
-checks the ownership marker and file identity on that handle, marks the file for deletion
-and holds the handle through sidecar and backup cleanup. If verification or deletion fails,
+the final path without following a reparse point. This handle shares the stamp writer but
+excludes replacement. The stamp handle still denies new writers. Storage rechecks the
+ownership marker and file identity on the deleting handle, marks the file for deletion
+and holds both handles through sidecar and backup cleanup. If verification or deletion fails,
 or the platform lacks support, storage logs the reason and leaves the video and metadata
 alone. Sidecar cleanup errors after deletion are logged separately.
 
@@ -131,8 +178,11 @@ Explicit deletion and quota cleanup use this same lock.
 
 A delayed marker name edit can follow one of the last 32 renames if the original video and
 sidecar paths are absent. Storage checks the [file identity](../../crates/floorpov-storage/src/file.rs)
-and holds the matching file open through the edit. On Windows this excludes replacement.
-This lookup does not authorize deletion.
+and holds the matching file open through the edit. On Windows the marker reader shares
+the [publication writer](#short-pull-discard) but blocks renames and deletion. This lets a
+[delayed edit](../../crates/floorpov-storage/src/publication/tests.rs) reach the renamed
+sidecar before the writer closes. This lookup does not authorize deletion or verify video
+content.
 
 The desktop supplies media and combat times and the [local time fallback](../../src-tauri/src/recording/mod.rs)
 for filenames without a timestamp. Storage uses system time for `capturedAtUnix`, generated

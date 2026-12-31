@@ -190,24 +190,23 @@ pub fn cleanup_recording_storage(
 }
 
 #[cfg(windows)]
-pub fn stamp_recording_ownership(path: &Path) -> io::Result<()> {
-    stamp_and_lock(path).map(drop)
+pub(crate) fn stamp_open_recording(file: &mut File) -> io::Result<()> {
+    marker::write_storage_ownership(file, file.metadata()?.len())
 }
 
 #[cfg(windows)]
-pub(crate) fn stamp_and_lock(path: &Path) -> io::Result<File> {
+pub fn stamp_recording_ownership(path: &Path) -> io::Result<()> {
     let mut options = OpenOptions::new();
     // Deny writes and replacement during stamping. This does not prove which file was
     // published at the path before the handle was opened.
     options.read(true).write(true).share_mode(FILE_SHARE_READ);
-    let Some((mut file, metadata)) = open_regular_recording(path, options)? else {
+    let Some((mut file, _)) = open_regular_recording(path, options)? else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Not a regular video file",
         ));
     };
-    marker::write_storage_ownership(&mut file, metadata.len())?;
-    Ok(file)
+    stamp_open_recording(&mut file)
 }
 
 #[cfg(not(windows))]

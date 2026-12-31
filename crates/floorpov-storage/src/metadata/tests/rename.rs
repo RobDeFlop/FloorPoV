@@ -122,6 +122,27 @@ fn renames_finalized_mythic_plus_recording() {
         .expect("Failed to remove temporary library rename directory");
 }
 
+#[cfg(windows)]
+#[test]
+fn marker_reader_excludes_rename_and_deletion_during_the_edit() {
+    crate::with_library(|folder| {
+        let original = folder.join("original.mp4");
+        let finalized = folder.join("renamed.mp4");
+        std::fs::write(&finalized, b"video").unwrap();
+        let (_, identity) = crate::open_recording_source(&finalized).unwrap();
+        let mut update = RecordingMetadataUpdate {
+            recent_renames: VecDeque::new(),
+        };
+        update.record_rename(&original, &finalized, identity);
+        let (resolved, reader) = update.resolve_marker_path(&original);
+        assert_eq!(resolved, finalized);
+        assert!(std::fs::rename(&finalized, &original).is_err());
+        assert!(std::fs::remove_file(&finalized).is_err());
+        drop(reader);
+        std::fs::rename(&finalized, &original).unwrap();
+    });
+}
+
 #[test]
 fn keeps_timestamp_name_without_key_metadata() {
     let temp_directory = unique_temp_directory();

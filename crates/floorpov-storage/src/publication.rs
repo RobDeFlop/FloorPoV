@@ -1,10 +1,18 @@
-//! Bind short-pull discard to the video moved out of the segment workspace.
-use crate::{file, metadata, quota, RecordingFileIdentity};
+//! Bind short-pull discard and save warnings to the video moved out of the segment workspace.
+use crate::{file, metadata, save_warnings::VideoVersion, RecordingFileIdentity};
 use std::io;
 use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
+use crate::quota;
+#[cfg(windows)]
 use std::fs::{File, OpenOptions};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::{
+    DELETE, FILE_GENERIC_READ, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+};
 
 /// A successful publication can lack evidence. It is still a playable save.
 pub struct PublishedRecording {
@@ -15,44 +23,42 @@ pub struct PublishedRecording {
 
 #[cfg(windows)]
 struct PublicationProof {
-    // Keep the file ID live and deny writes through the discard decision.
-    _pin: File,
+    // Never close the stamp writer and assume a second handle saw the same bytes.
+    pin: File,
     identity: RecordingFileIdentity,
+    can_discard: bool,
 }
 
 #[cfg(windows)]
 impl PublicationProof {
-    fn capture(source: &Path) -> io::Result<Self> {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
-
-        let stamped = quota::stamp_and_lock(source)?;
-        let identity = file::recording_file_identity(&stamped)?;
-        // The stamp handle has write access. Keep its file ID live across the
-        // switch to a read handle that denies writers but permits renames.
+    fn open_staged(source: &Path, write: bool) -> io::Result<File> {
         let mut options = OpenOptions::new();
-        options.read(true);
-        let Some((bridge, _)) = file::open_regular_recording(source, options)? else {
+        options
+            .read(true)
+            .write(write)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+        let Some((pin, _)) = file::open_regular_recording(source, options)? else {
             return Err(io::Error::other("Not a regular staged recording"));
         };
-        if file::recording_file_identity(&bridge)? != identity {
-            return Err(io::Error::other("Staged recording changed during stamping"));
-        }
-        drop(stamped);
+        Ok(pin)
+    }
 
-        let mut options = OpenOptions::new();
-        options.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
-        let Some((pin, _)) = quota::open_owned_recording(source, options)? else {
-            return Err(io::Error::other("Missing staged recording ownership"));
+    fn capture(source: &Path) -> io::Result<Self> {
+        let (pin, stamp) = match Self::open_staged(source, true) {
+            Ok(mut pin) => {
+                let stamp = quota::stamp_open_recording(&mut pin);
+                (pin, stamp)
+            }
+            // A read-only pin can still exclude writers and identify a warning candidate.
+            Err(error) => (Self::open_staged(source, false)?, Err(error)),
         };
-        if file::recording_file_identity(&pin)? != identity {
-            return Err(io::Error::other(
-                "Staged recording changed before publication",
-            ));
+        if let Err(error) = &stamp {
+            tracing::warn!(%error, "Cannot stamp recording for automatic deletion");
         }
         Ok(Self {
-            _pin: pin,
-            identity,
+            identity: file::recording_file_identity(&pin)?,
+            pin,
+            can_discard: stamp.is_ok(),
         })
     }
 
@@ -61,6 +67,20 @@ impl PublicationProof {
             return Err(io::Error::other("Published recording was replaced"));
         }
         Ok(())
+    }
+
+    fn verify_path(&self, path: &Path) -> io::Result<File> {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        let opened = if self.can_discard {
+            quota::open_owned_recording(path, options)?
+        } else {
+            file::open_regular_recording(path, options)?
+        };
+        let (video, _) =
+            opened.ok_or_else(|| io::Error::other("Unverified published recording"))?;
+        self.verify(file::recording_file_identity(&video)?)?;
+        Ok(video)
     }
 }
 
@@ -82,13 +102,13 @@ pub fn publish_recording(
     );
     #[cfg(windows)]
     let proof = proof
-        .and_then(|proof| {
-            if !released || destination.extension().is_none_or(|ext| ext != "mp4") {
-                return Err(io::Error::other("Missing matching MP4 reservation"));
-            }
+        .and_then(|mut proof| {
             // MoveFileW takes a name. Never adopt the identity of a racing replacement.
-            let (_published, identity) = file::open_recording_source(destination)?;
-            proof.verify(identity)?;
+            proof.verify_path(destination)?;
+            if !released || destination.extension().is_none_or(|ext| ext != "mp4") {
+                tracing::warn!("Disabled discard without matching MP4 reservation");
+                proof.can_discard = false;
+            }
             Ok(proof)
         })
         .map_err(|error| {
@@ -113,8 +133,41 @@ impl PublishedRecording {
         if !metadata_ok {
             tracing::warn!(path = %self.path.display(), "Disabled discard after library naming error");
             #[cfg(windows)]
-            self.proof.take();
+            if let Some(proof) = &mut self.proof {
+                proof.can_discard = false;
+            }
         }
+    }
+
+    /// Only for a confirmed loss. Move the publication to a blocking worker first;
+    /// the next recording must not wait for these content checks.
+    pub fn into_warning_version(self) -> io::Result<VideoVersion> {
+        #[cfg(windows)]
+        return self.warning_version_after_release(|| {});
+        #[cfg(not(windows))]
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    #[cfg(windows)]
+    fn warning_version_after_release(
+        self,
+        after_release: impl FnOnce(),
+    ) -> io::Result<VideoVersion> {
+        let proof = self
+            .proof
+            .ok_or_else(|| io::Error::other("Missing publication evidence"))?;
+        let expected = VideoVersion::digest(&proof.pin)?;
+        // Keep the ID live while Windows finalizes the writer's modification time.
+        // The bridge shares writes, so identity alone cannot verify this handoff.
+        let _bridge = proof.verify_path(&self.path)?;
+        let identity = proof.identity;
+        drop(proof);
+        after_release();
+        let (video, published) = file::open_recording_source(&self.path)?;
+        if published != identity {
+            return Err(io::Error::other("Published recording was replaced"));
+        }
+        VideoVersion::verify(&video, expected)
     }
 
     /// Consume only after policy requests discard for this complete recording.
@@ -130,8 +183,15 @@ impl PublishedRecording {
         let proof = self
             .proof
             .take()
-            .ok_or_else(|| io::Error::other("Missing publication evidence"))?;
-        let Some((video, _)) = quota::open_owned_recording_for_deletion(&self.path)? else {
+            .filter(|proof| proof.can_discard)
+            .ok_or_else(|| io::Error::other("Missing discard authorization"))?;
+        // Share the existing stamp writer. Its pin excludes all other writers;
+        // the deleting handle also excludes replacement during sidecar cleanup.
+        let mut options = OpenOptions::new();
+        options
+            .access_mode(FILE_GENERIC_READ | DELETE)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+        let Some((video, _)) = quota::open_owned_recording(&self.path, options)? else {
             return Err(io::Error::other("Not a regular FloorPoV recording"));
         };
         proof.verify(file::recording_file_identity(&video)?)?;
