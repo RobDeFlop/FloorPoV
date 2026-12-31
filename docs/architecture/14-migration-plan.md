@@ -1,7 +1,7 @@
 # 14. Migration plan
 
 **Steps 1 and 2 are implemented. Step 3 covers log interpretation, activity selection,
-authentication, API requests and upload payloads so far.**
+authentication, API requests, payloads, file uploads and shared segment delivery so far.**
 The rest of the upload extraction and steps 4–6 remain proposals.
 The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
 does not authorize the remaining migration. React still runs the automatic policy.
@@ -87,13 +87,17 @@ Run `cargo test --locked -p floorpov-wcl` for these offline checks:
   and authentication failures.
 - [Payloads](../../crates/floorpov-wcl/src/payload.rs): decompress each ZIP and check master
   IDs, event counts and line endings.
+- [File uploads and segment delivery](../../crates/floorpov-wcl/src/upload/tests.rs): use a
+  synthetic parser and simulated server to verify batch boundaries, selected fights,
+  lazy report creation, master changes, server segment IDs and progress order. Check that
+  cancellation and failed sends stop delivery and that termination precedes success.
 
 Run `cargo tree --locked -p floorpov-wcl --depth 1` to check dependencies.
 The [desktop test](../../src-tauri/src/wcl_upload/core.rs)
 `upload_selects_only_scanned_fights_and_rejects_a_replaced_log` checks selected IDs and
 file replacement with synthetic fights and no login or network requests.
 
-The desktop still coordinates file and live uploads. When moving that coordination, keep
+The desktop still coordinates scans and live reports. When moving that coordination, keep
 [saved login storage](../../src-tauri/src/wcl_upload/auth.rs), [resource lookup](../../src-tauri/src/wcl_upload/filesystem.rs)
 and Tauri event delivery in the app. Preserve the [restricted Node process](10-warcraft-logs.md).
 Use controlled inputs to test stop during startup, rotation, final drain and

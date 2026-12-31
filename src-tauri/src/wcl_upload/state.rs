@@ -1,4 +1,4 @@
-use floorpov_wcl::UploadError;
+use floorpov_wcl::check_cancelled;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::watch;
@@ -99,14 +99,6 @@ pub(crate) fn begin_upload_session() -> Result<Arc<AtomicBool>, String> {
 pub(crate) fn end_upload_session() {
     if let Ok(mut state) = ACTIVE_UPLOAD.lock() {
         *state = None;
-    }
-}
-
-pub(crate) fn check_cancelled(cancel_flag: &AtomicBool) -> Result<(), UploadError> {
-    if cancel_flag.load(Ordering::SeqCst) {
-        Err(UploadError::Cancelled)
-    } else {
-        Ok(())
     }
 }
 

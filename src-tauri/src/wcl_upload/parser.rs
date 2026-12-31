@@ -7,7 +7,7 @@ use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use floorpov_wcl::{CollectFightsResponse, CollectMasterInfoResponse, UploadError};
+use floorpov_wcl::{CollectFightsResponse, CollectMasterInfoResponse, UploadError, UploadParser};
 use serde_json::json;
 
 use crate::wcl_upload::filesystem::node_runtime_command;
@@ -175,12 +175,10 @@ impl ParserBridge {
             "startDate": start_date,
         }))
     }
+}
 
-    pub(crate) fn parse_lines(
-        &mut self,
-        lines: &[String],
-        selected_region: u8,
-    ) -> Result<(), UploadError> {
+impl UploadParser for ParserBridge {
+    fn parse_lines(&mut self, lines: &[String], selected_region: u8) -> Result<(), UploadError> {
         let payload = self.send_action(json!({
             "action": "parse-lines",
             "lines": lines,
@@ -200,7 +198,7 @@ impl ParserBridge {
         }
     }
 
-    pub(crate) fn collect_fights(
+    fn collect_fights(
         &mut self,
         push_fight_if_needed: bool,
     ) -> Result<CollectFightsResponse, UploadError> {
@@ -223,7 +221,7 @@ impl ParserBridge {
         }
     }
 
-    pub(crate) fn collect_master_info(&mut self) -> Result<CollectMasterInfoResponse, UploadError> {
+    fn collect_master_info(&mut self) -> Result<CollectMasterInfoResponse, UploadError> {
         let payload = self.send_action(json!({ "action": "collect-master-info" }))?;
         let parsed = serde_json::from_value::<CollectMasterInfoResponse>(payload)?;
 
@@ -239,10 +237,12 @@ impl ParserBridge {
         }
     }
 
-    pub(crate) fn clear_fights(&mut self) -> Result<(), UploadError> {
+    fn clear_fights(&mut self) -> Result<(), UploadError> {
         self.send_action_and_expect_ok(json!({ "action": "clear-fights" }))
     }
+}
 
+impl ParserBridge {
     fn send_action(
         &mut self,
         payload: serde_json::Value,

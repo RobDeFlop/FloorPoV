@@ -1,4 +1,4 @@
-use floorpov_wcl::{WclActivityGroup, WclGuild};
+use floorpov_wcl::{ReportSegments, WclActivityGroup, WclGuild};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -142,14 +142,6 @@ pub(crate) struct ParseLinesResponse {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MasterIds {
-    pub actor_id: i64,
-    pub ability_id: i64,
-    pub tuple_id: i64,
-    pub pet_id: i64,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct UploadSessionParams {
     pub region: u8,
@@ -161,9 +153,7 @@ pub(crate) struct UploadSessionParams {
 pub(crate) struct LiveUploadRuntime {
     pub parser: ParserBridge,
     pub parser_version: u32,
-    pub report_code: Option<String>,
-    pub segment_id: u64,
-    pub last_master_ids: Option<MasterIds>,
+    pub segments: Option<ReportSegments>,
     pub upload_params: UploadSessionParams,
     pub wow_folder: String,
     pub file_name: String,

@@ -6,7 +6,6 @@ mod filesystem;
 mod parser;
 mod state;
 mod types;
-mod upload_pipeline;
 mod validation;
 
 use auth::KeyringStore;

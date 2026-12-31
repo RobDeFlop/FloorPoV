@@ -1,4 +1,3 @@
-pub(crate) const BATCH_SIZE: usize = 100_000;
 pub(crate) const PARSER_HARNESS_RESOURCE_PATH: &str = "bin/parser-harness.cjs";
 pub(crate) const NODE_RESOURCE_PATH_WINDOWS_X64: &str = "bin/node/win-x64/node.exe";
 pub(crate) const WCL_LOGIN_SERVICE: &str = "com.r0b.floorpov.wcl";

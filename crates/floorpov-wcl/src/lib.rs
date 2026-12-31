@@ -1,10 +1,14 @@
-//! Warcraft Logs authentication, activity selection, HTTP requests and upload payloads.
+//! Warcraft Logs authentication, activity selection, HTTP requests and uploads.
 
 mod auth_service;
 mod client;
 mod error;
 mod payload;
 mod selection;
+mod upload;
+pub use upload::{
+    check_cancelled, FileUpload, ReportSegments, ReportTransport, UploadParser, BATCH_SIZE,
+};
 
 pub use auth_service::{
     AuthenticatedWclSession, SavedLoginStore, WclAuthService, WclAuthState, WclAuthStatus,

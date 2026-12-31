@@ -35,7 +35,8 @@ and runtime startup before attributing a failure to the log format.
 
 ## Activity selection
 
-The desktop splits scan and upload batches before activity starts and after activity ends.
+The desktop scanner and [file uploader](../../crates/floorpov-wcl/src/upload.rs) split
+batches before activity starts and after activity ends.
 [ActivityScan](../../crates/floorpov-wcl/src/selection.rs) observes each line as the desktop
 reads it. When a batch flushes, it assigns parser fights to the activity on the first line.
 An end marker alone belongs to the activity it closes. The scan reads only event names
@@ -49,8 +50,9 @@ but have separate IDs. Upload uses the same `fight_selection_key` on newly parse
 
 ## File upload versus live report
 
-The desktop [upload pipeline](../../src-tauri/src/wcl_upload/upload_pipeline.rs) tracks
-segment numbers and sends the master table when its IDs change. The library
+File and live uploads share [ReportSegments](../../crates/floorpov-wcl/src/upload.rs).
+It starts at segment 1 and sends the master table with the first segment and whenever
+an actor, ability, tuple or pet ID changes. The library
 [encodes each payload](../../crates/floorpov-wcl/src/payload.rs) as a ZIP containing
 `log.txt`. The client uses the server's `nextSegmentId` or increments the submitted ID
 if the response omits it. See `segment_number_uses_server_value_or_advances_once`.
@@ -65,6 +67,12 @@ if the response omits it. See `segment_number_uses_server_value_or_advances_once
   [Scan state](../../src-tauri/src/wcl_upload/state.rs) serializes cancellation and publication.
   Cancellation blocks a late result or clears an already published scan. See
   `cancellation_during_the_final_batch_or_before_publication_allows_a_retry`.
+  The desktop opens the file, prepares the restricted parser and delivers progress events.
+  `FileUpload::run` filters each batch by the selected fight keys. The first matching
+  batch supplies the report time range. No match means no report. Cancellation checks
+  run between lines, before creating the report, before sends and before termination.
+  A failed send stops the upload without closing the report. Completion requires successful
+  termination. See the [offline delivery tests](../../crates/floorpov-wcl/src/upload/tests.rs).
 - **Live:** [PendingLiveUpload](../../src-tauri/src/wcl_upload/state.rs) reserves a slot
   before session restoration. Stop can invalidate a pending start. Once active, the worker
   retries partial lines while following the same file. On rotation it drains complete

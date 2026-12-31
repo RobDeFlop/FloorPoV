@@ -61,10 +61,11 @@ for [log interpretation](06-combat-log.md). The [reader comparison](../../src-ta
 checks the same synthetic log through live, debug and import paths.
 
 For T-09 `floorpov-wcl` handles [activity selection](../../crates/floorpov-wcl/src/selection.rs),
-[authentication state](../../crates/floorpov-wcl/src/auth_service.rs), [API requests](../../crates/floorpov-wcl/src/client.rs)
-and [upload payloads](../../crates/floorpov-wcl/src/payload.rs). The desktop still manages
-[saved login storage](../../src-tauri/src/wcl_upload/auth.rs) and coordinates
-[file and live uploads](../../src-tauri/src/wcl_upload/core.rs). The
+[authentication state](../../crates/floorpov-wcl/src/auth_service.rs), [API requests](../../crates/floorpov-wcl/src/client.rs),
+[upload payloads](../../crates/floorpov-wcl/src/payload.rs) and
+[file uploads and segment delivery](../../crates/floorpov-wcl/src/upload.rs). The desktop
+still manages [saved login storage](../../src-tauri/src/wcl_upload/auth.rs),
+[scan sessions and live reports](../../src-tauri/src/wcl_upload/core.rs). The
 [parser and live stop rules](10-warcraft-logs.md) in D-04 and D-05 still apply.
 
 The [save-error revision](../adr/0001-recording-workspace.md#follow-up-keep-recording-after-save-errors)

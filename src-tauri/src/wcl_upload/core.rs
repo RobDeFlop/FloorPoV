@@ -1,7 +1,8 @@
 use floorpov_wcl::{
-    ends_activity_boundary, fight_selection_key, is_encounter_fight_candidate,
+    check_cancelled, ends_activity_boundary, is_encounter_fight_candidate,
     normalize_report_description, parse_start_date_from_filename, starts_activity_boundary,
-    ActivityScan, CreateReportRequest, ParserFight, UploadError, WclAuthService, WclSession,
+    ActivityScan, CreateReportRequest, FileUpload, ParserFight, ReportSegments, ReportTransport,
+    UploadError, UploadParser, WclAuthService, WclSession, BATCH_SIZE,
 };
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -19,7 +20,7 @@ use crate::combat_log::{
     build_combat_log_directory_path, find_latest_combat_log_excluding, find_latest_combat_log_path,
 };
 use crate::wcl_upload::constants::{
-    BATCH_SIZE, LIVE_FLUSH_INTERVAL_MS, LIVE_MAX_READ_LINES_PER_POLL, LIVE_POLL_INTERVAL_MS,
+    LIVE_FLUSH_INTERVAL_MS, LIVE_MAX_READ_LINES_PER_POLL, LIVE_POLL_INTERVAL_MS,
 };
 use crate::wcl_upload::events::{
     emit_live_report_created, emit_live_upload_complete, emit_log_scan_progress,
@@ -30,16 +31,14 @@ use crate::wcl_upload::filesystem::{
 };
 use crate::wcl_upload::parser::ParserBridge;
 use crate::wcl_upload::state::{
-    begin_scan_session, begin_upload_session, check_cancelled, clear_scan, end_scan_session,
-    end_upload_session, get_scan, set_live_report_info, PendingLiveUpload, ACTIVE_LIVE_UPLOAD,
-    ACTIVE_UPLOAD,
+    begin_scan_session, begin_upload_session, clear_scan, end_scan_session, end_upload_session,
+    get_scan, set_live_report_info, PendingLiveUpload, ACTIVE_LIVE_UPLOAD, ACTIVE_UPLOAD,
 };
 use crate::wcl_upload::types::{
-    FetchWclGuildsResponse, LiveUploadRuntime, MasterIds, StartWclLiveUploadRequest,
+    FetchWclGuildsResponse, LiveUploadRuntime, StartWclLiveUploadRequest,
     StartWclLiveUploadResponse, StartWclUploadRequest, StartWclUploadResponse, UploadSessionParams,
     WclLiveUploadState, WclLogScanResponse, WclScanSession,
 };
-use crate::wcl_upload::upload_pipeline::UploadPipeline;
 use crate::wcl_upload::validation::validate_request;
 
 pub async fn scan_wcl_log(
@@ -550,9 +549,7 @@ fn run_live_upload(
     let mut runtime = LiveUploadRuntime {
         parser,
         parser_version: parser_assets.parser_version,
-        report_code: None,
-        segment_id: 1,
-        last_master_ids: None,
+        segments: None,
         upload_params: UploadSessionParams {
             region: request.region,
             visibility: request.visibility,
@@ -598,7 +595,7 @@ fn run_live_upload(
         guild_id: runtime.upload_params.guild_id,
     })?;
     let report_url = format!("https://www.warcraftlogs.com/reports/{created_code}");
-    runtime.report_code = Some(created_code.clone());
+    runtime.segments = Some(ReportSegments::new(created_code.clone()));
     emit_upload_progress(
         app_handle,
         "wcl-live-upload-progress",
@@ -845,267 +842,29 @@ fn run_upload(
         14,
     );
 
-    let total_batches = if total_lines == 0 {
-        0
-    } else {
-        (total_lines as usize).div_ceil(BATCH_SIZE)
-    };
-
-    let mut line_reader = BufReader::new(File::open(&log_path)?);
-    let mut line = String::new();
-    let mut batch_lines: Vec<String> = Vec::with_capacity(BATCH_SIZE);
-    let mut processed_lines: u64 = 0;
-    let mut batch_number: usize = 0;
-    let mut report_code: Option<String> = None;
-    let mut segment_id: u64 = 1;
-    let mut last_master_ids: Option<MasterIds> = None;
-
-    let resolved_guild_id = request.guild_id;
-
-    loop {
-        check_cancelled(&cancel_flag)?;
-
-        line.clear();
-        let bytes_read = line_reader.read_line(&mut line)?;
-        if bytes_read == 0 {
-            if !batch_lines.is_empty() {
-                batch_number += 1;
-                process_batch(
-                    &app_handle,
-                    &session,
-                    &mut parser,
-                    &request,
-                    &normalized_description,
-                    resolved_guild_id,
-                    &file_name,
-                    &batch_lines,
-                    batch_number,
-                    total_batches,
-                    parser_assets.parser_version,
-                    &mut report_code,
-                    &mut segment_id,
-                    &mut last_master_ids,
-                    &cancel_flag,
-                    &selected_fight_keys,
-                )?;
-                batch_lines.clear();
-            }
-            break;
-        }
-
-        let trimmed_line = line.trim_end_matches(['\r', '\n']);
-        if starts_activity_boundary(trimmed_line) && !batch_lines.is_empty() {
-            batch_number += 1;
-            process_batch(
-                &app_handle,
-                &session,
-                &mut parser,
-                &request,
-                &normalized_description,
-                resolved_guild_id,
-                &file_name,
-                &batch_lines,
-                batch_number,
-                total_batches,
-                parser_assets.parser_version,
-                &mut report_code,
-                &mut segment_id,
-                &mut last_master_ids,
-                &cancel_flag,
-                &selected_fight_keys,
-            )?;
-            processed_lines += batch_lines.len() as u64;
-            batch_lines.clear();
-        }
-
-        batch_lines.push(trimmed_line.to_string());
-
-        if ends_activity_boundary(trimmed_line) || batch_lines.len() >= BATCH_SIZE {
-            batch_number += 1;
-            process_batch(
-                &app_handle,
-                &session,
-                &mut parser,
-                &request,
-                &normalized_description,
-                resolved_guild_id,
-                &file_name,
-                &batch_lines,
-                batch_number,
-                total_batches,
-                parser_assets.parser_version,
-                &mut report_code,
-                &mut segment_id,
-                &mut last_master_ids,
-                &cancel_flag,
-                &selected_fight_keys,
-            )?;
-            processed_lines += batch_lines.len() as u64;
-            batch_lines.clear();
-
-            let progress_percent = if total_lines == 0 {
-                90
-            } else {
-                let fraction = (processed_lines as f64 / total_lines as f64).clamp(0.0, 1.0);
-                14 + (fraction * 82.0) as u8
-            };
-            emit_upload_progress(
-                &app_handle,
-                "wcl-upload-progress",
-                "upload",
-                &format!("Processed {processed_lines}/{total_lines} lines"),
-                progress_percent.min(96),
-            );
-        }
+    let report_code = FileUpload {
+        file_name,
+        parser_version: parser_assets.parser_version,
+        description: normalized_description,
+        region: request.region,
+        visibility: request.visibility,
+        guild_id: request.guild_id,
+        total_lines,
+        selected_fight_keys,
+        cancel_flag: &cancel_flag,
     }
-
-    let Some(report_code) = report_code else {
-        return Err(UploadError::Message(
-            "No fights found in combat log. Nothing was uploaded.".to_string(),
-        ));
-    };
-
-    check_cancelled(&cancel_flag)?;
-    emit_upload_progress(
-        &app_handle,
-        "wcl-upload-progress",
-        "finalize",
-        "Finalizing WarcraftLogs report...",
-        98,
-    );
-    session.terminate_report(&report_code)?;
-
-    let report_url = format!("https://www.warcraftlogs.com/reports/{report_code}");
-    emit_upload_progress(
-        &app_handle,
-        "wcl-upload-progress",
-        "done",
-        "Upload complete",
-        100,
-    );
-
+    .run(
+        BufReader::new(File::open(&log_path)?),
+        &session,
+        &mut parser,
+        |step, message, percent| {
+            emit_upload_progress(&app_handle, "wcl-upload-progress", step, message, percent)
+        },
+    )?;
     Ok(StartWclUploadResponse {
-        report_url,
+        report_url: format!("https://www.warcraftlogs.com/reports/{report_code}"),
         report_code,
     })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn process_batch(
-    app_handle: &AppHandle,
-    session: &WclSession,
-    parser: &mut ParserBridge,
-    request: &StartWclUploadRequest,
-    description: &str,
-    resolved_guild_id: Option<u32>,
-    file_name: &str,
-    lines: &[String],
-    batch_number: usize,
-    total_batches: usize,
-    parser_version: u32,
-    report_code: &mut Option<String>,
-    segment_id: &mut u64,
-    last_master_ids: &mut Option<MasterIds>,
-    cancel_flag: &Arc<AtomicBool>,
-    selected_fight_keys: &HashSet<String>,
-) -> Result<(), UploadError> {
-    check_cancelled(cancel_flag)?;
-
-    parser.parse_lines(lines, request.region)?;
-    let mut fights_data = parser.collect_fights(true)?;
-    fights_data
-        .fights
-        .retain(|fight| selected_fight_keys.contains(&fight_selection_key(fight)));
-
-    if fights_data.fights.is_empty() {
-        parser.clear_fights()?;
-        emit_upload_progress(
-            app_handle,
-            "wcl-upload-progress",
-            "parse",
-            &format!("Batch {batch_number}/{total_batches}: no fights found yet"),
-            20,
-        );
-        return Ok(());
-    }
-
-    if report_code.is_none() {
-        check_cancelled(cancel_flag)?;
-        emit_upload_progress(
-            app_handle,
-            "wcl-upload-progress",
-            "report",
-            "Creating WarcraftLogs report...",
-            21,
-        );
-
-        let created_code = session.create_report(&CreateReportRequest {
-            file_name: file_name.to_string(),
-            parser_version,
-            start_time: fights_data.start_time,
-            end_time: fights_data.end_time,
-            description: description.to_string(),
-            region: request.region,
-            visibility: request.visibility,
-            guild_id: resolved_guild_id,
-        })?;
-
-        *report_code = Some(created_code.clone());
-        emit_upload_progress(
-            app_handle,
-            "wcl-upload-progress",
-            "report",
-            &format!("Created report {created_code}"),
-            22,
-        );
-    }
-
-    let code = report_code
-        .as_ref()
-        .ok_or_else(|| UploadError::Message("Report code missing during upload".to_string()))?;
-
-    check_cancelled(cancel_flag)?;
-    let segment_number = *segment_id;
-    let mut pipeline = UploadPipeline::new(
-        session,
-        parser,
-        code,
-        segment_id,
-        last_master_ids,
-        Some(cancel_flag),
-    );
-    let master_uploaded = pipeline.prepare_master_info()?;
-    let master_message = if master_uploaded {
-        format!("Uploading master table for segment {segment_number}...")
-    } else {
-        format!("Master table unchanged for segment {segment_number}")
-    };
-    emit_upload_progress(
-        app_handle,
-        "wcl-upload-progress",
-        "master",
-        &master_message,
-        23,
-    );
-
-    emit_upload_progress(
-        app_handle,
-        "wcl-upload-progress",
-        "segment",
-        &format!("Uploading segment {segment_number}..."),
-        24,
-    );
-    let (total_events, _) = pipeline.upload_segment(&fights_data, false)?;
-
-    emit_upload_progress(
-        app_handle,
-        "wcl-upload-progress",
-        "upload",
-        &format!("Batch {batch_number}/{total_batches}: uploaded {total_events} events"),
-        24,
-    );
-
-    Ok(())
 }
 
 fn flush_live_buffer(
@@ -1175,20 +934,11 @@ fn flush_live_buffer(
         33,
     );
 
-    let code = runtime
-        .report_code
-        .as_ref()
+    let segments = runtime
+        .segments
+        .as_mut()
         .ok_or_else(|| UploadError::Message("Live upload missing report code".to_string()))?;
-
-    let (total_events, _) = UploadPipeline::new(
-        session,
-        &mut runtime.parser,
-        code,
-        &mut runtime.segment_id,
-        &mut runtime.last_master_ids,
-        None,
-    )
-    .upload_segment(&fights_data, false)?;
+    let total_events = segments.send_live(session, &mut runtime.parser, &fights_data)?;
 
     runtime.total_uploaded_lines += buffered_lines.len() as u64;
     buffered_lines.clear();

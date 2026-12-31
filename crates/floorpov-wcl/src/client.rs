@@ -284,8 +284,10 @@ impl WclSession {
             parser_version,
         })
     }
+}
 
-    pub fn create_report(&self, request: &CreateReportRequest) -> Result<String, UploadError> {
+impl crate::ReportTransport for WclSession {
+    fn create_report(&self, request: &CreateReportRequest) -> Result<String, UploadError> {
         let response = self.request_with_retry("POST /desktop-client/create-report", || {
             self.client
                 .post(format!("{BASE_URL}/desktop-client/create-report"))
@@ -308,7 +310,7 @@ impl WclSession {
         Ok(payload.code)
     }
 
-    pub fn set_master_table(
+    fn set_master_table(
         &self,
         report_code: &str,
         segment_id: u64,
@@ -340,7 +342,7 @@ impl WclSession {
         Ok(())
     }
 
-    pub fn add_segment(&self, request: AddSegmentRequest) -> Result<u64, UploadError> {
+    fn add_segment(&self, request: AddSegmentRequest) -> Result<u64, UploadError> {
         let endpoint = format!(
             "{BASE_URL}/desktop-client/add-report-segment/{}",
             request.report_code
@@ -378,7 +380,7 @@ impl WclSession {
         Ok(payload.next_segment_id(request.segment_id))
     }
 
-    pub fn terminate_report(&self, report_code: &str) -> Result<(), UploadError> {
+    fn terminate_report(&self, report_code: &str) -> Result<(), UploadError> {
         self.request_with_retry("POST /desktop-client/terminate-report/{reportCode}", || {
             self.client
                 .post(format!(
