@@ -68,6 +68,8 @@ bun run commitlint -- --from <base-sha> --to <head-sha> --verbose
 
 ## Checks and merging
 
+For Pi bug fixes, features and hardware reports, see the [workflow guide](docs/agents/pi-workflows.md).
+
 Every pull request runs these checks. `main` accepts a pull request only after `frontend`, `rust`, and `commitlint` pass.
 
 | Check | Commands |
