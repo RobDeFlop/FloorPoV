@@ -38,6 +38,16 @@ function gate(args: string, paths = "", passed = 1): { code: number; output: str
   }
 }
 
+windowsTest("changes confined to src and tests run the source budget and frontend checks only", () => {
+  const result = gate("-Changed", "src/main.ts,tests/main.test.ts");
+  expect(result.output).toMatch(/bun .*source-budget\.ts/);
+  expect(result.output).toContain("bunx tsc --noEmit");
+  expect(result.output).toContain("bun test");
+  expect(result.output).not.toContain("cargo ");
+  expect(result.output).not.toContain("bun run build");
+  expect(result.code).toBe(0);
+});
+
 windowsTest("Rust changes check each owning package once and skip frontend tests", () => {
   const result = gate("-Changed", "crates/store/src/lib.rs,crates/log/src/lib.rs,crates/log/tests/run.rs");
   expect(result.output).toContain("Rust packages: log, store");
