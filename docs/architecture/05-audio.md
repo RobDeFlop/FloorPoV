@@ -12,7 +12,7 @@ of restore. It applies no offset. See the [three strict timing bounds](04-video.
 
 ## Default recorder
 
-[Audio selection](../../src-tauri/src/recording/audio_pipeline.rs) chooses WASAPI process
+[Audio selection](../../crates/floorpov-capture/src/audio_pipeline.rs) chooses WASAPI process
 loopback for a WoW PID (`wow.exe` or `wowclassic.exe`) or the default render device for
 `desktop`. Unknown modes fail. When audio is enabled, start checks client initialization
 before reserving storage. Failure does not silently switch to desktop audio. The worker
@@ -28,17 +28,21 @@ WASAPI capture → bounded queue → TCP writer → FFmpeg on loopback
                                               input 0: video
 ```
 
-[model.rs](../../src-tauri/src/recording/model.rs) defines 960 frames per chunk at
+The [capture library](../../crates/floorpov-capture/src/audio_pipeline.rs) queues 960 frames per full chunk at
 48 kHz, signed 16-bit stereo. Each full chunk represents 20 ms. FFmpeg maps one video
 stream and one AAC track at 192 kb/s. Without audio it uses `-an`.
 
 The opt-in [clocked writer](../../src-tauri/src/recording/session/windows/clocked.rs)
-keeps a separate AAC stream across window and black segments. It aligns both tracks to
+keeps a separate AAC stream across window and black segments. The capture worker sends
+the audio origin after WASAPI starts the stream. The writer aligns both tracks to
 the same stop time. Before media, `finish_attempt` disconnects the pending video origin
 and joins the preroll worker before probing a replacement writer. A failed join blocks
 that retry. The previous recorder reopens the same source, not a second simultaneous
 capture. The five-second audio wait does not extend to replacement probing. Interrupted
 sessions can leave untrimmed tracks in the workspace.
+
+Only desktop tests compile the [pulse generator](../../src-tauri/src/recording/audio_pipeline.rs).
+It supplies synthetic PCM and records the generator origin in `PULSE_CLOCK`.
 The [clocked fixture](../../src-tauri/src/recording/session/windows/tests/qualification/clocked_window.rs)
 checks decoded 48 kHz sample intervals without filling silence and compares each generated
 pulse to its expected in-recording length, including on black. This is separate from the
@@ -70,7 +74,8 @@ FFmpeg runs `aresample=async=1:min_hard_comp=0.100:first_pts=0`, then gain and l
 That filter does not establish a measured drift bound. A successful video save also does
 not prove uninterrupted audio.
 
-The tests in `audio_pipeline.rs` cover source selection and process names. To investigate
+The [audio tests](../../crates/floorpov-capture/src/audio_pipeline/tests.rs) check source selection,
+process names, PCM chunking, queue drops and writer errors without opening a device. To investigate
 drift, compare an audible and visible cue near the start and end and on both sides of
 a window transition. Record the device, duration, queue drops, write timeouts and measured
 offsets in a [trial report](../spikes/README.md). Keep this separate from [combat log

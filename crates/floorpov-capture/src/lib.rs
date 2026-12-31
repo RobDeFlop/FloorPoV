@@ -1,5 +1,7 @@
 //! Windows capture targets, FFmpeg commands and media checks. These do not establish file ownership.
 
+#[cfg(windows)]
+pub mod audio_pipeline;
 pub mod ffmpeg;
 pub mod mp4;
 pub mod packets;

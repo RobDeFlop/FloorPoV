@@ -30,7 +30,8 @@ an entry and link the replacement.
 [ADR 0001](../adr/0001-recording-workspace.md) records the owner's acceptance of T-01 through
 T-13. T-07 through T-09, T-12 and T-13 are implemented. T-06 has a standalone implementation.
 For T-10, `floorpov-capture` owns [Windows targets and adapter checks](04-video.md#resolving-a-target),
-[encoder selection, probes and segment commands](04-video.md#encoder-and-timing)
+[encoder selection, probes and segment commands](04-video.md#encoder-and-timing),
+[WASAPI capture and PCM delivery](05-audio.md)
 and [MP4 and packet checks](09-storage.md#publication-and-recovery).
 The desktop still runs the writers and [GPU diagnostics](04-video.md#on-demand-gpu-test).
 For T-11, `floorpov-storage` owns [sidecars and naming](09-storage.md#metadata-updates),

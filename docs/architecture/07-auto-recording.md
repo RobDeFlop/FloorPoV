@@ -26,7 +26,9 @@ disabled. Otherwise it applies the following rules:
 | Automatic recording, matching end | Schedule one stop after five seconds. Ignore unrelated or repeated ends. |
 
 The grace timer rechecks that recording is active, automatic and not busy. A separate
-three-second poll checks whether WoW is running. Two consecutive missing checks can stop
+three-second poll calls [is_wow_process_running](../../src-tauri/src/recording/mod.rs).
+The command uses the same [process lookup](../../crates/floorpov-capture/src/audio_pipeline.rs)
+as WoW audio capture. Two consecutive missing checks can stop
 an automatic session when no operation is underway. A positive check resets the count.
 
 ## Ordering cases to preserve or decide explicitly

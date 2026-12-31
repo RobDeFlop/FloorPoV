@@ -1,7 +1,10 @@
-use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub(super) use floorpov_capture::audio_pipeline::{
+    AudioPipelineStats, SYSTEM_AUDIO_CHANNEL_COUNT, SYSTEM_AUDIO_QUEUE_CAPACITY,
+    SYSTEM_AUDIO_SAMPLE_RATE_HZ,
+};
 #[cfg(windows)]
 pub(crate) use floorpov_capture::ffmpeg::CREATE_NO_WINDOW;
 pub(super) use floorpov_capture::ffmpeg::{
@@ -27,27 +30,13 @@ pub(crate) const FFMPEG_RESOURCE_PATH: &str = "bin/ffmpeg.exe";
 pub(crate) const FFMPEG_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const FFMPEG_MODE_SWITCH_TO_BLACK_TIMEOUT: Duration = Duration::from_secs(4);
 pub(crate) const FFMPEG_MODE_SWITCH_TO_WINDOW_TIMEOUT: Duration = Duration::from_secs(2);
-pub(crate) const SYSTEM_AUDIO_SAMPLE_RATE_HZ: usize = 48_000;
-pub(crate) const SYSTEM_AUDIO_CHANNEL_COUNT: usize = 2;
-pub(crate) const SYSTEM_AUDIO_BITS_PER_SAMPLE: usize = 16;
-pub(crate) const SYSTEM_AUDIO_CHUNK_FRAMES: usize = 960;
-pub(crate) const SYSTEM_AUDIO_EVENT_TIMEOUT: Duration = Duration::from_millis(500);
 // Bound PCM start jitter to less than one 20 ms chunk during the initial connection.
 pub(crate) const AUDIO_TCP_ACCEPT_WAIT: Duration = Duration::from_millis(5);
-pub(crate) const SYSTEM_AUDIO_QUEUE_CAPACITY: usize = 256;
 pub(crate) const WINDOW_CAPTURE_STATUS_POLL_INTERVAL: Duration = Duration::from_millis(150);
 pub(crate) const WINDOW_CAPTURE_MINIMIZED_WARNING: &str =
     "Recording black video while the window is minimized. Restore it before stopping to avoid a partial save.";
 pub(crate) const CLOCKED_MINIMIZED_WARNING: &str =
     "Recording black video while the window is minimized.";
-
-#[derive(Default)]
-pub(crate) struct AudioPipelineStats {
-    pub(crate) queued_chunks: AtomicU64,
-    pub(crate) written_chunks: AtomicU64,
-    pub(crate) dropped_chunks: AtomicU64,
-    pub(crate) write_timeouts: AtomicU64,
-}
 
 /// The combat watcher and the media writers share the first Stop, not the end of publication.
 pub(crate) type RecordingCutoff = Arc<std::sync::OnceLock<Instant>>;

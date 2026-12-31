@@ -29,7 +29,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "wasapi",
  "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
@@ -1135,6 +1134,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "tracing",
+ "wasapi",
  "windows 0.62.2",
  "windows-sys 0.61.2",
 ]

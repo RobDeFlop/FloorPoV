@@ -1,4 +1,7 @@
+#[cfg(test)]
 mod audio_pipeline;
+#[cfg(not(test))]
+use floorpov_capture::audio_pipeline;
 mod ffmpeg;
 mod model;
 mod segments;
