@@ -27,10 +27,10 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
   Invoke-Check 'TypeScript' (!$Backend) { bunx tsc --noEmit }
   Invoke-Check 'Frontend tests' (!$Backend) { bun test }
-  Invoke-Check 'Frontend build' $Full { bun run build }
   Invoke-Check 'Rust check' (!$Frontend) {
     cargo check --manifest-path src-tauri/Cargo.toml --workspace --locked
   }
+  Invoke-Check 'Frontend build' $Full { bun run build }
   Set-Location src-tauri
   Invoke-Check 'Rust formatting' (!$Frontend) { cargo fmt --check }
   Invoke-Check 'Clippy' (!$Frontend) { cargo clippy --all-targets --locked -- -D warnings }
