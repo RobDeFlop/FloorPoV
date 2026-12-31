@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use chrono::{Datelike, NaiveDateTime, Utc};
+use floorpov_combat_log::{extract_log_timestamp, extract_raw_event_type_from_line};
 
-use crate::combat_log::parse::{extract_log_timestamp, extract_raw_event_type_from_line};
 use crate::wcl_upload::types::{ParserFight, WclActivity, WclActivityGroup};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -984,6 +984,23 @@ mod tests {
         let (groups, _) = build_activity_groups(&fights, &tracker.finish(), &activity_by_fight);
 
         assert_eq!(groups[0].activities[0].status, "incomplete");
+    }
+
+    #[test]
+    fn outdoor_zone_change_does_not_replace_the_raw_key_end() {
+        let mut tracker = RawActivityTracker::default();
+        tracker
+            .observe_line("7/17/2026 18:16:18.128  CHALLENGE_MODE_START,Training Hall,2805,557,14");
+        let leave = "7/17/2026 18:16:20.000  ZONE_CHANGE,2444,City,0";
+        assert!(!super::ends_activity_boundary(leave));
+        tracker.observe_line(leave);
+        assert!(tracker.active_activity_id().is_some());
+        tracker.observe_line("7/17/2026 18:16:21.128  CHALLENGE_MODE_END,2805,1,14");
+        let activities = tracker.finish();
+        assert_eq!(activities.len(), 1);
+        assert_eq!(activities[0].status, "complete");
+        assert_eq!(activities[0].started_at, Some(1_784_312_178_128));
+        assert_eq!(activities[0].ended_at, Some(1_784_312_181_128));
     }
 
     #[test]

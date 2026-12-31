@@ -1,6 +1,6 @@
 # 13. Target architecture
 
-**Recording control and library ownership are targets. The workspace rules apply today.**
+**The workspace rules and combat log boundary apply today. Native automatic control remains a target.**
 [T-01 through T-13](12-decisions.md#target-decisions)
 record the owner's decisions. The [system map](01-system.md) describes the running app.
 The [migration plan](14-migration-plan.md) proposes how to get from one to the other.
@@ -82,10 +82,11 @@ either writer cannot restart the session. Preserve usable footage under the exis
 
 ## Workspace and ownership
 
-The [virtual workspace](../../Cargo.toml) has two members: the [desktop package](../../src-tauri/Cargo.toml)
-and [floorpov-recording](../../crates/floorpov-recording/Cargo.toml). They share one
-[lockfile](../../Cargo.lock). Neither depends on the other. The tree below shows the target
-layout. The code links are starting points for extraction, not files to move wholesale.
+The [virtual workspace](../../Cargo.toml) has three members sharing one [lockfile](../../Cargo.lock).
+The [desktop package](../../src-tauri/Cargo.toml) depends on
+[floorpov-combat-log](../../crates/floorpov-combat-log/Cargo.toml).
+[floorpov-recording](../../crates/floorpov-recording/Cargo.toml) remains standalone.
+The tree below shows the target layout.
 
 ```text
 Cargo.toml
@@ -105,7 +106,7 @@ src-tauri/
 | Target owner | Responsibility | Current code |
 | --- | --- | --- |
 | `floorpov-recording` | Recording state machine, automatic rules, deadlines, pending starts, save outcomes and short-pull decisions. No Tauri, FFmpeg or Windows dependencies. | [Standalone decisions](../../crates/floorpov-recording/src/lib.rs); running app: [policy](../../src/utils/auto-record-policy.ts), [recording context](../../src/contexts/RecordingContext.tsx) |
-| `floorpov-combat-log` | Interpret complete lines, track activity context, classify events and calculate log-time differences. No file watcher or recording commands. | [Parser](../../src-tauri/src/combat_log/parse.rs), [context](../../src-tauri/src/combat_log/metadata.rs) |
+| `floorpov-combat-log` | Interpret complete lines, track activity context, classify events and calculate log-time differences. No file watcher or recording commands. | [Parser and activity context](../../crates/floorpov-combat-log/src/lib.rs), [clock](../../crates/floorpov-combat-log/src/clock.rs) |
 | `floorpov-wcl` | Authentication state, fight selection, API requests, file uploads, live reports and final drain. | [Upload](../../src-tauri/src/wcl_upload/core.rs), [authentication](../../src-tauri/src/wcl_upload/auth_service.rs) |
 | `floorpov-capture` | Window and display capture, FFmpeg, encoder probes, WASAPI, segments and GPU diagnostics. Audio and video share a media timeline and stop cutoff. | [Video](04-video.md), [audio](05-audio.md) |
 | `floorpov-storage` | The full recording library: discovery, metadata, notes, MP4 and sidecar operations, quotas, ownership and deletion rules. | [Library](../../src-tauri/src/settings.rs), [metadata](../../src-tauri/src/recording/metadata.rs), [ownership](../../src-tauri/src/recording/storage.rs) |
@@ -132,6 +133,10 @@ WCL may read raw log event names and timestamps. The parser must not call the up
 Review how each consumer uses its dependencies: Cargo cannot limit a dependency to
 specific functions.
 
+The [combat log readers](06-combat-log.md) already use separate parser state. The desktop
+handles partial lines, rotation, media alignment and live event caps. Only the live watcher
+feeds policy. [Raw header inspection](10-warcraft-logs.md) does not advance parser state.
+
 ## Proposed interfaces
 
 These interfaces illustrate one way to implement the decisions. They do not define new IPC
@@ -147,10 +152,6 @@ commands or change the [sidecar format](09-storage.md).
 - **Reconnect.** Subscribe before requesting a snapshot. Include a revision, session identity,
   phase, origin, mode, elapsed time, pending action, watcher health and undismissed save failures.
   Ignore older updates. A reconnect must not replay Start or reset a deadline.
-- **Log and video time.** Give live, import and debug readers separate parser state. Only the
-  live watcher feeds policy. The app handles partial lines, rotation, media alignment and live
-  event caps. Raw header inspection must not advance parser state. An outdoor zone change can
-  end a key locally while remaining a raw zone change for WCL.
 - **Capture and publication.** The app passes a validated request, output reservation and
   cancellation to capture. Capture reports the media origin and usable segments. The session
   flushes markers before a rename and combines video and metadata results. Apply the

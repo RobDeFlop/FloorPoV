@@ -7,6 +7,7 @@ name = "FloorPoV"
 version = "0.2.4"
 dependencies = [
  "chrono",
+ "floorpov-combat-log",
  "keyring",
  "notify",
  "regex",
@@ -1127,6 +1128,10 @@ dependencies = [
  "miniz_oxide",
  "zlib-rs",
 ]
+
+[[package]]
+name = "floorpov-combat-log"
+version = "0.1.0"
 
 [[package]]
 name = "floorpov-recording"

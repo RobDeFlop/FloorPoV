@@ -1,5 +1,8 @@
+use floorpov_combat_log::{
+    extract_combat_trigger_event, parse_important_combat_event, ActivityContext, LogTimestamp,
+};
+
 use super::metadata::RecordingMetadataAccumulator;
-use super::parse::{extract_combat_trigger_event, parse_important_combat_event, LogTimestamp};
 use super::MAX_PERSISTED_HIGH_VOLUME_EVENTS;
 
 #[test]
@@ -985,21 +988,68 @@ fn media_session_excludes_probe_time_and_keeps_log_spacing_across_midnight() {
 }
 
 #[test]
+fn media_session_inherits_a_pre_probe_encounter_without_counting_probe_time() {
+    let mut accumulator = RecordingMetadataAccumulator::default();
+    accumulator
+        .consume_combat_log_line("2/22 20:15:00.000  ENCOUNTER_START,1,Training Boss,16", 0.0);
+    accumulator.begin_media_session(10.0, Default::default());
+    accumulator.consume_combat_log_line(
+        &build_player_death_line("2/22 20:15:12.000", "Player-1"),
+        12.0,
+    );
+    accumulator.consume_combat_log_line(
+        "2/22 20:15:14.500  ENCOUNTER_END,1,Training Boss,16,20,1",
+        12.1,
+    );
+
+    let snapshot = accumulator.snapshot();
+    assert_eq!(snapshot.encounters.len(), 1);
+    let encounter = &snapshot.encounters[0];
+    assert_eq!(encounter.name, "Training Boss");
+    assert_eq!(encounter.category, "raid");
+    assert_eq!(encounter.started_at_seconds, 0.0);
+    assert_eq!(encounter.ended_at_seconds, Some(4.5));
+    let events = snapshot.important_events;
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0].event_type, "ENCOUNTER_START");
+    assert_eq!(events[0].timestamp_seconds, 0.0);
+    assert_eq!(
+        events[0].log_timestamp.as_deref(),
+        Some("2/22 20:15:00.000")
+    );
+    assert_eq!(events[1].encounter_name.as_deref(), Some("Training Boss"));
+    assert_eq!(events[1].timestamp_seconds, 2.0);
+    assert_eq!(events[2].timestamp_seconds, 4.5);
+}
+
+#[test]
 fn stop_freezes_recorded_events_while_the_watcher_follows_the_next_pull() {
     let cutoff = crate::recording::RecordingCutoff::default();
     let mut accumulator = RecordingMetadataAccumulator::default();
     accumulator.begin_media_session(1.0, cutoff.clone());
+    accumulator.consume_combat_log_line(
+        "9/10/2026 18:22:35.000  COMBATANT_INFO,Player-1-00000001,63,[]",
+        1.5,
+    );
     let death = build_player_death_line("9/10/2026 18:22:35.112", "Player-1-00000001");
     accumulator.consume_combat_log_line(&death, 2.0);
     cutoff.set(std::time::Instant::now()).unwrap();
     let next = "2/22 20:15:11.000  CHALLENGE_MODE_START,\"Voidscar Arena\",2805,557,14";
     assert!(accumulator.consume_combat_log_line(next, 3.0).is_some());
+    accumulator.consume_combat_log_line("2/22 20:15:12.000  COMBATANT_INFO,Player-2,71,[]", 3.5);
     accumulator.consume_combat_log_line(&death, 4.0);
     let saved = accumulator.snapshot();
     assert_eq!(saved.important_events.len(), 1);
     assert_eq!(saved.key_level, None);
+    assert_eq!(saved.players.len(), 1);
+    assert_eq!(saved.players[0].guid, "Player-1-00000001");
+    assert_eq!(saved.players[0].name.as_deref(), Some("PlayerOne-Area52"));
     accumulator.begin_media_session(5.0, Default::default());
-    assert_eq!(accumulator.snapshot().key_level, Some(14));
+    let next = accumulator.snapshot();
+    assert_eq!(next.key_level, Some(14));
+    assert!(next.important_events.is_empty());
+    assert_eq!(next.players.len(), 1);
+    assert_eq!(next.players[0].guid, "Player-2");
 }
 
 #[test]
@@ -1406,7 +1456,7 @@ fn ignores_unconscious_death_events() {
 
 #[test]
 fn challenge_mode_lines_emit_start_and_end_triggers() {
-    let mut context = super::parse::DebugParseContext::default();
+    let mut context = ActivityContext::default();
     let start_event = parse_important_combat_event(
         &build_line(
             "CHALLENGE_MODE_START",
@@ -1436,7 +1486,7 @@ fn challenge_mode_lines_emit_start_and_end_triggers() {
 
 #[test]
 fn dungeon_encounters_do_not_emit_raid_auto_record_triggers() {
-    let mut context = super::parse::DebugParseContext::default();
+    let mut context = ActivityContext::default();
     parse_important_combat_event(
         &build_line(
             "CHALLENGE_MODE_START",
@@ -1519,7 +1569,7 @@ fn idle_recording_does_not_emit_abandoned_end() {
 
 #[test]
 fn new_key_start_still_emits_start_while_already_in_challenge_mode() {
-    let mut context = super::parse::DebugParseContext::default();
+    let mut context = ActivityContext::default();
     parse_important_combat_event(
         &build_line(
             "CHALLENGE_MODE_START",
@@ -1546,7 +1596,7 @@ fn new_key_start_still_emits_start_while_already_in_challenge_mode() {
 
 #[test]
 fn dungeon_floor_zone_change_does_not_emit_auto_record_triggers() {
-    let mut context = super::parse::DebugParseContext::default();
+    let mut context = ActivityContext::default();
     parse_important_combat_event(
         &build_line(
             "CHALLENGE_MODE_START",
@@ -1565,14 +1615,14 @@ fn dungeon_floor_zone_change_does_not_emit_auto_record_triggers() {
         "changing floors inside the key must not stop auto-record"
     );
     assert!(
-        context.in_challenge_mode,
+        context.in_challenge_mode(),
         "floor changes must keep the key session open"
     );
 }
 
 #[test]
 fn leaving_instance_during_key_emits_mythic_plus_end() {
-    let mut context = super::parse::DebugParseContext::default();
+    let mut context = ActivityContext::default();
     parse_important_combat_event(
         &build_line(
             "CHALLENGE_MODE_START",
@@ -1592,14 +1642,14 @@ fn leaving_instance_during_key_emits_mythic_plus_end() {
     assert_eq!(end_trigger.mode, "mythicPlus");
     assert_eq!(end_trigger.event_type, "CHALLENGE_MODE_END");
     assert!(
-        !context.in_challenge_mode,
+        !context.in_challenge_mode(),
         "leaving the instance ends the key session"
     );
 }
 
 #[test]
 fn modern_zone_change_outdoor_also_emits_mythic_plus_end() {
-    let mut context = super::parse::DebugParseContext::default();
+    let mut context = ActivityContext::default();
     parse_important_combat_event(
         &build_line(
             "CHALLENGE_MODE_START",
@@ -1621,7 +1671,7 @@ fn modern_zone_change_outdoor_also_emits_mythic_plus_end() {
 
 #[test]
 fn map_change_during_key_does_not_emit_auto_record_stop() {
-    let mut context = super::parse::DebugParseContext::default();
+    let mut context = ActivityContext::default();
     parse_important_combat_event(
         &build_line(
             "CHALLENGE_MODE_START",
@@ -1642,12 +1692,12 @@ fn map_change_during_key_does_not_emit_auto_record_stop() {
         extract_combat_trigger_event(&map_event).is_none(),
         "MAP_CHANGE field 3 is a coordinate, not instance type"
     );
-    assert!(context.in_challenge_mode);
+    assert!(context.in_challenge_mode());
 }
 
 #[test]
 fn arena_match_lines_emit_pvp_start_and_end_triggers() {
-    let mut context = super::parse::DebugParseContext::default();
+    let mut context = ActivityContext::default();
     let start_event = parse_important_combat_event(
         &build_line("ARENA_MATCH_START", &["1505", "0", "3", "\"Coliseum\""]),
         &mut context,
@@ -1671,7 +1721,7 @@ fn arena_match_lines_emit_pvp_start_and_end_triggers() {
 
 #[test]
 fn raid_encounter_lines_emit_start_and_end_triggers_outside_mythic_plus() {
-    let mut context = super::parse::DebugParseContext::default();
+    let mut context = ActivityContext::default();
     let start_event = parse_important_combat_event(
         &build_line("ENCOUNTER_START", &["3135", "\"Plexus Sentinel\"", "16"]),
         &mut context,
@@ -1698,7 +1748,7 @@ fn raid_encounter_lines_emit_start_and_end_triggers_outside_mythic_plus() {
 
 #[test]
 fn dungeon_encounter_end_does_not_emit_raid_auto_record_stop() {
-    let mut context = super::parse::DebugParseContext::default();
+    let mut context = ActivityContext::default();
     parse_important_combat_event(
         &build_line(
             "CHALLENGE_MODE_START",

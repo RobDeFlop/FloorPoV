@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
+use floorpov_combat_log::{extract_raw_event_type_from_line, log_clock_diff_seconds, LogTimestamp};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
@@ -16,7 +17,6 @@ use crate::recording::metadata::{
 };
 
 use super::metadata::{rebase_recording_metadata_from_log_clock, RecordingMetadataAccumulator};
-use super::parse::{extract_raw_event_type_from_line, log_clock_diff_seconds, LogTimestamp};
 use super::{EVENT_ENCOUNTER_END, EVENT_ENCOUNTER_START, EVENT_MANUAL_MARKER};
 
 const MATCH_SLACK_SECONDS: f64 = 90.0;
@@ -914,6 +914,105 @@ mod tests {
         format!(
             "{timestamp}  UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,Player-1111-00000001,\"{player_name}\",0x512,0x80000000,0"
         )
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn live_debug_and_import_agree_on_events_but_only_live_returns_triggers() {
+        use crate::combat_log::{debug::parse_combat_log_file, watch::consume_live_line};
+        use floorpov_combat_log::extract_raw_event_type_from_line;
+        use serde_json::json;
+        use std::sync::Mutex;
+
+        let lines = [
+            "2/22 20:15:10.000  CHALLENGE_MODE_START,Training Hall,2805,557,14",
+            "2/22 20:15:11.000  ZONE_CHANGE,2805,Upper Hall,8",
+            "2/22 20:15:12.000  ENCOUNTER_START,1,Training Boss,8",
+            "2/22 20:15:13.000  SWING_DAMAGE,Creature-1,Boss,0x800,0,Player-1,Mage,0x400,0,1500",
+            "2/22 20:15:14.000  UNIT_DIED,nil,nil,0,0,Player-1,Mage,0x400,0,0",
+            "2/22 20:15:15.000  ENCOUNTER_END,1,Training Boss,8,5,1",
+            "2/22 20:15:16.000  ZONE_CHANGE,2444,City,0",
+        ];
+        let directory = unique_temp_directory();
+        let path = write_log(&directory, "synthetic.txt", &lines.join("\n"));
+        let live = Mutex::new(super::RecordingMetadataAccumulator::default());
+        let (start, event) = consume_live_line(&live, lines[0], 0.0).unwrap();
+        assert!(event.is_none());
+        assert_eq!(
+            json!(start),
+            json!({
+                "triggerType": "start", "mode": "mythicPlus", "eventType": "CHALLENGE_MODE_START",
+                "encounterName": null, "keyLevel": 14
+            })
+        );
+
+        let debug = parse_combat_log_file(path.to_string_lossy().into_owned()).unwrap();
+        let imported = parse_combat_log_file_to_snapshot(&path).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+
+        let (trigger, event) = consume_live_line(&live, lines[1], 1.0).unwrap();
+        assert!(trigger.is_none());
+        assert!(event.is_none());
+        live.lock()
+            .unwrap()
+            .begin_media_session(2.0, Default::default());
+        let mut events = Vec::new();
+        for (index, line) in lines.iter().enumerate().skip(2) {
+            let (trigger, event) = consume_live_line(&live, line, index as f64).unwrap();
+            if index == lines.len() - 1 {
+                assert_eq!(extract_raw_event_type_from_line(line), Some("ZONE_CHANGE"));
+                assert_eq!(
+                    json!(trigger),
+                    json!({
+                        "triggerType": "end", "mode": "mythicPlus", "eventType": "CHALLENGE_MODE_END",
+                        "encounterName": null, "keyLevel": null
+                    })
+                );
+            } else {
+                assert!(trigger.is_none());
+            }
+            events.extend(event);
+        }
+        let saved = live.lock().unwrap().snapshot();
+        assert_eq!(
+            json!(saved.important_events),
+            json!(imported.important_events)
+        );
+        assert_eq!(saved.important_event_counts, debug.event_counts);
+        assert_eq!(debug.parsed_events.len(), 3);
+        assert_eq!(saved.important_events.len(), 3);
+        assert_eq!(events.len(), 3);
+        for (index, row) in debug.parsed_events.iter().enumerate() {
+            let stored = &saved.important_events[index];
+            assert_eq!(row.event_type, stored.event_type);
+            assert_eq!(row.event_type, events[index].event_type);
+            assert_eq!(row.log_timestamp, stored.log_timestamp.as_deref().unwrap());
+            assert_eq!(row.zone_name.as_deref(), Some("Training Hall"));
+            assert_eq!(row.encounter_category.as_deref(), Some("mythicPlus"));
+            assert_eq!(stored.key_level, Some(14));
+            assert_eq!(stored.timestamp_seconds, events[index].timestamp);
+        }
+        assert_eq!(debug.parsed_events[1].line_number, 5);
+        assert_eq!(
+            json!(events[1]),
+            json!({
+                "timestamp": 2.0, "eventType": "UNIT_DIED", "source": null,
+                "target": "Mage", "amount": 1500, "abilityName": null
+            })
+        );
+        assert_eq!(saved.important_events[1].amount, Some(1500));
+    }
+
+    #[test]
+    fn import_keeps_deaths_beyond_the_live_limit() {
+        let directory = unique_temp_directory();
+        let count = crate::combat_log::MAX_PERSISTED_HIGH_VOLUME_EVENTS + 1;
+        let line = player_death_line("2/22 20:15:11.000", "Mage");
+        let path = write_log(&directory, "deaths.txt", &format!("{line}\n").repeat(count));
+        let snapshot = parse_combat_log_file_to_snapshot(&path).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(snapshot.important_events.len(), count);
+        assert_eq!(snapshot.important_events_dropped_count, 0);
     }
 
     #[test]

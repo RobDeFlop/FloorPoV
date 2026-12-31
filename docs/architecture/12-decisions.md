@@ -28,7 +28,7 @@ an entry and link the replacement.
 ## Target decisions
 
 [ADR 0001](../adr/0001-recording-workspace.md) records the owner's acceptance of T-01 through
-T-13. T-07, T-12 and T-13 are implemented. T-06 has a standalone implementation;
+T-13. T-07, T-08, T-12 and T-13 are implemented. T-06 has a standalone implementation;
 the other IDs remain targets for the running app. Keep the IDs and add implementation
 evidence as changes land. See the [target architecture](13-target-architecture.md)
 for how the decisions fit together.
@@ -55,6 +55,10 @@ and the [shared check and fixture tests](14-migration-plan.md#1-workspace-and-de
 for T-13. The [root workspace](../../Cargo.toml) shares one [lockfile](../../Cargo.lock).
 The [checker](../../scripts/check-workspace.ts) runs in every [gate](../../scripts/gate.ps1)
 mode and in [CI](../../.github/workflows/ci.yml).
+
+For T-08 the desktop uses [floorpov-combat-log](../../crates/floorpov-combat-log/src/lib.rs)
+for [log interpretation](06-combat-log.md). The [reader comparison](../../src-tauri/src/combat_log/import.rs)
+checks the same synthetic log through live, debug and import paths.
 
 The [save-error revision](../adr/0001-recording-workspace.md#follow-up-keep-recording-after-save-errors)
 replaces the pause and confirmation rules in T-02 through T-05. See the

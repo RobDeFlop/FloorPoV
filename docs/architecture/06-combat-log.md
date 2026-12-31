@@ -16,10 +16,16 @@ retains incomplete input for the next read, including split UTF-8. On rotation t
 tries to drain the old file before retiring it. An active Mythic+ or PvP session can
 produce a synthetic end trigger on rotation; a raid does not get that synthetic end.
 
-[parse.rs](../../src-tauri/src/combat_log/parse.rs) recognizes activity boundaries.
-[RecordingMetadataAccumulator](../../src-tauri/src/combat_log/metadata.rs) tracks roster,
-encounter context and recent damage even when a line is not a displayed event. It can
-associate a death with the last damage to that target.
+[floorpov-combat-log](../../crates/floorpov-combat-log/src/lib.rs) interprets complete lines.
+The watcher, [import](../../src-tauri/src/combat_log/import.rs) and
+[debug reader](../../src-tauri/src/combat_log/debug.rs) each use a separate `ActivityContext`.
+A dungeon floor change keeps the key open. An outdoor zone change ends it locally but
+remains a raw zone change for [Warcraft Logs](10-warcraft-logs.md).
+
+Only the live watcher sends triggers. [Desktop adapters](../../src-tauri/src/combat_log/parse.rs)
+translate parser results to Tauri payloads. [RecordingMetadataAccumulator](../../src-tauri/src/combat_log/metadata.rs)
+tracks roster and recent damage even when a line is not a displayed event. It can associate
+a death with the last damage to that target.
 
 | Output | Consumer | Lifetime |
 | --- | --- | --- |
@@ -34,9 +40,11 @@ a stale path or a session already stopping. The session inherits the activity co
 For live capture, [`begin_media_session`](../../src-tauri/src/combat_log/metadata.rs) clears
 the activity's log-clock anchor so that encoder startup time does not count as video time.
 `record_important_event` aligns the first usable log timestamp to elapsed media time.
-Events use log-clock differences when possible and recording-relative elapsed time otherwise.
-High-volume events have a live persistence cap; structural events bypass it. A dropped count
-means the saved list may be incomplete.
+Events use [log-clock differences](../../crates/floorpov-combat-log/src/clock.rs) when possible
+and recording-relative elapsed time otherwise. High-volume events have a live persistence cap;
+structural events bypass it. A dropped count means the saved list may be incomplete.
+Once the accumulator sees the stop cutoff, it keeps parsing for the next recording without
+adding events or roster changes to the stopped recording.
 
 [RecordingContext](../../src/contexts/RecordingContext.tsx) defers watch teardown and
 folder changes until [native completion](03-recording.md), including after startup
@@ -66,6 +74,7 @@ teardown retains the watch for retry. See the [watch ordering tests](../../src/c
   backs up existing combat content when present, then merges or overwrites. Overwrite
   preserves manual markers. Import is separate from uploading a report to Warcraft Logs.
 
-See [parser and clock tests](../../src-tauri/src/combat_log/tests.rs) and the locked-log,
+See the [parser tests](../../crates/floorpov-combat-log/tests/interpretation.rs),
+[media clock and cutoff tests](../../src-tauri/src/combat_log/tests.rs) and the locked-log,
 partial-line and pre-rename tests in `watch.rs`. When investigating a missing marker,
 compare the input line, session binding, sidecar and playback projection in that order.

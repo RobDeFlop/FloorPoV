@@ -1,3 +1,4 @@
+use floorpov_combat_log::{extract_combat_trigger_event, extract_log_timestamp, LogTimestamp};
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::collections::HashSet;
 use std::fs::File;
@@ -17,7 +18,6 @@ use super::metadata::{
     persist_recording_metadata_snapshot, write_recording_metadata_snapshot,
     RecordingMetadataAccumulator,
 };
-use super::parse::{extract_combat_trigger_event, extract_log_timestamp, LogTimestamp};
 use super::tail::{
     complete_log_end_offset, complete_log_end_offset_at, open_log_tail, read_complete_log_line,
     seek_log_tail,
@@ -681,36 +681,52 @@ fn read_and_emit_new_events(
     while let Some(line) = read_complete_log_line(&mut reader, &mut buffer, &mut file_offset.bytes)
         .map_err(|error| error.to_string())?
     {
-        let elapsed_seconds = start_time.elapsed().as_secs_f64();
-        let log_timestamp_seconds = line.trim().split(',').next().and_then(|header| {
-            let ts = extract_log_timestamp(header);
-            LogTimestamp::parse(&ts).map(|t| t.to_seconds_since_midnight())
-        });
-        let (parsed_event, recording_active, recording_elapsed_seconds) = {
-            let mut accumulator = metadata_accumulator
-                .lock()
-                .map_err(|error| error.to_string())?;
-            let parsed_event = accumulator.consume_combat_log_line(line, elapsed_seconds);
-            let recording_active = accumulator.is_recording_session_active();
-            let recording_elapsed_seconds =
-                accumulator.recording_elapsed_seconds(elapsed_seconds, log_timestamp_seconds);
-            (parsed_event, recording_active, recording_elapsed_seconds)
-        };
-
-        if let Some(trigger_event) = parsed_event.as_ref().and_then(extract_combat_trigger_event) {
-            emit_combat_trigger_event(app_handle, &trigger_event);
+        let (trigger, event) = consume_live_line(
+            metadata_accumulator,
+            line,
+            start_time.elapsed().as_secs_f64(),
+        )?;
+        if let Some(trigger) = trigger {
+            emit_combat_trigger_event(app_handle, &trigger);
         }
-
-        if recording_active {
-            if let Some(event) =
-                parsed_event.and_then(|value| value.into_live_event(recording_elapsed_seconds))
-            {
-                emit_combat_event(app_handle, &event);
-            }
+        if let Some(event) = event {
+            emit_combat_event(app_handle, &event);
         }
     }
 
     Ok(())
+}
+
+pub(super) fn consume_live_line(
+    metadata_accumulator: &Mutex<RecordingMetadataAccumulator>,
+    line: &str,
+    elapsed_seconds: f64,
+) -> Result<(Option<CombatTriggerEvent>, Option<CombatEvent>), String> {
+    let log_timestamp_seconds = line.trim().split(',').next().and_then(|header| {
+        let ts = extract_log_timestamp(header);
+        LogTimestamp::parse(&ts).map(|t| t.to_seconds_since_midnight())
+    });
+    let (parsed_event, recording_active, recording_elapsed_seconds) = {
+        let mut accumulator = metadata_accumulator
+            .lock()
+            .map_err(|error| error.to_string())?;
+        let parsed_event = accumulator.consume_combat_log_line(line, elapsed_seconds);
+        let recording_active = accumulator.is_recording_session_active();
+        let recording_elapsed_seconds =
+            accumulator.recording_elapsed_seconds(elapsed_seconds, log_timestamp_seconds);
+        (parsed_event, recording_active, recording_elapsed_seconds)
+    };
+
+    let trigger = parsed_event
+        .as_ref()
+        .and_then(extract_combat_trigger_event)
+        .map(Into::into);
+    let event = if recording_active {
+        parsed_event.and_then(|event| CombatEvent::from_parsed(event, recording_elapsed_seconds))
+    } else {
+        None
+    };
+    Ok((trigger, event))
 }
 
 #[cfg(test)]

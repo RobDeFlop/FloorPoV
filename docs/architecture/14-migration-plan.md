@@ -1,6 +1,7 @@
 # 14. Migration plan
 
-**Steps 1 and 2 are implemented. Steps 3–6 remain proposals.**
+**Steps 1 and 2 and the log interpretation part of step 3 are implemented.**
+The upload extraction and steps 4–6 remain proposals.
 The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
 does not authorize the remaining migration. React still runs the automatic policy.
 
@@ -11,8 +12,9 @@ user's library.
 
 ## 1. Workspace and dependency check
 
-The [virtual workspace](../../Cargo.toml) contains the [desktop package](../../src-tauri/Cargo.toml)
-and [recording library](../../crates/floorpov-recording/Cargo.toml). Cargo uses one
+The [virtual workspace](../../Cargo.toml) contains the [desktop package](../../src-tauri/Cargo.toml),
+[recording library](../../crates/floorpov-recording/Cargo.toml) and
+[combat log library](../../crates/floorpov-combat-log/Cargo.toml). Cargo uses one
 [root lockfile](../../Cargo.lock) and `target/` directory. Add each library with its first behavior.
 
 The [checker and allowlist](../../scripts/check-workspace.ts) enforce the
@@ -58,15 +60,18 @@ Run `cargo test --locked -p floorpov-recording` without Tauri, FFmpeg or WoW. Ve
 
 ## 3. Log interpretation and uploads
 
-Extract `floorpov-combat-log` behind the existing readers. Keep file discovery, split UTF-8
-lines and rotation I/O outside it. Give the app a way to inspect activity context without
-mutating parser fields. Compare raw headers, triggers, debug rows and saved events on the same
-input. A dungeon floor change must not end a key. Import and debug must never trigger capture.
+[floorpov-combat-log](../../crates/floorpov-combat-log/src/lib.rs) interprets complete lines and
+exposes read-only activity details. The [desktop](06-combat-log.md) handles file discovery,
+split UTF-8 lines, rotation I/O and media alignment. Run `cargo test --locked -p floorpov-combat-log`
+for the [parser tests](../../crates/floorpov-combat-log/tests/interpretation.rs) and
+`cargo tree --locked -p floorpov-combat-log` to verify it has no dependencies.
 
-Check the [clock and cutoff tests](../../src-tauri/src/combat_log/tests.rs). The live midnight
-case expects 2.0 s and 4.5 s. Add a case where an encounter starts before probing: inherit its
-context without adding probe time. Keep [live event limits and import behavior](06-combat-log.md)
-separate. Verify that B cannot add events to A after A's cutoff.
+The [reader comparison](../../src-tauri/src/combat_log/import.rs) checks raw headers, live
+triggers, debug rows and saved events on the same input. A floor change keeps the key open.
+Only the watcher sends triggers. Import retains deaths beyond the live limit.
+The [clock and cutoff tests](../../src-tauri/src/combat_log/tests.rs) check 2.0 s and 4.5 s
+across midnight, an inherited encounter without probe time and no changes to A's events
+or roster when B starts after A's cutoff.
 
 Move `floorpov-wcl` in a separate change. Keep [resource lookup](../../src-tauri/src/wcl_upload/filesystem.rs)
 and Tauri event delivery in the app. Preserve the [restricted Node process](10-warcraft-logs.md).

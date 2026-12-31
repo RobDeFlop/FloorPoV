@@ -24,6 +24,11 @@ executes parser and game-data JavaScript fetched by `fetch_parser_assets` from r
 sources. A scan needs these assets even with a local input file. Check asset retrieval
 and runtime startup before attributing a failure to the log format.
 
+[Activity selection](../../src-tauri/src/wcl_upload/selection.rs) reads raw event names and
+log timestamps from [floorpov-combat-log](../../crates/floorpov-combat-log/src/lib.rs).
+It does not advance the local watcher's activity context or use its synthetic end triggers.
+See `outdoor_zone_change_does_not_replace_the_raw_key_end` in `selection.rs`.
+
 ## File upload versus live report
 
 - **File:** [core.rs](../../src-tauri/src/wcl_upload/core.rs) scans activities and saves
