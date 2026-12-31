@@ -12,6 +12,10 @@ const root = realpathSync(resolve(import.meta.dir, ".."));
 const limits: Record<string, Budget> = allowances;
 const source = /^(?:(?:src|src-tauri|scripts|crates|tests|\.github)\/.*|[^/]+)\.(?:[cm]?[jt]sx?|css|rs|ps1|py|sh|wgsl|hlsl)$/i;
 
+function covered(name: string): boolean {
+  return source.test(name) && !/^(src-tauri\/(gen|target))\//.test(name);
+}
+
 export function inspect(text: string): Budget & { conflicts: boolean } {
   const rows = text.replace(/\r?\n$/, "").split(/\r?\n/);
   const wide = rows.filter(row => row.length > 150 && !/^\s*\/\/[!/]\s*\|/.test(row));
@@ -31,10 +35,35 @@ export function violations(text: string, budget: Budget = { extraRows: 0, wideRo
   return errors;
 }
 
+export function checkAllowances(previous: Record<string, Budget>, current: Record<string, Budget>): void {
+  for (const [path, budget] of Object.entries(current)) {
+    const before = previous[path];
+    if (!before || !budget || ![budget.extraRows, budget.wideRows].every(value => Number.isSafeInteger(value) && value >= 0)
+      || budget.extraRows > before.extraRows || budget.wideRows > before.wideRows) {
+      throw new Error("New, invalid or increased source allowance: " + path);
+    }
+  }
+}
+
+function checkBase(commit: string): void {
+  if (!/^[a-f0-9]{40}$/i.test(commit)) throw new Error("Expected a base commit SHA");
+  const file = "scripts/source-budget.json";
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  // The PR introducing the baseline has no prior file to compare.
+  if (git("ls-tree", "--name-only", commit, "--", file).trim()) {
+    checkAllowances(JSON.parse(git("show", commit + ":" + file)), limits);
+  }
+}
+
 async function main(args: string[]): Promise<void> {
   const single = args[0] === "--file" && args.length === 2;
   const tighten = args.length === 1 && args[0] === "--tighten";
-  if (args.length && !single && !tighten) throw new Error("Expected --file <path>, --tighten or no arguments");
+  const edited = args[0] === "--edited" && args.length === 2;
+  if (args[0] === "--base" && args.length === 2) checkBase(args[1]);
+  else if (args.length && !single && !edited && !tighten) throw new Error("Invalid source budget arguments");
+
+  const selected = single || edited ? resolve(root, args[1]) : undefined;
+  if (edited && selected && !covered(relative(root, selected).replaceAll("\\", "/"))) return;
 
   const paths = execFileSync("git", [
     "ls-files", "-z", "--cached", "--others", "--exclude-standard",
@@ -42,9 +71,9 @@ async function main(args: string[]): Promise<void> {
   const next: Record<string, Budget> = {};
   let count = 0;
   for (const name of paths) {
-    if (!source.test(name) || /^(src-tauri\/gen|src-tauri\/target)\//.test(name)) continue;
+    if (!covered(name)) continue;
     const file = resolve(root, name);
-    if (single && file !== resolve(root, args[1])) continue;
+    if (selected && file !== selected) continue;
     if (!existsSync(file)) continue; // tracked deletion
     const location = relative(root, realpathSync(file)).replaceAll("\\", "/");
     if (location !== name) throw new Error("Check source links manually: " + name);
@@ -60,7 +89,7 @@ async function main(args: string[]): Promise<void> {
       if (extraRows || wideRows) next[name] = { extraRows, wideRows };
     }
   }
-  if (!single && !count) throw new Error("No source files found");
+  if (!count) throw new Error(selected ? "No source file checked: " + args[1] : "No source files found");
   if (tighten && !process.exitCode) {
     await Bun.write(resolve(root, "scripts/source-budget.json"), JSON.stringify(next, null, 2) + "\n");
   }

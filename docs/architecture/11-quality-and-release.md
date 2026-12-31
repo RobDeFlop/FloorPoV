@@ -26,7 +26,11 @@ have a 600-line budget. Lines exceeding 150 characters count separately, excludi
 Rust documentation table rows. Existing [allowances](../../scripts/source-budget.json)
 record excess lines and wide lines per path. Use `bun scripts/source-budget.ts --tighten`
 after reducing existing exceptions. Do not increase allowances to pass a check.
-[Tests](../../scripts/source-budget.test.ts) cover both boundaries and merge markers.
+CI compares the allowances with the base commit once the baseline exists. It rejects
+new entries and increases to either count. Use `--file <path>` for one source file.
+Missing or uncovered paths fail. For editor integrations, `--edited <path>` skips
+uncovered paths. [Tests](../../scripts/source-budget.test.ts) cover the limits,
+baseline changes, single-file checks and merge markers.
 
 A browser preview cannot establish that Windows capture or native commands work. For a
 change to recording, exercise start, target loss and recovery, stop and playback of the
