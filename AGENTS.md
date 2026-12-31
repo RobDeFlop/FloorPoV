@@ -35,12 +35,16 @@ without a branch, commit or PR. Save research notes in the ignored `research/` d
 2. Split large tasks into independently testable changes. State the split, then complete
    each change in turn. Run the relevant checks, inspect the staged diff and commit each
    finished change without waiting for a prompt. Keep tests and docs with the behavior.
-3. Push each verified commit to the task branch on `origin`. Never force-push or push to
-   `main`. Reuse the branch's PR or open one against `main`. If more changes are planned,
-   open a draft and mark it ready after the last change passes CI. Follow the
+3. Push a small fix when verified and open or update its PR. For longer tasks, push the
+   first verified change early. Reuse the branch's PR or open a draft. Keep later commits separate locally; push
+   them together when CI should check an integration point (such as a crate boundary),
+   at handoff, or when the task is complete. Before pushing, make sure the relevant
+   local checks cover the combined branch tip. Push to the task branch on `origin`
+   without waiting for approval. Never force-push or push to `main`. Target `main` and
+   mark a draft ready after the final change passes CI. Follow the
    [PR guidelines](CONTRIBUTING.md#branches-and-pull-requests).
 4. Watch the PR checks for the latest commit. Fix failures caused by the task, rerun the
-   relevant checks and push a follow-up commit. Report blocked checks or unrelated failures
+   relevant checks and push the verified fix promptly. Report blocked checks or unrelated failures
    instead of bypassing them. Report the PR link, commits and final check results.
 
 Squash-merge only with explicit user approval. A merge does not authorize a release.

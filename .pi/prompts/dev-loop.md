@@ -109,8 +109,8 @@ same limit.
 7. **Close.** Require reviewer approval and any applicable visual verification. Rerun the selected
    gate and targeted checks yourself. Report PASS, FAIL and SKIP separately.
    If a check fails, return to implementation and review.
-   Commit and push the verified change, then open or update the PR and monitor CI as
-   specified in `AGENTS.md`. Route CI fixes through the same review process. Report
+   Commit the verified change locally. Follow `AGENTS.md` for when to push, how to check
+   the combined branch tip, and how to manage the PR and monitor CI. Route CI fixes through the same review process. Report
    changed files, checks, review rounds and verdict, visual evidence or skipped stages,
    deferred minors, unverified criteria, out-of-scope observations and PR status.
    Include the actual gate summary and CI results. Clean up only disposable worktrees,
