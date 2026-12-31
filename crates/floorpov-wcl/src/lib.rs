@@ -1,7 +1,20 @@
-//! Match Warcraft Logs parser fights to selectable activities in a combat log.
+//! Warcraft Logs activity selection, HTTP requests and upload payloads.
 
+mod client;
+mod error;
+mod payload;
 mod selection;
 
+pub use client::{
+    resolve_client_version, AddSegmentRequest, CreateReportRequest, ParserAssets, WclGuild,
+    WclSession,
+};
+pub use error::UploadError;
+pub use payload::{
+    build_fights_payload, build_master_table_payload, is_encounter_fight_candidate,
+    normalize_report_description, parse_start_date_from_filename, CollectFightsResponse,
+    CollectMasterInfoResponse,
+};
 pub use selection::{
     ends_activity_boundary, fight_selection_key, starts_activity_boundary, ActivityScan,
 };

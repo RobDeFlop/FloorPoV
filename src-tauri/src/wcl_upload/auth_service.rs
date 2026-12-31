@@ -2,14 +2,13 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use floorpov_wcl::{resolve_client_version, UploadError, WclSession};
 use tauri::AppHandle;
 
 use crate::wcl_upload::auth::{
     clear_saved_login, has_any_saved_login_credentials, read_saved_login_email,
     resolve_login_credentials, resolve_saved_login_for_email, save_login_credentials,
 };
-use crate::wcl_upload::core::WclSession;
-use crate::wcl_upload::error::UploadError;
 use crate::wcl_upload::types::{
     ResolvedLoginCredentials, WclAuthState, WclAuthStatus, WclLoginRequest,
 };
@@ -215,7 +214,7 @@ impl WclAuthService {
     fn authenticate(
         resolved: &ResolvedLoginCredentials,
     ) -> Result<AuthenticatedWclSession, UploadError> {
-        let session = WclSession::new(crate::wcl_upload::core::resolve_client_version())?;
+        let session = WclSession::new(resolve_client_version())?;
         let user_name = session.login(&resolved.email, &resolved.password)?;
         Ok(AuthenticatedWclSession {
             session,

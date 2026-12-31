@@ -1,15 +1,13 @@
 use std::sync::atomic::AtomicBool;
 
-use crate::wcl_upload::core::WclSession;
-use crate::wcl_upload::error::UploadError;
+use floorpov_wcl::{
+    build_fights_payload, build_master_table_payload, AddSegmentRequest, CollectFightsResponse,
+    CollectMasterInfoResponse, UploadError, WclSession,
+};
+
 use crate::wcl_upload::parser::ParserBridge;
-use crate::wcl_upload::payload::{
-    build_fights_string, build_master_table_string, make_zip_payload,
-};
 use crate::wcl_upload::state::check_cancelled;
-use crate::wcl_upload::types::{
-    AddSegmentRequest, CollectFightsResponse, CollectMasterInfoResponse, MasterIds,
-};
+use crate::wcl_upload::types::MasterIds;
 
 /// Uploads parser results while keeping report and master-table state together.
 pub(crate) struct UploadPipeline<'a> {
@@ -83,16 +81,13 @@ impl<'a> UploadPipeline<'a> {
         let master_uploaded = Some(current_master_ids) != *self.last_master_ids;
         if master_uploaded {
             self.check_cancelled()?;
-            let master_payload = build_master_table_string(
+            let master_payload = build_master_table_payload(
                 &master_info,
                 fights_data.log_version,
                 fights_data.game_version,
-            );
-            self.session.set_master_table(
-                self.report_code,
-                *self.segment_id,
-                make_zip_payload(&master_payload)?,
             )?;
+            self.session
+                .set_master_table(self.report_code, *self.segment_id, master_payload)?;
             *self.last_master_ids = Some(current_master_ids);
         }
 
@@ -102,7 +97,6 @@ impl<'a> UploadPipeline<'a> {
             .iter()
             .map(|fight| fight.event_count)
             .sum();
-        let fights_payload = build_fights_string(fights_data);
         *self.segment_id = self.session.add_segment(AddSegmentRequest {
             report_code: self.report_code.to_string(),
             segment_id: *self.segment_id,
@@ -110,7 +104,7 @@ impl<'a> UploadPipeline<'a> {
             end_time: fights_data.end_time,
             mythic: fights_data.mythic,
             is_live_log,
-            zip_bytes: make_zip_payload(&fights_payload)?,
+            zip_bytes: build_fights_payload(fights_data)?,
         })?;
 
         self.parser.clear_fights()?;

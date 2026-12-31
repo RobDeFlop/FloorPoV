@@ -60,10 +60,11 @@ For T-08 the desktop uses [floorpov-combat-log](../../crates/floorpov-combat-log
 for [log interpretation](06-combat-log.md). The [reader comparison](../../src-tauri/src/combat_log/import.rs)
 checks the same synthetic log through live, debug and import paths.
 
-For T-09 [floorpov-wcl](../../crates/floorpov-wcl/src/selection.rs) groups activities and
-matches parser fights to selections. [Authentication](../../src-tauri/src/wcl_upload/auth_service.rs),
-[API requests, uploads and live reports](../../src-tauri/src/wcl_upload/core.rs) remain in the
-desktop. The [parser and live stop rules](10-warcraft-logs.md) in D-04 and D-05 still apply.
+For T-09 `floorpov-wcl` handles [activity selection](../../crates/floorpov-wcl/src/selection.rs),
+[API requests](../../crates/floorpov-wcl/src/client.rs) and [upload payloads](../../crates/floorpov-wcl/src/payload.rs).
+The desktop still manages [authentication state](../../src-tauri/src/wcl_upload/auth_service.rs)
+and [file and live uploads](../../src-tauri/src/wcl_upload/core.rs). The
+[parser and live stop rules](10-warcraft-logs.md) in D-04 and D-05 still apply.
 
 The [save-error revision](../adr/0001-recording-workspace.md#follow-up-keep-recording-after-save-errors)
 replaces the pause and confirmation rules in T-02 through T-05. See the

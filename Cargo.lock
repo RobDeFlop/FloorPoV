@@ -11,8 +11,6 @@ dependencies = [
  "floorpov-wcl",
  "keyring",
  "notify",
- "regex",
- "reqwest",
  "serde",
  "serde_json",
  "sha2",
@@ -32,7 +30,6 @@ dependencies = [
  "wasapi",
  "windows 0.62.2",
  "windows-sys 0.61.2",
- "zip 8.6.0",
 ]
 
 [[package]]
@@ -1144,8 +1141,11 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "floorpov-combat-log",
+ "regex",
+ "reqwest",
  "serde",
  "serde_json",
+ "zip 8.6.0",
 ]
 
 [[package]]

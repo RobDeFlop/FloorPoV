@@ -15,6 +15,11 @@ the session. Forget also clears saved credentials. Generation checks prevent sta
 restores from overwriting newer login decisions. Check the stale-login tests here when
 changing the order of UI actions.
 
+The desktop owns the session lifetime. [WclSession](../../crates/floorpov-wcl/src/client.rs)
+in `floorpov-wcl` manages cookies and sends login, guild, parser and report requests.
+[UploadError](../../crates/floorpov-wcl/src/error.rs) identifies HTTP 401 and 403 as
+authentication failures. The desktop decides when to invalidate or restore a session.
+
 The [parser launcher](../../src-tauri/src/wcl_upload/parser.rs) starts a separate Node
 process with permission restrictions. [Runtime lookup](../../src-tauri/src/wcl_upload/filesystem.rs)
 checks bundled and local executable paths, not a user's PATH. It requires Node 24.2.0
@@ -39,6 +44,12 @@ activity IDs to fight keys. Dungeon bosses stay in their run. Raid repulls share
 but have separate IDs. Upload uses the same `fight_selection_key` on newly parsed fights.
 
 ## File upload versus live report
+
+The desktop [upload pipeline](../../src-tauri/src/wcl_upload/upload_pipeline.rs) tracks
+segment numbers and sends the master table when its IDs change. The library
+[encodes each payload](../../crates/floorpov-wcl/src/payload.rs) as a ZIP containing
+`log.txt`. The client uses the server's `nextSegmentId` or increments the submitted ID
+if the response omits it. See `segment_number_uses_server_value_or_advances_once`.
 
 - **File:** [core.rs](../../src-tauri/src/wcl_upload/core.rs) scans activities and saves
   a scan ID and fight mapping. Upload validates the selected IDs and the file's canonical

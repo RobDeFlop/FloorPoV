@@ -4,13 +4,13 @@ use std::process::{Command, Stdio};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
+use floorpov_wcl::UploadError;
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Manager};
 
 use crate::wcl_upload::constants::{
     CREATE_NO_WINDOW, NODE_RESOURCE_PATH_WINDOWS_X64, PARSER_HARNESS_RESOURCE_PATH,
 };
-use crate::wcl_upload::error::UploadError;
 
 pub(crate) fn resolve_parser_harness_path(app_handle: &AppHandle) -> Result<PathBuf, UploadError> {
     let mut candidates: Vec<PathBuf> = Vec::new();

@@ -1,22 +1,15 @@
 use floorpov_wcl::{
-    ends_activity_boundary, fight_selection_key, starts_activity_boundary, ActivityScan,
-    ParserFight,
+    ends_activity_boundary, fight_selection_key, is_encounter_fight_candidate,
+    normalize_report_description, parse_start_date_from_filename, starts_activity_boundary,
+    ActivityScan, CreateReportRequest, ParserFight, UploadError, WclSession,
 };
-use regex::Regex;
-use reqwest::blocking::{
-    multipart::{Form, Part},
-    Client, RequestBuilder, Response,
-};
-use serde::Deserialize;
-use serde_json::json;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Take};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 use tokio::sync::watch;
@@ -26,11 +19,8 @@ use crate::combat_log::{
     build_combat_log_directory_path, find_latest_combat_log_excluding, find_latest_combat_log_path,
 };
 use crate::wcl_upload::constants::{
-    BASE_URL, BATCH_SIZE, CHROME_VERSION_FALLBACK, CLIENT_VERSION_FALLBACK,
-    ELECTRON_VERSION_FALLBACK, LIVE_FLUSH_INTERVAL_MS, LIVE_MAX_READ_LINES_PER_POLL,
-    LIVE_POLL_INTERVAL_MS, MAX_RETRIES, PARSER_VERSION_FALLBACK, RETRY_BASE_DELAY_MS,
+    BATCH_SIZE, LIVE_FLUSH_INTERVAL_MS, LIVE_MAX_READ_LINES_PER_POLL, LIVE_POLL_INTERVAL_MS,
 };
-use crate::wcl_upload::error::UploadError;
 use crate::wcl_upload::events::{
     emit_live_report_created, emit_live_upload_complete, emit_log_scan_progress,
     emit_upload_complete, emit_upload_error, emit_upload_progress,
@@ -39,20 +29,15 @@ use crate::wcl_upload::filesystem::{
     check_node_runtime, resolve_node_binary_path, resolve_parser_harness_path,
 };
 use crate::wcl_upload::parser::ParserBridge;
-use crate::wcl_upload::payload::{
-    is_encounter_fight_candidate, normalize_report_description, parse_start_date_from_filename,
-};
 use crate::wcl_upload::state::{
     begin_scan_session, begin_upload_session, check_cancelled, clear_scan, end_scan_session,
     end_upload_session, get_scan, set_live_report_info, PendingLiveUpload, ACTIVE_LIVE_UPLOAD,
     ACTIVE_UPLOAD,
 };
 use crate::wcl_upload::types::{
-    AddSegmentResponse, CreateReportRequest, CreateReportResponse, FetchWclGuildsResponse,
-    LiveUploadRuntime, LoginResponse, MasterIds, ParserAssets, SidebarGuildsResponse,
-    StartWclLiveUploadRequest, StartWclLiveUploadResponse, StartWclUploadRequest,
-    StartWclUploadResponse, UploadSessionParams, WclGuild, WclLiveUploadState, WclLogScanResponse,
-    WclScanSession,
+    FetchWclGuildsResponse, LiveUploadRuntime, MasterIds, StartWclLiveUploadRequest,
+    StartWclLiveUploadResponse, StartWclUploadRequest, StartWclUploadResponse, UploadSessionParams,
+    WclLiveUploadState, WclLogScanResponse, WclScanSession,
 };
 use crate::wcl_upload::upload_pipeline::UploadPipeline;
 use crate::wcl_upload::validation::validate_request;
@@ -293,318 +278,6 @@ fn validate_scan_fingerprint(scan: &WclScanSession, requested_path: &str) -> Res
         );
     }
     Ok(())
-}
-
-#[derive(Clone)]
-pub(crate) struct WclSession {
-    client: Client,
-    client_version: String,
-    user_agent: String,
-}
-
-impl WclSession {
-    pub(crate) fn new(client_version: String) -> Result<Self, UploadError> {
-        let client = Client::builder()
-            .cookie_store(true)
-            .timeout(Duration::from_secs(60))
-            .build()?;
-
-        let chrome_version = std::env::var("WCL_CHROME_VERSION")
-            .unwrap_or_else(|_| CHROME_VERSION_FALLBACK.to_string());
-        let electron_version = std::env::var("WCL_ELECTRON_VERSION")
-            .unwrap_or_else(|_| ELECTRON_VERSION_FALLBACK.to_string());
-        let user_agent = format!(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ArchonApp/{} Chrome/{} Electron/{} Safari/537.36",
-            client_version, chrome_version, electron_version,
-        );
-
-        Ok(Self {
-            client,
-            client_version,
-            user_agent,
-        })
-    }
-
-    fn request_with_retry<F>(
-        &self,
-        request_label: &str,
-        mut make_request: F,
-    ) -> Result<Response, UploadError>
-    where
-        F: FnMut() -> RequestBuilder,
-    {
-        for attempt in 0..=MAX_RETRIES {
-            let response = make_request().send();
-
-            match response {
-                Ok(response) => {
-                    let status = response.status();
-                    if status.is_success() {
-                        return Ok(response);
-                    }
-
-                    if (status.as_u16() == 429 || status.is_server_error()) && attempt < MAX_RETRIES
-                    {
-                        sleep_with_backoff(attempt);
-                        continue;
-                    }
-
-                    return Err(UploadError::HttpStatus {
-                        request_label: request_label.to_string(),
-                        status: status.as_u16(),
-                    });
-                }
-                Err(error) => {
-                    if attempt < MAX_RETRIES {
-                        sleep_with_backoff(attempt);
-                        continue;
-                    }
-                    return Err(UploadError::Http(error));
-                }
-            }
-        }
-
-        Err(UploadError::Message(
-            "WarcraftLogs request failed after retries".to_string(),
-        ))
-    }
-
-    pub(crate) fn login(&self, email: &str, password: &str) -> Result<Option<String>, UploadError> {
-        let response = self.request_with_retry("POST /desktop-client/log-in", || {
-            self.client
-                .post(format!("{BASE_URL}/desktop-client/log-in"))
-                .header("User-Agent", &self.user_agent)
-                .json(&json!({
-                    "email": email,
-                    "password": password,
-                    "version": self.client_version,
-                }))
-        })?;
-
-        let parsed = response.json::<LoginResponse>()?;
-        Ok(parsed.user.map(|user| user.user_name))
-    }
-
-    pub(crate) fn fetch_sidebar_guilds(&self) -> Result<Vec<WclGuild>, UploadError> {
-        let response = self.request_with_retry("GET /user-sidebar/v2/", || {
-            self.client
-                .get(format!("{BASE_URL}/user-sidebar/v2/"))
-                .header("User-Agent", &self.user_agent)
-        })?;
-
-        let payload = response.json::<SidebarGuildsResponse>()?;
-        let sections = payload
-            .guilds
-            .and_then(|guilds| guilds.guilds_panel)
-            .map(|panel| panel.sections)
-            .unwrap_or_default();
-
-        let mut unique_ids = BTreeSet::new();
-        let mut guilds = Vec::<WclGuild>::new();
-
-        for section in sections {
-            let Some(header) = section.header else {
-                continue;
-            };
-            let Some(id_string) = header.id else {
-                continue;
-            };
-            let Ok(id) = id_string.parse::<u32>() else {
-                continue;
-            };
-            if !unique_ids.insert(id) {
-                continue;
-            }
-
-            let name = header
-                .title
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| format!("Guild {id}"));
-            guilds.push(WclGuild { id, name });
-        }
-
-        Ok(guilds)
-    }
-
-    pub(crate) fn fetch_parser_assets(&self) -> Result<ParserAssets, UploadError> {
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_millis())
-            .unwrap_or(0);
-        let parser_url = format!(
-            "{BASE_URL}/desktop-client/parser?id=1&ts={timestamp}&gameContentDetectionEnabled=false&metersEnabled=false&liveFightDataEnabled=false"
-        );
-
-        let parser_page = self
-            .request_with_retry("GET /desktop-client/parser", || {
-                self.client
-                    .get(&parser_url)
-                    .header("User-Agent", &self.user_agent)
-            })?
-            .text()?;
-
-        let parser_asset_regex =
-            Regex::new(r#"src=\"(https://assets\.rpglogs\.com/js/parser-warcraft[^\"]+)\""#)
-                .map_err(|error| {
-                    UploadError::Message(format!("Invalid parser URL regex: {error}"))
-                })?;
-        let parser_asset_url = parser_asset_regex
-            .captures(&parser_page)
-            .and_then(|captures| captures.get(1))
-            .map(|match_value| match_value.as_str().to_string())
-            .ok_or_else(|| {
-                UploadError::Message(
-                    "Could not find parser-warcraft asset URL in parser page".to_string(),
-                )
-            })?;
-
-        let parser_version_regex =
-            Regex::new(r"const parserVersion\s*=\s*(\d+)").map_err(|error| {
-                UploadError::Message(format!("Invalid parser version regex: {error}"))
-            })?;
-        let parser_version = parser_version_regex
-            .captures(&parser_page)
-            .and_then(|captures| captures.get(1))
-            .and_then(|match_value| match_value.as_str().parse::<u32>().ok())
-            .unwrap_or(PARSER_VERSION_FALLBACK);
-
-        let gamedata_regex =
-            Regex::new(r"<script[^>]*>([\s\S]*?window\.gameContentTypes[\s\S]*?)</script>")
-                .map_err(|error| {
-                    UploadError::Message(format!("Invalid gamedata regex: {error}"))
-                })?;
-        let gamedata_code = gamedata_regex
-            .captures(&parser_page)
-            .and_then(|captures| captures.get(1))
-            .map(|match_value| match_value.as_str().trim().to_string())
-            .unwrap_or_default();
-
-        let parser_code = self
-            .request_with_retry("GET parser-warcraft asset", || {
-                self.client
-                    .get(&parser_asset_url)
-                    .header("User-Agent", &self.user_agent)
-            })?
-            .text()?;
-
-        Ok(ParserAssets {
-            gamedata_code,
-            parser_code,
-            parser_version,
-        })
-    }
-
-    pub(crate) fn create_report(
-        &self,
-        request: &CreateReportRequest,
-    ) -> Result<String, UploadError> {
-        let response = self.request_with_retry("POST /desktop-client/create-report", || {
-            self.client
-                .post(format!("{BASE_URL}/desktop-client/create-report"))
-                .header("User-Agent", &self.user_agent)
-                .json(&json!({
-                    "clientVersion": self.client_version,
-                    "parserVersion": request.parser_version,
-                    "startTime": request.start_time,
-                    "endTime": request.end_time,
-                    "guildId": request.guild_id,
-                    "fileName": request.file_name,
-                    "serverOrRegion": request.region,
-                    "visibility": request.visibility,
-                    "reportTagId": serde_json::Value::Null,
-                    "description": request.description,
-                }))
-        })?;
-
-        let payload = response.json::<CreateReportResponse>()?;
-        Ok(payload.code)
-    }
-
-    pub(crate) fn set_master_table(
-        &self,
-        report_code: &str,
-        segment_id: u64,
-        zip_bytes: Vec<u8>,
-    ) -> Result<(), UploadError> {
-        let endpoint = format!("{BASE_URL}/desktop-client/set-report-master-table/{report_code}");
-
-        self.request_with_retry(
-            "POST /desktop-client/set-report-master-table/{reportCode}",
-            || {
-                self.client
-                    .post(&endpoint)
-                    .header("User-Agent", &self.user_agent)
-                    .multipart(
-                        Form::new()
-                            .text("segmentId", segment_id.to_string())
-                            .text("isRealTime", "false")
-                            .part(
-                                "logfile",
-                                Part::bytes(zip_bytes.clone())
-                                    .file_name("blob")
-                                    .mime_str("application/zip")
-                                    .expect("application/zip is a valid MIME type"),
-                            ),
-                    )
-            },
-        )?;
-
-        Ok(())
-    }
-
-    pub(crate) fn add_segment(
-        &self,
-        request: crate::wcl_upload::types::AddSegmentRequest,
-    ) -> Result<u64, UploadError> {
-        let endpoint = format!(
-            "{BASE_URL}/desktop-client/add-report-segment/{}",
-            request.report_code
-        );
-        let parameters = json!({
-            "startTime": request.start_time,
-            "endTime": request.end_time,
-            "mythic": request.mythic,
-            "isLiveLog": request.is_live_log,
-            "isRealTime": false,
-            "inProgressEventCount": 0,
-            "segmentId": request.segment_id,
-        })
-        .to_string();
-
-        let response = self.request_with_retry(
-            "POST /desktop-client/add-report-segment/{reportCode}",
-            || {
-                self.client
-                    .post(&endpoint)
-                    .header("User-Agent", &self.user_agent)
-                    .multipart(
-                        Form::new().text("parameters", parameters.clone()).part(
-                            "logfile",
-                            Part::bytes(request.zip_bytes.clone())
-                                .file_name("blob")
-                                .mime_str("application/zip")
-                                .expect("application/zip is a valid MIME type"),
-                        ),
-                    )
-            },
-        )?;
-
-        let payload = response.json::<AddSegmentResponse>()?;
-        Ok(payload.next_segment_id.unwrap_or(request.segment_id + 1))
-    }
-
-    fn terminate_report(&self, report_code: &str) -> Result<(), UploadError> {
-        self.request_with_retry("POST /desktop-client/terminate-report/{reportCode}", || {
-            self.client
-                .post(format!(
-                    "{BASE_URL}/desktop-client/terminate-report/{report_code}"
-                ))
-                .header("User-Agent", &self.user_agent)
-        })?;
-
-        Ok(())
-    }
 }
 
 pub async fn start_wcl_upload(
@@ -1689,57 +1362,6 @@ fn count_file_lines(path: &Path, cancel_flag: &Arc<AtomicBool>) -> Result<u64, U
     }
 
     Ok(count)
-}
-
-pub(crate) fn resolve_client_version() -> String {
-    if let Ok(env_value) = std::env::var("WCL_CLIENT_VERSION") {
-        let trimmed = env_value.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_string();
-        }
-    }
-
-    if let Ok(version) = fetch_latest_archon_version() {
-        return version;
-    }
-
-    CLIENT_VERSION_FALLBACK.to_string()
-}
-
-fn fetch_latest_archon_version() -> Result<String, UploadError> {
-    #[derive(Deserialize)]
-    struct LatestRelease {
-        name: String,
-    }
-
-    let client = Client::builder().timeout(Duration::from_secs(10)).build()?;
-    let response = client
-        .get("https://api.github.com/repos/RPGLogs/Uploaders-archon/releases/latest")
-        .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "floorpov-wcl-upload")
-        .send()?;
-
-    if !response.status().is_success() {
-        return Err(UploadError::Message(
-            "Failed to fetch latest Archon version".to_string(),
-        ));
-    }
-
-    let payload = response.json::<LatestRelease>()?;
-    let version = payload.name.trim();
-    if version.is_empty() {
-        return Err(UploadError::Message(
-            "Latest Archon version response was empty".to_string(),
-        ));
-    }
-
-    Ok(version.to_string())
-}
-
-fn sleep_with_backoff(attempt: u8) {
-    let exponential = 2_u64.pow(attempt as u32);
-    let delay = RETRY_BASE_DELAY_MS.saturating_mul(exponential);
-    thread::sleep(Duration::from_millis(delay));
 }
 
 #[cfg(test)]

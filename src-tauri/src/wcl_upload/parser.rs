@@ -7,13 +7,11 @@ use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use floorpov_wcl::{CollectFightsResponse, CollectMasterInfoResponse, UploadError};
 use serde_json::json;
 
-use crate::wcl_upload::error::UploadError;
 use crate::wcl_upload::filesystem::node_runtime_command;
-use crate::wcl_upload::types::{
-    CollectFightsResponse, CollectMasterInfoResponse, ParseLinesResponse,
-};
+use crate::wcl_upload::types::ParseLinesResponse;
 
 const STDERR_TAIL_BYTES: usize = 8 * 1024;
 const STDERR_DRAIN_TIMEOUT: Duration = Duration::from_millis(100);

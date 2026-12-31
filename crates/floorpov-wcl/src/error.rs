@@ -1,5 +1,5 @@
 #[derive(Debug)]
-pub(crate) enum UploadError {
+pub enum UploadError {
     Message(String),
     Cancelled,
     Io(std::io::Error),
@@ -10,7 +10,7 @@ pub(crate) enum UploadError {
 }
 
 impl UploadError {
-    pub(crate) fn is_authentication_failure(&self) -> bool {
+    pub fn is_authentication_failure(&self) -> bool {
         matches!(
             self,
             Self::HttpStatus {
@@ -66,5 +66,32 @@ impl From<reqwest::Error> for UploadError {
 impl From<zip::result::ZipError> for UploadError {
     fn from(error: zip::result::ZipError) -> Self {
         Self::Zip(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UploadError;
+
+    #[test]
+    fn only_unauthorized_and_forbidden_statuses_invalidate_authentication() {
+        for (status, auth_failure) in [
+            (401, true),
+            (403, true),
+            (404, false),
+            (429, false),
+            (500, false),
+        ] {
+            let error = UploadError::HttpStatus {
+                request_label: "GET /fixture".into(),
+                status,
+            };
+            assert_eq!(error.is_authentication_failure(), auth_failure);
+            assert_eq!(
+                error.to_string(),
+                format!("WarcraftLogs request 'GET /fixture' failed with status {status}")
+            );
+        }
+        assert!(!UploadError::Cancelled.is_authentication_failure());
     }
 }

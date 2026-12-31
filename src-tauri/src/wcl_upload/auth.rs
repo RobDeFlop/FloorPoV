@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 
+use floorpov_wcl::UploadError;
 use tauri::{AppHandle, Manager};
 
 use crate::wcl_upload::constants::{
     WCL_LOGIN_METADATA_LEGACY_FILE, WCL_LOGIN_SAVED_EMAIL_ACCOUNT,
     WCL_LOGIN_SAVED_EMAIL_INDEX_ACCOUNT, WCL_LOGIN_SERVICE,
 };
-use crate::wcl_upload::error::UploadError;
 use crate::wcl_upload::types::{ResolvedLoginCredentials, SavedLoginMetadata};
 
 pub(crate) fn resolve_login_credentials(

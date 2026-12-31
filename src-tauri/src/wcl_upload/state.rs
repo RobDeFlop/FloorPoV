@@ -1,8 +1,8 @@
+use floorpov_wcl::UploadError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::watch;
 
-use crate::wcl_upload::error::UploadError;
 use crate::wcl_upload::types::{
     ActiveLiveUpload, ActiveUpload, WclLogScanResponse, WclScanSession,
 };
