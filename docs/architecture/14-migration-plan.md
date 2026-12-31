@@ -1,7 +1,7 @@
 # 14. Migration plan
 
-**Steps 1 and 2 and the log interpretation part of step 3 are implemented.**
-The upload extraction and steps 4–6 remain proposals.
+**Steps 1 and 2 are implemented. Step 3 covers log interpretation and activity selection so far.**
+The rest of the upload extraction and steps 4–6 remain proposals.
 The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
 does not authorize the remaining migration. React still runs the automatic policy.
 
@@ -13,8 +13,9 @@ user's library.
 ## 1. Workspace and dependency check
 
 The [virtual workspace](../../Cargo.toml) contains the [desktop package](../../src-tauri/Cargo.toml),
-[recording library](../../crates/floorpov-recording/Cargo.toml) and
-[combat log library](../../crates/floorpov-combat-log/Cargo.toml). Cargo uses one
+[recording library](../../crates/floorpov-recording/Cargo.toml),
+[combat log library](../../crates/floorpov-combat-log/Cargo.toml) and
+[Warcraft Logs library](../../crates/floorpov-wcl/Cargo.toml). Cargo uses one
 [root lockfile](../../Cargo.lock) and `target/` directory. Add each library with its first behavior.
 
 The [checker and allowlist](../../scripts/check-workspace.ts) enforce the
@@ -73,10 +74,18 @@ The [clock and cutoff tests](../../src-tauri/src/combat_log/tests.rs) check 2.0 
 across midnight, an inherited encounter without probe time and no changes to A's events
 or roster when B starts after A's cutoff.
 
-Move `floorpov-wcl` in a separate change. Keep [resource lookup](../../src-tauri/src/wcl_upload/filesystem.rs)
-and Tauri event delivery in the app. Preserve the [restricted Node process](10-warcraft-logs.md).
-Use controlled inputs to test stale login restores, selection after file replacement, stop during
-startup, rotation, final drain and [closure after a send failure](../../src-tauri/src/wcl_upload/core.rs).
+[floorpov-wcl](../../crates/floorpov-wcl/src/selection.rs) handles activity selection.
+Run `cargo test --locked -p floorpov-wcl` for raw boundary times, group order, fight keys
+and membership. Run `cargo tree --locked -p floorpov-wcl --depth 1` to check dependencies.
+The [desktop test](../../src-tauri/src/wcl_upload/core.rs)
+`upload_selects_only_scanned_fights_and_rejects_a_replaced_log` checks selected IDs and
+file replacement with synthetic fights and no login or network requests.
+
+Authentication, API calls and uploads still run in the desktop. When moving them, keep
+[resource lookup](../../src-tauri/src/wcl_upload/filesystem.rs) and Tauri event delivery in
+the app. Preserve the [restricted Node process](10-warcraft-logs.md). Use controlled inputs
+to test stale login restores, stop during startup, rotation, final drain and
+[closure after a send failure](../../src-tauri/src/wcl_upload/core.rs).
 Confirm upload errors never pause recording and recording stops never close live reports.
 
 ## 4. Recording library

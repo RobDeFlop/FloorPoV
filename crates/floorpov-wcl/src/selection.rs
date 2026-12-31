@@ -4,7 +4,49 @@ use std::hash::{Hash, Hasher};
 use chrono::{Datelike, NaiveDateTime, Utc};
 use floorpov_combat_log::{extract_log_timestamp, extract_raw_event_type_from_line};
 
-use crate::wcl_upload::types::{ParserFight, WclActivity, WclActivityGroup};
+use crate::{ParserFight, WclActivity, WclActivityGroup};
+
+#[derive(Default)]
+pub struct ActivityScan {
+    tracker: RawActivityTracker,
+    // None means no lines yet. Some(None) means the first line had no activity.
+    first_line_activity: Option<Option<usize>>,
+    fights: Vec<ParserFight>,
+    activity_by_fight: HashMap<String, usize>,
+}
+
+impl ActivityScan {
+    /// Observe each raw line as it is read. Split batches before starts and after ends.
+    pub fn observe_line(&mut self, line: &str) {
+        let previous = self.tracker.active_activity_id();
+        self.tracker.observe_line(line);
+        if self.first_line_activity.is_none() {
+            // An end marker on its own belongs to the activity it closes.
+            self.first_line_activity = Some(self.tracker.active_activity_id().or(previous));
+        }
+    }
+
+    /// Finish the observed batch, even when the parser returned no fights.
+    pub fn record_batch(&mut self, fights: Vec<ParserFight>) {
+        let Some(activity_id) = self.first_line_activity.take() else {
+            return;
+        };
+        record_fight_activity(&fights, activity_id, &mut self.activity_by_fight);
+        self.fights.extend(fights);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.fights.is_empty()
+    }
+
+    pub fn finish(self) -> (Vec<WclActivityGroup>, HashMap<String, Vec<String>>) {
+        build_activity_groups(
+            &self.fights,
+            &self.tracker.finish(),
+            &self.activity_by_fight,
+        )
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActivityKind {
@@ -33,7 +75,7 @@ struct ActivityWindow {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct RawActivity {
+struct RawActivity {
     id: usize,
     kind: ActivityKind,
     title: Option<String>,
@@ -57,14 +99,14 @@ struct OpenRawActivity {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct RawActivityTracker {
+struct RawActivityTracker {
     activities: Vec<RawActivity>,
     open_activity: Option<OpenRawActivity>,
     next_activity_id: usize,
 }
 
 impl RawActivityTracker {
-    pub(crate) fn observe_line(&mut self, line: &str) {
+    fn observe_line(&mut self, line: &str) {
         let Some(event_type) = extract_raw_event_type_from_line(line) else {
             return;
         };
@@ -143,7 +185,7 @@ impl RawActivityTracker {
         }
     }
 
-    pub(crate) fn finish(mut self) -> Vec<RawActivity> {
+    fn finish(mut self) -> Vec<RawActivity> {
         if let Some(open_activity) = self.open_activity.take() {
             self.activities.push(RawActivity {
                 id: open_activity.id,
@@ -160,7 +202,7 @@ impl RawActivityTracker {
         self.activities
     }
 
-    pub(crate) fn active_activity_id(&self) -> Option<usize> {
+    fn active_activity_id(&self) -> Option<usize> {
         self.open_activity.as_ref().map(|activity| activity.id)
     }
 
@@ -198,7 +240,7 @@ impl RawActivityTracker {
     }
 }
 
-pub(crate) fn starts_activity_boundary(line: &str) -> bool {
+pub fn starts_activity_boundary(line: &str) -> bool {
     extract_raw_event_type_from_line(line).is_some_and(|event_type| {
         matches!(
             event_type,
@@ -211,7 +253,7 @@ pub(crate) fn starts_activity_boundary(line: &str) -> bool {
     })
 }
 
-pub(crate) fn ends_activity_boundary(line: &str) -> bool {
+pub fn ends_activity_boundary(line: &str) -> bool {
     extract_raw_event_type_from_line(line).is_some_and(|event_type| {
         matches!(
             event_type,
@@ -224,7 +266,7 @@ pub(crate) fn ends_activity_boundary(line: &str) -> bool {
     })
 }
 
-pub(crate) fn fight_selection_key(fight: &ParserFight) -> String {
+pub fn fight_selection_key(fight: &ParserFight) -> String {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     fight.event_count.hash(&mut hasher);
     fight.events_string.hash(&mut hasher);
@@ -239,7 +281,7 @@ pub(crate) fn fight_selection_key(fight: &ParserFight) -> String {
     format!("fight-{:016x}", hasher.finish())
 }
 
-pub(crate) fn record_fight_activity(
+fn record_fight_activity(
     fights: &[ParserFight],
     activity_id: Option<usize>,
     activity_by_fight: &mut HashMap<String, usize>,
@@ -252,7 +294,7 @@ pub(crate) fn record_fight_activity(
     }
 }
 
-pub(crate) fn build_activity_groups(
+fn build_activity_groups(
     fights: &[ParserFight],
     raw_activities: &[RawActivity],
     activity_by_fight: &HashMap<String, usize>,
@@ -765,8 +807,11 @@ fn contains_any_event(fight: &ParserFight, events: &[&str]) -> bool {
 mod tests {
     use std::collections::HashMap;
 
-    use super::{build_activity_groups, record_fight_activity, ActivityKind, RawActivityTracker};
-    use crate::wcl_upload::types::ParserFight;
+    use super::{
+        build_activity_groups, fight_selection_key, record_fight_activity, ActivityKind,
+        ActivityScan, RawActivityTracker,
+    };
+    use crate::ParserFight;
 
     fn fight(
         events: &str,
@@ -790,6 +835,92 @@ mod tests {
             zone_id: Some(1),
             zone_name: zone.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn preserves_parser_fight_keys_and_serialized_scan_fields() {
+        let parsed: ParserFight = serde_json::from_value(serde_json::json!({
+            "eventCount": 2, "eventsString": "0,SPELL_DAMAGE", "bossPercentage": 50.0,
+            "encounterId": 42, "encounterName": "Queen", "startTime": 100, "endTime": 200,
+            "isTrash": false, "enemyNpcId": 19, "enemyId": 3, "difficulty": 16,
+            "zoneId": 1, "zoneName": "Raid"
+        }))
+        .unwrap();
+        let key = fight_selection_key(&parsed);
+        // DefaultHasher is toolchain and platform dependent. This is the desktop fixture key.
+        #[cfg(all(target_pointer_width = "64", target_endian = "little"))]
+        assert_eq!(key, "fight-2eb4ecb0a99232da");
+        let mut scan = ActivityScan::default();
+        scan.observe_line("7/17/2026 18:16:18.128  ENCOUNTER_START,42,Queen,16,20,1");
+        scan.observe_line("7/17/2026 18:16:21.128  ENCOUNTER_END,42,Queen,16,20,1");
+        scan.record_batch(vec![parsed]);
+        let (groups, keys) = scan.finish();
+        assert_eq!(keys["activity-0"], [key]);
+        assert_eq!(
+            serde_json::to_value(groups).unwrap(),
+            serde_json::json!([{
+                "id": "group-0", "kind": "raid", "title": "Queen", "subtitle": "Mythic",
+                "activities": [{
+                    "id": "activity-0", "kind": "raid", "title": "Pull 1", "subtitle": "Queen",
+                    "startedAt": 1_784_312_178_128_i64, "endedAt": 1_784_312_181_128_i64,
+                    "durationMs": 3000, "status": "kill", "difficulty": 16, "keyLevel": null,
+                    "fightCount": 1
+                }]
+            }])
+        );
+    }
+
+    #[test]
+    fn keeps_batch_fights_with_their_run_or_match_across_raw_boundaries() {
+        let mut scan = ActivityScan::default();
+        let mut keys = Vec::new();
+        for (index, event) in [
+            "CHALLENGE_MODE_START,Training Hall,2805,557,14",
+            "ENCOUNTER_START,42,Boss,8,5,2805",
+            "ENCOUNTER_END,42,Boss,8,5,1",
+            "CHALLENGE_MODE_END,2805,1,14",
+            "ARENA_MATCH_START,1",
+            "ARENA_MATCH_END,1",
+            "CHALLENGE_MODE_START,Training Hall,2805,557,15",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let line = format!("7/17/2026 18:16:0{index}.000  {event}");
+            assert!(super::starts_activity_boundary(&line) || super::ends_activity_boundary(&line));
+            let start = index as i64 * 100;
+            let parsed = fight("0,SPELL_DAMAGE", None, None, start, start + 50);
+            keys.push(fight_selection_key(&parsed));
+            scan.observe_line(&line);
+            scan.record_batch(vec![parsed]);
+        }
+        let (groups, membership) = scan.finish();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].kind, "mythicPlus");
+        assert_eq!(groups[0].activities[0].id, "activity-0");
+        assert_eq!(groups[0].activities[0].status, "complete");
+        assert_eq!(groups[0].activities[1].id, "activity-2");
+        assert_eq!(groups[0].activities[1].status, "incomplete");
+        assert_eq!(groups[1].kind, "pvp");
+        assert_eq!(groups[1].subtitle.as_deref(), Some("Arena"));
+        assert_eq!(groups[1].activities[0].id, "activity-1");
+        assert_eq!(groups[1].activities[0].status, "complete");
+        assert_eq!(membership["activity-0"], keys[..4]);
+        assert_eq!(membership["activity-1"], keys[4..6]);
+        assert_eq!(membership["activity-2"], keys[6..]);
+    }
+
+    #[test]
+    fn an_empty_parser_result_does_not_assign_the_next_batch_to_a_closed_activity() {
+        let mut scan = ActivityScan::default();
+        scan.observe_line("7/17/2026 18:16:18.128  ENCOUNTER_START,42,Queen,16,20,1");
+        scan.observe_line("7/17/2026 18:16:21.128  ENCOUNTER_END,42,Queen,16,20,1");
+        scan.record_batch(vec![]);
+        scan.observe_line("7/17/2026 18:16:22.128  SPELL_DAMAGE,1");
+        scan.record_batch(vec![fight("0,SPELL_DAMAGE", None, None, 100, 200)]);
+        let (groups, _) = scan.finish();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].kind, "other");
     }
 
     #[test]
@@ -844,6 +975,15 @@ mod tests {
         assert_eq!(groups[1].activities[0].status, "kill");
         assert_eq!(groups[1].activities[1].status, "wipe");
         assert_eq!(keys.len(), 3);
+        assert_eq!(
+            keys["activity-0"],
+            fights[..3]
+                .iter()
+                .map(fight_selection_key)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(keys["activity-1"], [fight_selection_key(&fights[3])]);
+        assert_eq!(keys["activity-2"], [fight_selection_key(&fights[4])]);
     }
 
     #[test]

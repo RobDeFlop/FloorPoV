@@ -1,5 +1,10 @@
 [workspace]
-members = ["src-tauri", "crates/floorpov-recording", "crates/floorpov-combat-log"]
+members = [
+    "src-tauri",
+    "crates/floorpov-recording",
+    "crates/floorpov-combat-log",
+    "crates/floorpov-wcl",
+]
 resolver = "2"
 
 # Clocked recording verifies the entire FFmpeg binary before every start.

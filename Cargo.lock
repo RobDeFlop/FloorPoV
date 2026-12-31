@@ -8,6 +8,7 @@ version = "0.2.4"
 dependencies = [
  "chrono",
  "floorpov-combat-log",
+ "floorpov-wcl",
  "keyring",
  "notify",
  "regex",
@@ -1136,6 +1137,16 @@ version = "0.1.0"
 [[package]]
 name = "floorpov-recording"
 version = "0.1.0"
+
+[[package]]
+name = "floorpov-wcl"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "floorpov-combat-log",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "fnv"

@@ -1,11 +1,12 @@
 use std::io::{Cursor, Write};
 
+use floorpov_wcl::ParserFight;
 use regex::Regex;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::wcl_upload::error::UploadError;
-use crate::wcl_upload::types::{CollectFightsResponse, CollectMasterInfoResponse, ParserFight};
+use crate::wcl_upload::types::{CollectFightsResponse, CollectMasterInfoResponse};
 
 pub(crate) fn make_zip_payload(content: &str) -> Result<Vec<u8>, UploadError> {
     let mut buffer = Cursor::new(Vec::<u8>::new());
@@ -112,7 +113,7 @@ mod tests {
     use super::{
         is_encounter_fight_candidate, normalize_report_description, parse_start_date_from_filename,
     };
-    use crate::wcl_upload::types::ParserFight;
+    use floorpov_wcl::ParserFight;
 
     fn fight(
         events_string: &str,
@@ -120,21 +121,14 @@ mod tests {
         encounter_name: Option<&str>,
         boss_percentage: Option<f64>,
     ) -> ParserFight {
-        ParserFight {
-            event_count: 1,
-            events_string: events_string.to_string(),
-            boss_percentage,
-            encounter_id,
-            encounter_name: encounter_name.map(str::to_string),
-            start_time: None,
-            end_time: None,
-            is_trash: None,
-            enemy_npc_id: None,
-            enemy_id: None,
-            difficulty: None,
-            zone_id: None,
-            zone_name: None,
-        }
+        serde_json::from_value(serde_json::json!({
+            "eventCount": 1,
+            "eventsString": events_string,
+            "bossPercentage": boss_percentage,
+            "encounterId": encounter_id,
+            "encounterName": encounter_name,
+        }))
+        .unwrap()
     }
 
     #[test]

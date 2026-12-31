@@ -82,9 +82,10 @@ either writer cannot restart the session. Preserve usable footage under the exis
 
 ## Workspace and ownership
 
-The [virtual workspace](../../Cargo.toml) has three members sharing one [lockfile](../../Cargo.lock).
+The [virtual workspace](../../Cargo.toml) has four members sharing one [lockfile](../../Cargo.lock).
 The [desktop package](../../src-tauri/Cargo.toml) depends on
-[floorpov-combat-log](../../crates/floorpov-combat-log/Cargo.toml).
+[floorpov-combat-log](../../crates/floorpov-combat-log/Cargo.toml) and
+[floorpov-wcl](../../crates/floorpov-wcl/Cargo.toml).
 [floorpov-recording](../../crates/floorpov-recording/Cargo.toml) remains standalone.
 The tree below shows the target layout.
 
@@ -107,7 +108,7 @@ src-tauri/
 | --- | --- | --- |
 | `floorpov-recording` | Recording state machine, automatic rules, deadlines, pending starts, save outcomes and short-pull decisions. No Tauri, FFmpeg or Windows dependencies. | [Standalone decisions](../../crates/floorpov-recording/src/lib.rs); running app: [policy](../../src/utils/auto-record-policy.ts), [recording context](../../src/contexts/RecordingContext.tsx) |
 | `floorpov-combat-log` | Interpret complete lines, track activity context, classify events and calculate log-time differences. No file watcher or recording commands. | [Parser and activity context](../../crates/floorpov-combat-log/src/lib.rs), [clock](../../crates/floorpov-combat-log/src/clock.rs) |
-| `floorpov-wcl` | Authentication state, fight selection, API requests, file uploads, live reports and final drain. | [Upload](../../src-tauri/src/wcl_upload/core.rs), [authentication](../../src-tauri/src/wcl_upload/auth_service.rs) |
+| `floorpov-wcl` | Authentication state, fight selection, API requests, file uploads, live reports and final drain. | [Activity selection](../../crates/floorpov-wcl/src/selection.rs); desktop: [API and uploads](../../src-tauri/src/wcl_upload/core.rs), [authentication](../../src-tauri/src/wcl_upload/auth_service.rs) |
 | `floorpov-capture` | Window and display capture, FFmpeg, encoder probes, WASAPI, segments and GPU diagnostics. Audio and video share a media timeline and stop cutoff. | [Video](04-video.md), [audio](05-audio.md) |
 | `floorpov-storage` | The full recording library: discovery, metadata, notes, MP4 and sidecar operations, quotas, ownership and deletion rules. | [Library](../../src-tauri/src/settings.rs), [metadata](../../src-tauri/src/recording/metadata.rs), [ownership](../../src-tauri/src/recording/storage.rs) |
 | Desktop app | Tauri commands, resource lookup, settings, log watching, native session coordination, playback permissions, event delivery and quit. | [Startup](../../src-tauri/src/lib.rs), [watcher](../../src-tauri/src/combat_log/watch.rs), [session](03-recording.md) |
@@ -126,7 +127,7 @@ The table allows dependencies as libraries join the workspace. It does not requi
 | Consumer | Allowed workspace dependencies | Reason |
 | --- | --- | --- |
 | `FloorPoV` in `src-tauri/` | All five libraries above | Coordinate work and translate between interfaces. |
-| `floorpov-wcl` | `floorpov-combat-log` | [Activity selection](../../src-tauri/src/wcl_upload/selection.rs) needs raw event names and timestamps. |
+| `floorpov-wcl` | `floorpov-combat-log` | [Activity selection](../../crates/floorpov-wcl/src/selection.rs) needs raw event names and timestamps. |
 | `floorpov-recording`, `floorpov-capture`, `floorpov-storage`, `floorpov-combat-log` | None | Each can work on inputs from the app. |
 
 WCL may read raw log event names and timestamps. The parser must not call the uploader.

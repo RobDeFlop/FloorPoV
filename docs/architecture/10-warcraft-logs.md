@@ -24,17 +24,32 @@ executes parser and game-data JavaScript fetched by `fetch_parser_assets` from r
 sources. A scan needs these assets even with a local input file. Check asset retrieval
 and runtime startup before attributing a failure to the log format.
 
-[Activity selection](../../src-tauri/src/wcl_upload/selection.rs) reads raw event names and
-log timestamps from [floorpov-combat-log](../../crates/floorpov-combat-log/src/lib.rs).
-It does not advance the local watcher's activity context or use its synthetic end triggers.
-See `outdoor_zone_change_does_not_replace_the_raw_key_end` in `selection.rs`.
+## Activity selection
+
+The desktop splits scan and upload batches before activity starts and after activity ends.
+[ActivityScan](../../crates/floorpov-wcl/src/selection.rs) observes each line as the desktop
+reads it. When a batch flushes, it assigns parser fights to the activity on the first line.
+An end marker alone belongs to the activity it closes. The scan reads only event names
+and timestamps from [floorpov-combat-log](../../crates/floorpov-combat-log/src/lib.rs).
+It does not advance the watcher's activity context or use its synthetic end triggers. See
+`outdoor_zone_change_does_not_replace_the_raw_key_end`.
+
+`floorpov-wcl` returns [activity groups](../../crates/floorpov-wcl/src/lib.rs) and a map from
+activity IDs to fight keys. Dungeon bosses stay in their run. Raid repulls share a group
+but have separate IDs. Upload uses the same `fight_selection_key` on newly parsed fights.
 
 ## File upload versus live report
 
 - **File:** [core.rs](../../src-tauri/src/wcl_upload/core.rs) scans activities and saves
   a scan ID and fight mapping. Upload validates the selected IDs and the file's canonical
   path, length and modification time. This is not a content hash. It resolves the selection
-  before clearing the scan. A changed file needs a fresh scan. Cancellation is cooperative.
+  before clearing the scan. A changed file needs a fresh scan.
+  See `upload_selects_only_scanned_fights_and_rejects_a_replaced_log` for a replacement
+  with the same path and modification time but a different length.
+  The scanner checks for cancellation between lines and after parsing each batch.
+  [Scan state](../../src-tauri/src/wcl_upload/state.rs) serializes cancellation and publication.
+  Cancellation blocks a late result or clears an already published scan. See
+  `cancellation_during_the_final_batch_or_before_publication_allows_a_retry`.
 - **Live:** [PendingLiveUpload](../../src-tauri/src/wcl_upload/state.rs) reserves a slot
   before session restoration. Stop can invalidate a pending start. Once active, the worker
   retries partial lines while following the same file. On rotation it drains complete

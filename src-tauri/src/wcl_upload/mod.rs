@@ -7,7 +7,6 @@ mod events;
 mod filesystem;
 mod parser;
 mod payload;
-mod selection;
 mod state;
 mod types;
 mod upload_pipeline;

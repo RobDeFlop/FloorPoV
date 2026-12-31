@@ -1,0 +1,16 @@
+[package]
+name = "floorpov-wcl"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+chrono = "0.4"
+floorpov-combat-log = { path = "../floorpov-combat-log" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

@@ -1,3 +1,4 @@
+use floorpov_wcl::{ParserFight, WclActivityGroup};
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -109,32 +110,6 @@ pub struct WclLogScanProgressEvent {
     pub processed_bytes: u64,
     pub total_bytes: u64,
     pub percent: u8,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WclActivityGroup {
-    pub id: String,
-    pub kind: String,
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub activities: Vec<WclActivity>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WclActivity {
-    pub id: String,
-    pub kind: String,
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub started_at: Option<i64>,
-    pub ended_at: Option<i64>,
-    pub duration_ms: Option<i64>,
-    pub status: String,
-    pub difficulty: Option<i64>,
-    pub key_level: Option<u32>,
-    pub fight_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -262,32 +237,6 @@ pub(crate) struct AddSegmentResponse {
 pub(crate) struct ParseLinesResponse {
     pub ok: bool,
     pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ParserFight {
-    pub event_count: u64,
-    pub events_string: String,
-    pub boss_percentage: Option<f64>,
-    pub encounter_id: Option<i64>,
-    pub encounter_name: Option<String>,
-    #[serde(default)]
-    pub start_time: Option<i64>,
-    #[serde(default)]
-    pub end_time: Option<i64>,
-    #[serde(default)]
-    pub is_trash: Option<bool>,
-    #[serde(default)]
-    pub enemy_npc_id: Option<i64>,
-    #[serde(default)]
-    pub enemy_id: Option<i64>,
-    #[serde(default)]
-    pub difficulty: Option<i64>,
-    #[serde(default)]
-    pub zone_id: Option<i64>,
-    #[serde(default)]
-    pub zone_name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

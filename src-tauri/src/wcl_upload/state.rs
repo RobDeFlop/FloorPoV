@@ -3,16 +3,17 @@ use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::watch;
 
 use crate::wcl_upload::error::UploadError;
-use crate::wcl_upload::types::{ActiveLiveUpload, ActiveUpload, WclScanSession};
+use crate::wcl_upload::types::{
+    ActiveLiveUpload, ActiveUpload, WclLogScanResponse, WclScanSession,
+};
 
 pub(crate) static ACTIVE_UPLOAD: LazyLock<Mutex<Option<ActiveUpload>>> =
     LazyLock::new(|| Mutex::new(None));
 pub(crate) static ACTIVE_LIVE_UPLOAD: LazyLock<Mutex<Option<ActiveLiveUpload>>> =
     LazyLock::new(|| Mutex::new(None));
-pub(crate) static ACTIVE_SCAN: LazyLock<Mutex<Option<Arc<AtomicBool>>>> =
-    LazyLock::new(|| Mutex::new(None));
-pub(crate) static PENDING_SCAN: LazyLock<Mutex<Option<WclScanSession>>> =
-    LazyLock::new(|| Mutex::new(None));
+// Begin, completion and cancellation hold ACTIVE_SCAN while updating PENDING_SCAN.
+static ACTIVE_SCAN: LazyLock<Mutex<Option<Arc<AtomicBool>>>> = LazyLock::new(|| Mutex::new(None));
+static PENDING_SCAN: LazyLock<Mutex<Option<WclScanSession>>> = LazyLock::new(|| Mutex::new(None));
 
 pub(crate) fn begin_scan_session() -> Result<Arc<AtomicBool>, String> {
     let mut state = ACTIVE_SCAN
@@ -21,17 +22,29 @@ pub(crate) fn begin_scan_session() -> Result<Arc<AtomicBool>, String> {
     if state.is_some() {
         return Err("A combat log scan is already in progress".to_string());
     }
+    clear_scan()?;
     let cancel_flag = Arc::new(AtomicBool::new(false));
     *state = Some(cancel_flag.clone());
     Ok(cancel_flag)
 }
 
-pub(crate) fn end_scan_session() -> Result<(), String> {
+pub(crate) fn end_scan_session(
+    result: Result<WclScanSession, String>,
+) -> Result<WclLogScanResponse, String> {
     let mut state = ACTIVE_SCAN
         .lock()
         .map_err(|error| format!("Failed to lock scan state: {error}"))?;
-    *state = None;
-    Ok(())
+    let cancel_flag = state
+        .take()
+        .ok_or_else(|| "No combat log scan is in progress".to_string())?;
+    let session = result?;
+    check_cancelled(&cancel_flag).map_err(|error| error.to_string())?;
+    let response = session.response.clone();
+    let mut pending = PENDING_SCAN
+        .lock()
+        .map_err(|error| format!("Failed to lock pending scan state: {error}"))?;
+    *pending = Some(session);
+    Ok(response)
 }
 
 pub(crate) fn cancel_scan_session() -> Result<(), String> {
@@ -41,20 +54,7 @@ pub(crate) fn cancel_scan_session() -> Result<(), String> {
     if let Some(cancel_flag) = state.as_ref() {
         cancel_flag.store(true, Ordering::SeqCst);
     }
-    drop(state);
-    let mut pending = PENDING_SCAN
-        .lock()
-        .map_err(|error| format!("Failed to lock pending scan state: {error}"))?;
-    *pending = None;
-    Ok(())
-}
-
-pub(crate) fn store_scan(session: WclScanSession) -> Result<(), String> {
-    let mut pending = PENDING_SCAN
-        .lock()
-        .map_err(|error| format!("Failed to lock pending scan state: {error}"))?;
-    *pending = Some(session);
-    Ok(())
+    clear_scan()
 }
 
 pub(crate) fn get_scan(scan_id: &str) -> Result<WclScanSession, String> {
