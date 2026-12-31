@@ -14,33 +14,33 @@ use std::path::Path;
 /// a remuxed library file is `ftyp` + `moov` + `mdat` after `+faststart`.
 const MAX_TOP_LEVEL_BOXES: usize = 10_000;
 
-pub(crate) const RECORDING_MOVFLAGS: &str = "+frag_keyframe+empty_moov+default_base_moof";
-pub(crate) const LIBRARY_MOVFLAGS: &str = "+faststart";
+pub const RECORDING_MOVFLAGS: &str = "+frag_keyframe+empty_moov+default_base_moof";
+pub const LIBRARY_MOVFLAGS: &str = "+faststart";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Mp4Probe {
-    pub(crate) has_moov: bool,
-    pub(crate) has_moof: bool,
-    pub(crate) has_movie_extends: bool,
+pub struct Mp4Probe {
+    has_moov: bool,
+    has_moof: bool,
+    has_movie_extends: bool,
 }
 
 impl Mp4Probe {
     /// Live fragment with media. An empty init `moov` alone is not enough.
-    pub(crate) fn has_media_fragment(self) -> bool {
+    pub fn has_media_fragment(self) -> bool {
         self.has_moof
     }
 
     /// Regular MP4 with a duration-bearing `moov` (no live fragments or `mvex`).
-    pub(crate) fn is_library_ready(self) -> bool {
+    pub fn is_library_ready(self) -> bool {
         self.has_moov && !self.has_moof && !self.has_movie_extends
     }
 
-    pub(crate) fn is_usable_segment(self) -> bool {
+    pub fn is_usable_segment(self) -> bool {
         self.has_media_fragment() || self.is_library_ready()
     }
 }
 
-pub(crate) fn probe_mp4(path: &Path) -> Mp4Probe {
+pub fn probe_mp4(path: &Path) -> Mp4Probe {
     let Ok(file) = File::open(path) else {
         return Mp4Probe::default();
     };
@@ -48,18 +48,18 @@ pub(crate) fn probe_mp4(path: &Path) -> Mp4Probe {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SegmentMedia {
+pub enum SegmentMedia {
     Complete,
     Truncated { complete_prefix_len: u64 },
     Missing,
 }
 
-pub(super) fn has_complete_segment_media(path: &Path) -> bool {
+pub fn has_complete_segment_media(path: &Path) -> bool {
     probe_segment_media(path) == SegmentMedia::Complete
 }
 
 /// A forced stop can leave a torn fragment after earlier complete fragments.
-pub(super) fn probe_segment_media(path: &Path) -> SegmentMedia {
+pub fn probe_segment_media(path: &Path) -> SegmentMedia {
     File::open(path).map_or(SegmentMedia::Missing, probe_segment_media_reader)
 }
 
@@ -141,7 +141,7 @@ fn read_box_header<R: Read + Seek>(
 }
 
 /// The MP4 sample entry can disagree with the H.264 VUI. Compare both before concatenation.
-pub(super) fn color_tag(path: &Path) -> Result<Option<Vec<u8>>, String> {
+pub fn color_tag(path: &Path) -> Result<Option<Vec<u8>>, String> {
     let mut file = File::open(path).map_err(|error| error.to_string())?;
     let mut end = file.metadata().map_err(|error| error.to_string())?.len();
     let mut offset = 0;
@@ -371,6 +371,22 @@ mod tests {
         assert_eq!(
             probe_segment_media_reader(Cursor::new(bytes)),
             SegmentMedia::Missing
+        );
+    }
+
+    #[test]
+    fn second_moof_without_payload_keeps_only_the_last_complete_prefix() {
+        let mut bytes = box_bytes(b"moof", &[]);
+        bytes.extend(box_bytes(b"mdat", &[1]));
+        let complete_prefix_len = bytes.len() as u64;
+        bytes.extend(box_bytes(b"moof", &[]));
+        bytes.extend(box_bytes(b"moof", &[]));
+        bytes.extend(box_bytes(b"mdat", &[2]));
+        assert_eq!(
+            probe_segment_media_reader(Cursor::new(bytes)),
+            SegmentMedia::Truncated {
+                complete_prefix_len
+            }
         );
     }
 

@@ -138,11 +138,15 @@ note IDs and the suffix when all numbered filenames are taken.
 
 ## Publication and recovery
 
-[MP4 probes](../../src-tauri/src/recording/mp4.rs) distinguish a live fragmented file
-from a library-ready file. [segments.rs](../../src-tauri/src/recording/segments.rs)
-remuxes monitor fragments and assembles window segments. Joining uses wall-clock
-durations to align segment boundaries. Ownership stamping is separate from media
-validity. A failed stamp can leave playable footage outside the automatic quota.
+[MP4 probes](../../crates/floorpov-capture/src/mp4.rs) distinguish a live fragmented file
+from a library-ready file. `probe_segment_media` separately checks for complete media
+and reports the last complete fragment boundary for a torn segment. Neither check
+establishes ownership. A failed stamp can leave playable footage outside the automatic quota.
+
+The [desktop](../../src-tauri/src/recording/segments.rs) decides what to recover, remuxes
+monitor fragments and assembles window segments. [Packet checks](../../crates/floorpov-capture/src/packets.rs)
+reject changes to stream headers or MP4 color tags at a cut, calculate [join durations](05-audio.md#where-sync-can-change)
+and verify both packet counts after joining.
 
 [uses_nvenc_window_timing](../../src-tauri/src/recording/ffmpeg.rs) enables `delay_moov`
 for the [default writer and GPU test](04-video.md) on NVENC windows with audio at

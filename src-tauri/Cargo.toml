@@ -17,6 +17,7 @@ name = "floorpov_lib"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+floorpov-capture = { path = "../crates/floorpov-capture" }
 floorpov-combat-log = { path = "../crates/floorpov-combat-log" }
 floorpov-storage = { path = "../crates/floorpov-storage" }
 floorpov-wcl = { path = "../crates/floorpov-wcl" }

@@ -1,6 +1,6 @@
 # 14. Migration plan
 
-**Steps 1–4 are in place. The remaining work is proposed.**
+**Steps 1–4 are in place. Step 5 has started. The remaining work is proposed.**
 The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
 does not authorize the remaining migration. React still runs the automatic policy.
 
@@ -14,6 +14,7 @@ user's library.
 The [virtual workspace](../../Cargo.toml) contains the [desktop package](../../src-tauri/Cargo.toml),
 [recording library](../../crates/floorpov-recording/Cargo.toml),
 [combat log library](../../crates/floorpov-combat-log/Cargo.toml),
+[capture library](../../crates/floorpov-capture/Cargo.toml),
 [storage library](../../crates/floorpov-storage/Cargo.toml) and
 [Warcraft Logs library](../../crates/floorpov-wcl/Cargo.toml). Cargo uses one
 [root lockfile](../../Cargo.lock) and `target/` directory. Add each library with its first behavior.
@@ -150,6 +151,18 @@ in-place overwrite with a different stamped MP4. The [segment tests](../../src-t
 exercise reserved publication and retained inputs after partial recovery or a failed move.
 
 ## 5. Capture and diagnostics
+
+The desktop uses `floorpov-capture` for [MP4 flags, probes, fragment completeness and color tags](../../crates/floorpov-capture/src/mp4.rs)
+and [packet timing, cuts and join verification](../../crates/floorpov-capture/src/packets.rs).
+The desktop supplies the FFmpeg path and still runs the writers, diagnostics and
+[recovery and publication](09-storage.md#publication-and-recovery). Storage checks ownership.
+
+Run `cargo test --locked -p floorpov-capture` for in-memory MP4 and packet report tests.
+They cover torn fragments, invalid timestamps, reordered frames, changes at cuts,
+rounding, audio end times and lost packets without running FFmpeg. Check that the library
+has no dependencies with `cargo tree --locked -p floorpov-capture --depth 1`.
+
+### Proposed next steps
 
 Adapt the existing [Recorder interface](../../src-tauri/src/recording/session/mod.rs) so
 `floorpov-capture` receives capture options, a target and cancellation rather than the app's

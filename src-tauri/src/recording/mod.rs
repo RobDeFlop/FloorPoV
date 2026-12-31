@@ -1,12 +1,11 @@
 mod audio_pipeline;
 mod ffmpeg;
 mod model;
-mod mp4;
-mod packets;
 mod segments;
 pub(crate) mod session;
 mod window_capture;
 
+use floorpov_capture::{mp4, packets};
 use floorpov_storage as storage;
 use floorpov_storage::quota::prepare_recording_storage;
 use std::path::Path;

@@ -55,6 +55,12 @@ an audio handoff. The GPU test has its own fixture clock. Neither path offsets m
 The [60 FPS trial](../spikes/002-nvenc-60-fps.md) compares both signals and markers in
 the published file, including the effect of joining segments.
 
+For a segment join, [boundaries](../../crates/floorpov-capture/src/packets.rs) takes the
+longest interval required by the wall clock and both tracks' decode and presentation
+timestamps. It rounds up to whole microseconds. For a clocked cut, `verify_clocked`
+checks video order and span, whether audio was requested and, if so, that its end is
+less than 50 ms from the cutoff. Packet timing alone cannot establish audible sync.
+
 The queue carries bytes, not a capture timestamp per packet. A full queue drops incoming
 chunks. A timed-out or blocked socket write increments a counter and moves on without
 retrying that buffer. Other write errors stop the writer. An expected disconnect at

@@ -28,7 +28,8 @@ Pages 01–11 describe the checked-in implementation. The recording pages cover 
 the target and the current dependency rules. Page 14 links the workspace checks and tests
 for the standalone recording policy, combat log readers and Warcraft Logs scans, selection,
 authentication, API client, payloads, file uploads and live reports. It also covers
-[recording metadata](09-storage.md#metadata-updates) and proposes the remaining migration.
+[recording metadata](09-storage.md#metadata-updates) and [media checks](14-migration-plan.md#5-capture-and-diagnostics)
+and proposes the remaining migration.
 Update the affected pages with the code. Cite a symbol or focused test for behavior and a
 [trial report](../spikes/README.md) for results that depend on a machine or service.
 

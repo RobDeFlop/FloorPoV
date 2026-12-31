@@ -24,6 +24,9 @@ require forced termination and leave a [partial save](09-storage.md).
 
 [ffmpeg.rs](../../src-tauri/src/recording/ffmpeg.rs) searches resource and local executable
 locations, not the shell PATH. The encoder list describes the binary.
+The desktop passes the selected executable path to the
+[packet reader](../../crates/floorpov-capture/src/packets.rs). It streams FFmpeg's `framecrc`
+report without decoding frames or looking up a separate `ffprobe` binary.
 The [startup probe](../../src-tauri/src/recording/session/probe.rs) checks an actual encode
 and decode and can reuse a recent matching result. Auto can retry another encoder before
 media starts. An explicit choice cannot silently change encoder.
