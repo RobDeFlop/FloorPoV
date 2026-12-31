@@ -8,18 +8,19 @@ Task: $ARGUMENTS
 
 If the task is empty, ask for it and stop. You coordinate, make no design or source edits,
 and retain final acceptance. Follow `AGENTS.md` and the `pi-subagents` skill. Use `subagent`
-with fresh context in this checkout, one child at a time. Wait for each result. Pass paths,
-criteria and prior decisions explicitly. Relay questions to the user and resume only after
+with fresh context for initial launches in this checkout, one child at a time. Wait for each result.
+Pass paths, criteria and prior decisions explicitly. Relay questions to the user and resume only after
 answers. Follow the agent workflow in `AGENTS.md`. Only you manage branches, commits,
 pushes and PRs. Tell each child to use Git and GitHub only for reading.
 
 For large tasks, run steps 1–6 separately for each independently testable change.
 Allow at most three reviewer rounds per change, including visual fixes. Stop and report
-if another edit would require a fourth review.
+if another edit would require a fourth review. Otherwise continue through all changes.
 
 1. **Brief.** Read the relevant code and record the baseline, including untracked files and
-   pre-existing diffs in scope. Protect unrelated work. Summarize scope, acceptance criteria,
-   tests and exclusions. For a new or changed visible layout, control or interaction, include
+   pre-existing diffs in scope. Protect unrelated work. Fill out `docs/agents/task-brief.md` in context.
+   Share a short summary. Ask only about unresolved decisions that affect the outcome.
+   For a new or changed visible layout, control or interaction, include
    the UI stages below. Skip both for backend, copy-only or other nonvisual changes.
 2. **UI design.** Confirm missing Mazok brief details together: direction or references,
    screens, widths, platform, inputs and scope. Propose desktop, pointer and keyboard.
@@ -29,22 +30,28 @@ if another edit would require a fourth review.
    Ensure `design/` exists (`mkdir -p design`). Give `designer` the absolute
    `design/<slug>.mazok` path and brief. Present alternatives for new screens. Require READY,
    a saved and checked design, resolved decisions and a standalone `docs/design/specs/<slug>.md`
-   before implementation. Stop if blocked.
+   before implementation. Add the spec to the brief. Stop if blocked.
 3. **Implement.** Assign `worker` the brief, scope, baseline and spec path if present. It alone
    edits code and tests. Implement only the feature. `Behind /` context and comparison pages
    are not deliverables. No design edits, reinterpretation of unresolved choices or progress
    files. Require relevant project checks with results: `bunx tsc --noEmit` and `bun test`
    for frontend; `cargo fmt --check`, `cargo check` and `cargo test` in `src-tauri` for Rust.
-   Return changed paths, test evidence and remaining risks. Resolve failures before approval.
+   Keep the worker run ID. Require changed paths, test evidence and remaining risks.
+   Resolve blocked work and failing checks before review.
 4. **Review.** Give a fresh read-only `reviewer` the brief, spec, exact task diff (including
-   added files), baseline and test results. Require a verdict with file/line evidence for
-   defects. For UI tasks, explicitly instruct `reviewer` to check every affected control,
+   added files), baseline and prior findings verbatim. Withhold the worker's explanation,
+   test results and your opinion. Require the format in `.pi/agents/reviewer.md`.
+   For UI tasks, explicitly instruct `reviewer` to check every affected control,
    panel, list and screen against `docs/design/specs/TEMPLATE.md`. Verify each `N/A` against
    the intended behavior and code. Check narrow layouts, content boundaries, collisions and
    any unintended changes to surrounding UI. Block approval for unjustified exclusions or
    applicable states missing a Mazok ID or implementation. Route design gaps to `designer`, then send
-   the updated spec and required fixes to `worker` for implementation and retesting.
-   Review again. Escalate disputes. Never count an incomplete review as approval.
+   the updated spec to the worker. On any required fix (including visual or CI failures),
+   use `subagent_resume` with the worker ID and verbatim findings. Save the returned
+   ID for the next fix. If unavailable, hand off the brief, current diff and findings
+   to a fresh worker. Retest and start a fresh reviewer every round.
+   Require fixes for blockers and majors. Report deferred minors. Resolve disputes
+   against code and requirements or ask the user. Never treat missing review as approval.
 5. **UI verification after approval.** Capture each applicable state in the running app,
    including the specified collision cases. Compare controls to their variants; don't expect
    kit or comparison pages in the app. Keep screenshots outside git. For a browser-compatible state,
