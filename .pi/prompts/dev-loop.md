@@ -17,6 +17,44 @@ For large tasks, run steps 1–6 separately for each independently testable chan
 Allow at most three reviewer rounds per change, including visual fixes. Stop and report
 if another edit would require a fourth review. Otherwise continue through all changes.
 
+## Select reasoning for each launch
+
+Classify the work before launching a child. Use the role's configured model with
+a thinking suffix in the `model` field, for example `openai-codex/gpt-6.3-astra:high`
+for Astra. Resolve the provider/model from the role settings or inherited session.
+Respect explicit user choices and model limits. If the level is unavailable, keep
+the configured default and report the limitation. Do not silently switch providers.
+
+| Work | Role | Level |
+| --- | --- | --- |
+| Broad code lookup when needed | scout | low |
+| Small mechanical change with known fix | worker | low |
+| Feature, UI implementation, API or refactor | worker | medium |
+| Design or visual comparison | designer | medium |
+| Independent review | reviewer | high |
+| Architecture tradeoff or complex diagnosis | oracle | high |
+| Complex debugging | worker | high |
+| Particularly difficult bug with conflicting evidence | worker | xhigh |
+
+Use scout or oracle only when needed. Ask for analysis only, no edits.
+Keep the lead responsible for decisions. Record the chosen level in the handoff.
+
+## Handle repeated failures
+
+Count failed fixes of the same defect, not unrelated findings or infrastructure
+failures. Never exceed the review limit above or bypass a required user decision.
+
+- First failure: resume the same worker with the failing case and evidence.
+- Second failure: raise the worker one level (low → medium → high → xhigh).
+  A resume keeps its model. For a level change launch a fresh worker with the
+  brief, baseline, current diff, prior findings, attempts and failing check.
+  Track its new run ID. At the ceiling resume the current worker.
+- Third failure: request a fresh high-level oracle diagnosis before another fix.
+  If a review round remains, allow one targeted attempt with the diagnosis.
+  Otherwise stop. If unresolved, report the evidence and decision needed.
+
+## Run the change
+
 1. **Brief.** Read the relevant code and record the baseline, including untracked files and
    pre-existing diffs in scope. Protect unrelated work. Fill out `docs/agents/task-brief.md` in context.
    Share a short summary. Ask only about unresolved decisions that affect the outcome.
@@ -48,7 +86,8 @@ if another edit would require a fourth review. Otherwise continue through all ch
    any unintended changes to surrounding UI. Block approval for unjustified exclusions or
    applicable states missing a Mazok ID or implementation. Route design gaps to `designer`, then send
    the updated spec to the worker. On any required fix (including visual or CI failures),
-   use `subagent_resume` with the worker ID and verbatim findings. Save the returned
+   follow the escalation rules above. Normally use `subagent_resume` with the worker
+   ID and verbatim findings. Save the returned
    ID for the next fix. If unavailable, hand off the brief, current diff and findings
    to a fresh worker. Retest and start a fresh reviewer every round.
    Require fixes for blockers and majors. Report deferred minors. Resolve disputes
