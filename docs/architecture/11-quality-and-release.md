@@ -18,8 +18,14 @@ also runs Cargo check in Rust modes. It does not run commitlint or opt-in hardwa
 For quick feedback use `bun run check -Changed` (optionally with `-Since <commit>`).
 Changes confined to `src/` and `tests/` select frontend checks. Changes confined
 to `src-tauri/` and `crates/` select Rust checks. Other combinations run the full gate.
-`-Backend -Test <name>` and `-Frontend -FrontendTest <file>` run only the named tests
-and source budget. A filter that runs no tests fails. Rerun without filters before review.
+For Rust changes the gate checks the packages that own the changed paths. If a
+path has no known owner, it checks the workspace. Select a package explicitly with
+`bun run check -Backend -Package FloorPoV`. This does not test downstream consumers.
+
+Use `-Backend -Test <name>` (optionally with `-Package`) or
+`-Frontend -FrontendTest <file>` for focused tests. Source budgets and available
+workspace dependency checks still run. A filter that runs no tests fails.
+Run `bun run check -Full` before review to include consumers and the build.
 
 [Source budgets](../../scripts/source-budget.ts) apply to the CLI and CI. New files
 have a 600-line budget. Lines exceeding 150 characters count separately, excluding
