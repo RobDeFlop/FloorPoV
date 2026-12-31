@@ -1,4 +1,4 @@
-# Adapted from Parties. See docs/agents/parties-license.txt.
+# See docs/agents/third-party-notices.txt.
 <#
 .SYNOPSIS
   Checks the hard limits of .claude/rules/clean-code.md: 150 characters a line, 600 lines a file.

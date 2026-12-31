@@ -1,4 +1,4 @@
-# See docs/agents/parties-license.txt.
+# See docs/agents/third-party-notices.txt.
 <#
 .SYNOPSIS
   PostToolUse hook: checks the file Claude just edited against the clean code limits.

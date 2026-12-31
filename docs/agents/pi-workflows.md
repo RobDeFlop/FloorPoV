@@ -85,13 +85,11 @@ for handling existing exceptions.
 - If the loop stalls, inspect the open finding IDs and evidence before revising
   the brief. Keep unrelated changes and active branches intact.
 
-## Reference and differences
+## Implementation notes
 
-Adapted from [Parties](https://github.com/Parties-App/parties/tree/c811b08472362daabc976a6831ae0248df999698/.claude)
-under its [MIT license](parties-license.txt). The brief keeps all nine sections.
-Pi roles replace Claude agents. A native Pi hook and the Claude settings entry
-share one PowerShell checker. FloorPoV uses React, Tauri and Mazok, checks the
-selected suites before merge and keeps real screenshot verification mandatory.
-The gate chooses by area rather than Parties package names. Its optional filters
+Pi roles use project-specific permissions. A native Pi hook and the Claude settings
+entry share one PowerShell checker. The gate chooses by area. Its optional filters
 accept test names or files instead of arbitrary command arguments. The loop
 preserves the PR branch and cleans up only disposable work it owns.
+
+[License notices](third-party-notices.txt)

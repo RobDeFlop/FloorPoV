@@ -1,5 +1,4 @@
-Portions of the agent roles, rules, workflows, templates and limits checks
-adapted from https://github.com/Parties-App/parties/tree/c811b08472362daabc976a6831ae0248df999698
+Portions of the agent roles, rules, workflows, templates and source checks:
 
 MIT License
 
