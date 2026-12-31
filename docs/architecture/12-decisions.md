@@ -28,8 +28,8 @@ an entry and link the replacement.
 ## Target decisions
 
 [ADR 0001](../adr/0001-recording-workspace.md) records the owner's acceptance of T-01 through
-T-13. T-07, T-08, T-12 and T-13 are implemented. T-06 has a standalone implementation.
-T-09 is partially implemented. The other IDs remain targets for the running app.
+T-13. T-07 through T-09, T-12 and T-13 are implemented. T-06 has a standalone implementation.
+The other IDs remain targets for the running app.
 Keep the IDs and add implementation evidence as changes land. See the
 [target architecture](13-target-architecture.md) for how the decisions fit together.
 
@@ -60,13 +60,14 @@ For T-08 the desktop uses [floorpov-combat-log](../../crates/floorpov-combat-log
 for [log interpretation](06-combat-log.md). The [reader comparison](../../src-tauri/src/combat_log/import.rs)
 checks the same synthetic log through live, debug and import paths.
 
-For T-09 `floorpov-wcl` handles [activity selection](../../crates/floorpov-wcl/src/selection.rs),
+For T-09 `floorpov-wcl` handles [scan sessions](../../crates/floorpov-wcl/src/scan.rs),
+[activity selection](../../crates/floorpov-wcl/src/selection.rs),
 [authentication state](../../crates/floorpov-wcl/src/auth_service.rs), [API requests](../../crates/floorpov-wcl/src/client.rs),
 [upload payloads](../../crates/floorpov-wcl/src/payload.rs),
 [file uploads and segment delivery](../../crates/floorpov-wcl/src/upload.rs) and
 [live reports and final drain](../../crates/floorpov-wcl/src/live.rs). The desktop
-still manages [saved login storage](../../src-tauri/src/wcl_upload/auth.rs),
-[scan sessions, live log I/O and worker dispatch](../../src-tauri/src/wcl_upload/core.rs). The
+manages [saved login storage](../../src-tauri/src/wcl_upload/auth.rs),
+[log I/O and worker dispatch](../../src-tauri/src/wcl_upload/core.rs). The
 [parser and live stop rules](10-warcraft-logs.md) in D-04 and D-05 still apply.
 
 The [save-error revision](../adr/0001-recording-workspace.md#follow-up-keep-recording-after-save-errors)

@@ -1,8 +1,7 @@
 use floorpov_wcl::{
-    check_cancelled, ends_activity_boundary, normalize_report_description,
-    parse_start_date_from_filename, starts_activity_boundary, ActivityScan, FileUpload, LiveEvent,
-    LiveLog, LiveUpload, ParserFight, UploadError, UploadParser, WclAuthService, WclSession,
-    BATCH_SIZE, LIVE_MAX_READ_LINES_PER_POLL,
+    check_cancelled, normalize_report_description, parse_start_date_from_filename, CompletedScan,
+    FileUpload, LiveEvent, LiveLog, LiveUpload, LogFingerprint, RunningScan, SelectionUse,
+    UploadError, UploadParser, WclAuthService, WclSession, LIVE_MAX_READ_LINES_PER_POLL,
 };
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -11,7 +10,7 @@ use std::io::{self, BufRead, BufReader, Read, Take};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 use tauri::AppHandle;
 use tokio::sync::watch;
 
@@ -28,13 +27,12 @@ use crate::wcl_upload::filesystem::{
 };
 use crate::wcl_upload::parser::ParserBridge;
 use crate::wcl_upload::state::{
-    begin_scan_session, begin_upload_session, clear_scan, end_scan_session, end_upload_session,
-    get_scan, set_live_report_info, PendingLiveUpload, ACTIVE_LIVE_UPLOAD, ACTIVE_UPLOAD,
+    begin_upload_session, end_upload_session, set_live_report_info, PendingLiveUpload,
+    ACTIVE_LIVE_UPLOAD, ACTIVE_UPLOAD, SCANS,
 };
 use crate::wcl_upload::types::{
     FetchWclGuildsResponse, StartWclLiveUploadRequest, StartWclLiveUploadResponse,
     StartWclUploadRequest, StartWclUploadResponse, WclLiveUploadState, WclLogScanResponse,
-    WclScanSession,
 };
 use crate::wcl_upload::validation::validate_request;
 
@@ -58,14 +56,8 @@ pub async fn scan_wcl_log(
     }
 
     let app_handle_for_task = app_handle.clone();
-    let response = run_scan_task(move |cancel_flag| {
-        run_log_scan(
-            app_handle_for_task,
-            log_file_path,
-            region,
-            session,
-            cancel_flag,
-        )
+    let response = run_scan_task(move |scan| {
+        run_log_scan(app_handle_for_task, log_file_path, region, session, scan)
     })
     .await?;
     emit_log_scan_progress(
@@ -78,37 +70,24 @@ pub async fn scan_wcl_log(
 }
 
 async fn run_scan_task(
-    scan: impl FnOnce(Arc<AtomicBool>) -> Result<WclScanSession, UploadError> + Send + 'static,
+    scan: impl FnOnce(RunningScan<'static>) -> Result<CompletedScan<'static>, UploadError>
+        + Send
+        + 'static,
 ) -> Result<WclLogScanResponse, String> {
-    let cancel_flag = begin_scan_session()?;
-    let result = tokio::task::spawn_blocking(move || scan(cancel_flag))
+    let running = SCANS.begin()?;
+    tokio::task::spawn_blocking(move || scan(running))
         .await
-        .map_err(|error| format!("Combat-log scan task failed: {error}"))
-        .and_then(|result| result.map_err(|error| error.to_string()));
-    end_scan_session(result)
+        .map_err(|error| format!("Combat-log scan task failed: {error}"))?
+        .map_err(|error| error.to_string())?
+        .publish()
 }
 
 pub fn cancel_wcl_log_scan() -> Result<(), String> {
-    crate::wcl_upload::state::cancel_scan_session()
+    SCANS.cancel()
 }
 
 pub fn validate_wcl_upload_scan(request: &StartWclUploadRequest) -> Result<(), String> {
-    validate_request(request)?;
-    let scan = get_scan(
-        request
-            .scan_id
-            .as_deref()
-            .ok_or_else(|| "Scan the combat log before uploading".to_string())?,
-    )?;
-    validate_scan_fingerprint(&scan, &request.log_file_path)?;
-    for activity_id in &request.selected_activity_ids {
-        if !scan.activity_fight_keys.contains_key(activity_id) {
-            return Err(
-                "The selected activities are no longer available. Scan the file again.".to_string(),
-            );
-        }
-    }
-    Ok(())
+    selected_fight_keys_for_request(request, SelectionUse::Validate).map(|_| ())
 }
 
 fn run_log_scan(
@@ -116,8 +95,8 @@ fn run_log_scan(
     log_file_path: String,
     region: u8,
     session: WclSession,
-    cancel_flag: Arc<AtomicBool>,
-) -> Result<WclScanSession, UploadError> {
+    scan: RunningScan<'static>,
+) -> Result<CompletedScan<'static>, UploadError> {
     let log_path = PathBuf::from(log_file_path.trim());
     let metadata = std::fs::metadata(&log_path)?;
     let file_name = log_path
@@ -135,7 +114,7 @@ fn run_log_scan(
         0,
         total_bytes,
     );
-    check_cancelled(&cancel_flag)?;
+    scan.check_cancelled()?;
     let node_binary_path = resolve_node_binary_path(&app_handle)?;
     check_node_runtime(&node_binary_path)?;
     let parser_assets = session.fetch_parser_assets()?;
@@ -151,9 +130,14 @@ fn run_log_scan(
         parser.set_start_date(&start_date)?;
     }
 
-    let scan = read_scan_batches(
+    scan.read(
+        file_name,
+        LogFingerprint {
+            canonical_path,
+            file_size_bytes: total_bytes,
+            modified_at_ms,
+        },
         BufReader::new(File::open(&log_path)?),
-        &cancel_flag,
         |batch| {
             parser.parse_lines(batch, region)?;
             let fights = parser.collect_fights(true)?.fights;
@@ -168,80 +152,7 @@ fn run_log_scan(
                 total_bytes,
             );
         },
-    )?;
-
-    if scan.is_empty() {
-        return Err(UploadError::Message(
-            "No fights or activities were detected in this combat log".to_string(),
-        ));
-    }
-
-    let (groups, activity_fight_keys) = scan.finish();
-    if groups.is_empty() {
-        return Err(UploadError::Message(
-            "No selectable activities were detected in this combat log".to_string(),
-        ));
-    }
-    let scan_id = format!(
-        "scan-{}",
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or_default()
-    );
-    Ok(WclScanSession {
-        response: WclLogScanResponse {
-            scan_id,
-            file_name,
-            file_size_bytes: total_bytes,
-            modified_at_ms,
-            groups,
-        },
-        canonical_path,
-        activity_fight_keys,
-    })
-}
-
-fn read_scan_batches(
-    mut reader: impl BufRead,
-    cancel_flag: &AtomicBool,
-    mut parse_batch: impl FnMut(&[String]) -> Result<Vec<ParserFight>, UploadError>,
-    mut report_progress: impl FnMut(u64),
-) -> Result<ActivityScan, UploadError> {
-    let mut flush = |batch: &mut Vec<String>, scan: &mut ActivityScan| -> Result<(), UploadError> {
-        if !batch.is_empty() {
-            let fights = parse_batch(batch)?;
-            check_cancelled(cancel_flag)?;
-            scan.record_batch(fights);
-            batch.clear();
-        }
-        Ok(())
-    };
-    let mut line = String::new();
-    let mut batch = Vec::with_capacity(BATCH_SIZE);
-    let mut processed_bytes = 0u64;
-    let mut scan = ActivityScan::default();
-
-    loop {
-        check_cancelled(cancel_flag)?;
-        line.clear();
-        let bytes_read = reader.read_line(&mut line)?;
-        if bytes_read == 0 {
-            flush(&mut batch, &mut scan)?;
-            return Ok(scan);
-        }
-        processed_bytes = processed_bytes.saturating_add(bytes_read as u64);
-        let trimmed_line = line.trim_end_matches(['\r', '\n']);
-        if starts_activity_boundary(trimmed_line) {
-            flush(&mut batch, &mut scan)?;
-        }
-        scan.observe_line(trimmed_line);
-        batch.push(trimmed_line.to_string());
-        if ends_activity_boundary(trimmed_line) || batch.len() >= BATCH_SIZE {
-            flush(&mut batch, &mut scan)?;
-            report_progress(processed_bytes);
-        }
-    }
+    )
 }
 
 fn file_modified_at_ms(metadata: &std::fs::Metadata) -> Result<u64, UploadError> {
@@ -254,26 +165,18 @@ fn file_modified_at_ms(metadata: &std::fs::Metadata) -> Result<u64, UploadError>
         .as_millis() as u64)
 }
 
-fn validate_scan_fingerprint(scan: &WclScanSession, requested_path: &str) -> Result<(), String> {
+fn log_fingerprint(requested_path: &str) -> Result<LogFingerprint, String> {
     let current_path = PathBuf::from(requested_path.trim())
         .canonicalize()
         .map_err(|error| format!("Could not re-check combat log before upload: {error}"))?;
-    if current_path.to_string_lossy() != scan.canonical_path {
-        return Err(
-            "The selected combat log path changed since scanning. Scan it again.".to_string(),
-        );
-    }
     let metadata = std::fs::metadata(&current_path)
         .map_err(|error| format!("Could not re-check combat log before upload: {error}"))?;
     let modified_at_ms = file_modified_at_ms(&metadata).map_err(|error| error.to_string())?;
-    if metadata.len() != scan.response.file_size_bytes
-        || modified_at_ms != scan.response.modified_at_ms
-    {
-        return Err(
-            "The combat log changed since scanning. Scan it again before uploading.".to_string(),
-        );
-    }
-    Ok(())
+    Ok(LogFingerprint {
+        canonical_path: current_path.to_string_lossy().into_owned(),
+        file_size_bytes: metadata.len(),
+        modified_at_ms,
+    })
 }
 
 pub async fn start_wcl_upload(
@@ -282,8 +185,7 @@ pub async fn start_wcl_upload(
     session: WclSession,
     user_name: Option<String>,
 ) -> Result<StartWclUploadResponse, String> {
-    let selected_fight_keys = selected_fight_keys_for_request(&request)?;
-    clear_scan()?;
+    let selected_fight_keys = selected_fight_keys_for_request(&request, SelectionUse::Upload)?;
 
     let cancel_flag = begin_upload_session()?;
     let app_handle_for_task = app_handle.clone();
@@ -321,26 +223,15 @@ pub async fn start_wcl_upload(
 
 fn selected_fight_keys_for_request(
     request: &StartWclUploadRequest,
+    usage: SelectionUse,
 ) -> Result<HashSet<String>, String> {
-    validate_wcl_upload_scan(request)?;
-    let scan_id = request
-        .scan_id
-        .as_deref()
-        .ok_or_else(|| "Scan the combat log before uploading".to_string())?;
-    let scan = get_scan(scan_id)?;
-    let mut keys = HashSet::new();
-    for activity_id in &request.selected_activity_ids {
-        let Some(activity_keys) = scan.activity_fight_keys.get(activity_id) else {
-            return Err(
-                "The selected activities are no longer available. Scan the file again.".to_string(),
-            );
-        };
-        keys.extend(activity_keys.iter().cloned());
-    }
-    if keys.is_empty() {
-        return Err("The selected activities contain no uploadable fights".to_string());
-    }
-    Ok(keys)
+    validate_request(request)?;
+    SCANS.selected_fight_keys(
+        request.scan_id.as_deref(),
+        &request.selected_activity_ids,
+        || log_fingerprint(&request.log_file_path),
+        usage,
+    )
 }
 
 pub fn cancel_wcl_upload() -> Result<(), String> {
@@ -906,12 +797,11 @@ fn count_file_lines(path: &Path, cancel_flag: &Arc<AtomicBool>) -> Result<u64, U
 #[cfg(test)]
 mod tests {
     use super::{
-        begin_scan_session, begin_upload_session, cancel_wcl_log_scan, cancel_wcl_upload,
-        check_cancelled, clear_scan, end_scan_session, end_upload_session, file_modified_at_ms,
-        get_scan, read_live_log_lines, read_scan_batches, run_scan_task,
-        selected_fight_keys_for_request, validate_wcl_upload_scan, AtomicBool, DesktopLiveLog,
-        Ordering, StartWclUploadRequest, UploadError, WclLogScanResponse, WclScanSession,
-        LIVE_MAX_READ_LINES_PER_POLL,
+        begin_upload_session, cancel_wcl_log_scan, cancel_wcl_upload, check_cancelled,
+        end_upload_session, log_fingerprint, read_live_log_lines, run_scan_task,
+        selected_fight_keys_for_request, validate_wcl_upload_scan, AtomicBool, CompletedScan,
+        DesktopLiveLog, LogFingerprint, Ordering, RunningScan, SelectionUse, StartWclUploadRequest,
+        UploadError, LIVE_MAX_READ_LINES_PER_POLL, SCANS,
     };
     use floorpov_wcl::{
         fight_selection_key, AddSegmentRequest, CollectFightsResponse, CollectMasterInfoResponse,
@@ -940,16 +830,21 @@ mod tests {
     }
 
     fn scan_incomplete_activity(
-        cancel_flag: &AtomicBool,
+        scan: RunningScan<'static>,
         on_parse: impl Fn(),
-    ) -> Result<WclScanSession, UploadError> {
+    ) -> Result<CompletedScan<'static>, UploadError> {
         let log = concat!(
             "7/17/2026 18:16:18.128  ENCOUNTER_START,42,Queen,16,20,1\n",
             "7/17/2026 18:16:19.128  SPELL_DAMAGE,1"
         );
-        let scan = read_scan_batches(
+        scan.read(
+            "WoWCombatLog.txt".into(),
+            LogFingerprint {
+                canonical_path: "WoWCombatLog.txt".into(),
+                file_size_bytes: log.len() as u64,
+                modified_at_ms: 0,
+            },
             log.as_bytes(),
-            cancel_flag,
             |batch| {
                 assert_eq!(batch.join("\n"), log);
                 on_parse();
@@ -958,19 +853,21 @@ mod tests {
                 }))?])
             },
             |_| panic!("the incomplete activity should flush only at EOF"),
-        )?;
-        let (groups, activity_fight_keys) = scan.finish();
-        Ok(WclScanSession {
-            response: WclLogScanResponse {
-                scan_id: "scan-incomplete".into(),
-                file_name: "WoWCombatLog.txt".into(),
-                file_size_bytes: log.len() as u64,
-                modified_at_ms: 0,
-                groups,
-            },
-            canonical_path: "WoWCombatLog.txt".into(),
-            activity_fight_keys,
-        })
+        )
+    }
+
+    fn assert_no_selection() {
+        assert_eq!(
+            SCANS
+                .selected_fight_keys(
+                    Some("scan-incomplete"),
+                    &["activity-0".into()],
+                    || panic!(),
+                    SelectionUse::Validate
+                )
+                .unwrap_err(),
+            "The combat-log scan has expired. Scan the file again."
+        );
     }
 
     #[test]
@@ -980,33 +877,47 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let cancelled = run_scan_task(|flag| {
-                let result = scan_incomplete_activity(&flag, || cancel_wcl_log_scan().unwrap());
+            let cancelled = run_scan_task(|scan| {
+                let result = scan_incomplete_activity(scan, || cancel_wcl_log_scan().unwrap());
                 assert!(matches!(result, Err(UploadError::Cancelled)));
                 result
             })
             .await;
             assert_eq!(cancelled.unwrap_err(), UploadError::Cancelled.to_string());
-            assert!(get_scan("scan-incomplete").is_err());
+            assert_no_selection();
 
-            let late_result = run_scan_task(|flag| {
-                let session = scan_incomplete_activity(&flag, || {})?;
+            let late_result = run_scan_task(|scan| {
+                let session = scan_incomplete_activity(scan, || {})?;
                 cancel_wcl_log_scan().unwrap();
                 Ok(session)
             })
             .await;
             assert_eq!(late_result.unwrap_err(), UploadError::Cancelled.to_string());
-            assert!(get_scan("scan-incomplete").is_err());
+            assert_no_selection();
 
-            let retry = run_scan_task(|flag| scan_incomplete_activity(&flag, || {}))
+            let retry = run_scan_task(|scan| scan_incomplete_activity(scan, || {}))
                 .await
                 .unwrap();
             let groups = serde_json::to_value(&retry.groups).unwrap();
             assert_eq!(groups[0]["title"], "Queen");
             assert_eq!(groups[0]["activities"][0]["status"], "incomplete");
-            assert!(get_scan(&retry.scan_id).is_ok());
+            let validate = || {
+                SCANS.selected_fight_keys(
+                    Some(&retry.scan_id),
+                    &["activity-0".into()],
+                    || {
+                        Ok(LogFingerprint {
+                            canonical_path: "WoWCombatLog.txt".into(),
+                            file_size_bytes: retry.file_size_bytes,
+                            modified_at_ms: 0,
+                        })
+                    },
+                    SelectionUse::Validate,
+                )
+            };
+            validate().unwrap();
             cancel_wcl_log_scan().unwrap();
-            assert!(get_scan(&retry.scan_id).is_err());
+            assert!(validate().is_err());
         });
     }
 
@@ -1021,10 +932,10 @@ mod tests {
                 .await
                 .unwrap_err();
             assert!(error.starts_with("Combat-log scan task failed:"));
-            run_scan_task(|flag| scan_incomplete_activity(&flag, || {}))
+            run_scan_task(|scan| scan_incomplete_activity(scan, || {}))
                 .await
                 .unwrap();
-            clear_scan().unwrap();
+            cancel_wcl_log_scan().unwrap();
         });
     }
 
@@ -1042,38 +953,29 @@ mod tests {
         .map(String::from);
         fs::write(&log, lines.join("\n")).unwrap();
         let metadata = fs::metadata(&log).unwrap();
-        let cancel_flag = begin_scan_session().unwrap();
         let mut keys = Vec::new();
-        let scan = read_scan_batches(
-            std::io::BufReader::new(fs::File::open(&log).unwrap()),
-            &cancel_flag,
-            |batch| {
-                let fight: ParserFight = serde_json::from_value(serde_json::json!({
-                    "eventCount": 2, "eventsString": batch.join("\n")
-                }))?;
-                keys.push(fight_selection_key(&fight));
-                Ok(vec![fight])
-            },
-            |_| {},
-        )
-        .unwrap();
+        let scan = SCANS
+            .begin()
+            .unwrap()
+            .read(
+                "WoWCombatLog.txt".into(),
+                log_fingerprint(log.to_str().unwrap()).unwrap(),
+                std::io::BufReader::new(fs::File::open(&log).unwrap()),
+                |batch| {
+                    let fight: ParserFight = serde_json::from_value(serde_json::json!({
+                        "eventCount": 2, "eventsString": batch.join("\n")
+                    }))?;
+                    keys.push(fight_selection_key(&fight));
+                    Ok(vec![fight])
+                },
+                |_| {},
+            )
+            .unwrap();
         assert_eq!(keys.len(), 2);
-        let (groups, activity_fight_keys) = scan.finish();
-        end_scan_session(Ok(WclScanSession {
-            response: WclLogScanResponse {
-                scan_id: "scan-test".into(),
-                file_name: "WoWCombatLog.txt".into(),
-                file_size_bytes: metadata.len(),
-                modified_at_ms: file_modified_at_ms(&metadata).unwrap(),
-                groups,
-            },
-            canonical_path: log.canonicalize().unwrap().to_string_lossy().into_owned(),
-            activity_fight_keys,
-        }))
-        .unwrap();
+        let response = scan.publish().unwrap();
         let mut request = StartWclUploadRequest {
             log_file_path: log.to_string_lossy().into_owned(),
-            scan_id: Some("scan-test".into()),
+            scan_id: Some(response.scan_id),
             selected_activity_ids: vec![],
             description: None,
             region: 1,
@@ -1094,7 +996,7 @@ mod tests {
         for (index, key) in keys.into_iter().enumerate() {
             request.selected_activity_ids = vec![format!("activity-{index}")];
             assert_eq!(
-                selected_fight_keys_for_request(&request).unwrap(),
+                selected_fight_keys_for_request(&request, SelectionUse::Validate).unwrap(),
                 HashSet::from([key])
             );
         }
@@ -1109,10 +1011,10 @@ mod tests {
             .set_modified(metadata.modified().unwrap())
             .unwrap();
         assert_eq!(
-            selected_fight_keys_for_request(&request).unwrap_err(),
+            selected_fight_keys_for_request(&request, SelectionUse::Upload).unwrap_err(),
             "The combat log changed since scanning. Scan it again before uploading."
         );
-        clear_scan().unwrap();
+        cancel_wcl_log_scan().unwrap();
         fs::remove_dir_all(logs.parent().unwrap()).unwrap();
     }
 

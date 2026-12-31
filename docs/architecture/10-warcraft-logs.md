@@ -35,10 +35,12 @@ and runtime startup before attributing a failure to the log format.
 
 ## Activity selection
 
-The desktop scanner and [file uploader](../../crates/floorpov-wcl/src/upload.rs) split
-batches before activity starts and after activity ends.
-[ActivityScan](../../crates/floorpov-wcl/src/selection.rs) observes each line as the desktop
-reads it. When a batch flushes, it assigns parser fights to the activity on the first line.
+The [scanner](../../crates/floorpov-wcl/src/scan.rs) and
+[file uploader](../../crates/floorpov-wcl/src/upload.rs) split batches before raw activity
+starts, after ends and at 100,000 lines. They flush remaining lines at EOF.
+[ActivityScan](../../crates/floorpov-wcl/src/selection.rs) observes each line. It assigns
+parser fights to the activity on the batch's first line and resets that association even
+when the parser returns no fights.
 An end marker alone belongs to the activity it closes. The scan reads only event names
 and timestamps from [floorpov-combat-log](../../crates/floorpov-combat-log/src/lib.rs).
 It does not advance the watcher's activity context or use its synthetic end triggers. See
@@ -57,17 +59,22 @@ an actor, ability, tuple or pet ID changes. The library
 `log.txt`. The client uses the server's `nextSegmentId` or increments the submitted ID
 if the response omits it. See `segment_number_uses_server_value_or_advances_once`.
 
-- **File:** [core.rs](../../src-tauri/src/wcl_upload/core.rs) scans activities and saves
-  a scan ID and fight mapping. Upload validates the selected IDs and the file's canonical
-  path, length and modification time. This is not a content hash. It resolves the selection
-  before clearing the scan. A changed file needs a fresh scan.
-  See `upload_selects_only_scanned_fights_and_rejects_a_replaced_log` for a replacement
-  with the same path and modification time but a different length.
-  The scanner checks for cancellation between lines and after parsing each batch.
-  [Scan state](../../src-tauri/src/wcl_upload/state.rs) serializes cancellation and publication.
-  Cancellation blocks a late result or clears an already published scan. See
-  `cancellation_during_the_final_batch_or_before_publication_allows_a_retry`.
-  The desktop opens the file, prepares the restricted parser and delivers progress events.
+- **File:** The [desktop](../../src-tauri/src/wcl_upload/core.rs) admits the worker, opens
+  the file, prepares the restricted parser and delivers progress events.
+  [ScanSessions](../../crates/floorpov-wcl/src/scan.rs) holds one running scan or published
+  selection. Starting a scan replaces the previous selection. Cancellation checks run
+  between lines, after parsing each batch and under the publication lock after worker join.
+  Cancellation blocks a late result or clears a published scan. Dropping an unpublished
+  scan releases its slot, including on worker failure. See the desktop tests
+  `cancellation_during_the_final_batch_or_before_publication_allows_a_retry` and
+  `a_panicked_scan_releases_its_slot`.
+
+  The library checks the scan ID again after the desktop reads the file's canonical path,
+  length and modification time in milliseconds. These values cannot prove file identity
+  or detect every content change. A mismatch requires a fresh scan. Validation leaves
+  the selection available. Upload resolves all selected IDs to fight keys before clearing
+  that same selection under the lock. See the [replacement and selection tests](../../crates/floorpov-wcl/src/scan/tests.rs).
+
   `FileUpload::run` filters each batch by the selected fight keys. The first matching
   batch supplies the report time range. No match means no report. Cancellation checks
   run between lines, before creating the report, before sends and before termination.

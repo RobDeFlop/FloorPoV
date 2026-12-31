@@ -1,8 +1,6 @@
 # 14. Migration plan
 
-**Steps 1 and 2 are implemented. Step 3 covers log interpretation, activity selection,
-authentication, API requests, payloads, file uploads, live reports and shared segment delivery so far.**
-The rest of the upload extraction and steps 4–6 remain proposals.
+**The code for steps 1–3 is in place. Steps 4–6 remain proposals.**
 The [workspace decision](../adr/0001-recording-workspace.md#follow-up-workspace-enforcement)
 does not authorize the remaining migration. React still runs the automatic policy.
 
@@ -77,6 +75,9 @@ or roster when B starts after A's cutoff.
 
 Run `cargo test --locked -p floorpov-wcl` for these offline checks:
 
+- [Scan sessions](../../crates/floorpov-wcl/src/scan/tests.rs): batch boundaries, byte
+  progress, cancellation between lines, retry after failure and fingerprint checks.
+  Replace the scan during a file recheck and confirm the old request cannot consume it.
 - [Activity selection](../../crates/floorpov-wcl/src/selection.rs): raw boundary times, group
   order, fight keys and membership.
 - [Authentication](../../crates/floorpov-wcl/src/auth_service.rs): use an in-memory store
@@ -103,11 +104,19 @@ file replacement with synthetic fights and no login or network requests.
 [Desktop tests](../../src-tauri/src/wcl_upload/state.rs) cover Stop during restoration
 and overlapping stops. `live_stop_drains_pending_lines_and_rotation_before_termination`
 in `core.rs` runs the library with synthetic files and a simulated parser and server.
-The desktop still coordinates scan batching, cancellation, publication, file validation
-and selection lookup. When moving that coordination, keep [saved login storage](../../src-tauri/src/wcl_upload/auth.rs),
+The same module checks cancellation during the final batch and before publication, and
+retry after a worker panic. The desktop keeps [saved login storage](../../src-tauri/src/wcl_upload/auth.rs),
 [resource lookup](../../src-tauri/src/wcl_upload/filesystem.rs), log I/O, worker dispatch
-and Tauri event delivery in the app. Preserve the [restricted Node process](10-warcraft-logs.md).
-Confirm upload errors never pause recording and recording stops never close live reports.
+and Tauri event delivery. With the bundled Node runtime, run
+`cargo test --locked -p FloorPoV wcl_upload::parser:: -- --ignored` for the
+[restricted process fixtures](../../src-tauri/src/wcl_upload/parser.rs).
+
+[Upload error handlers](../../src/contexts/WclUploadContext.tsx) update upload state, not
+[recording control](../../src/contexts/RecordingContext.tsx). The [sidebar](../../src/components/app/Sidebar.tsx)
+calls separate commands. [Recording Stop](../../src-tauri/src/recording/mod.rs) signals
+only the recording session. [Live report Stop](../../src-tauri/src/wcl_upload/mod.rs)
+uses the live upload slot. This is source evidence. The offline checks do not exercise
+simultaneous capture and upload in the running app, renderer loss or service delivery.
 
 ## 4. Recording library
 

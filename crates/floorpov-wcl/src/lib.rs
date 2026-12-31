@@ -5,6 +5,7 @@ mod client;
 mod error;
 mod live;
 mod payload;
+mod scan;
 mod selection;
 mod upload;
 pub use live::{LiveEvent, LiveLog, LiveUpload, LIVE_MAX_READ_LINES_PER_POLL};
@@ -26,9 +27,11 @@ pub use payload::{
     normalize_report_description, parse_start_date_from_filename, CollectFightsResponse,
     CollectMasterInfoResponse,
 };
-pub use selection::{
-    ends_activity_boundary, fight_selection_key, starts_activity_boundary, ActivityScan,
+pub use scan::{
+    CompletedScan, LogFingerprint, RunningScan, ScanSessions, SelectionUse, WclLogScanResponse,
 };
+pub use selection::fight_selection_key;
+use selection::{ends_activity_boundary, starts_activity_boundary, ActivityScan};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize)]

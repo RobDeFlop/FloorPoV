@@ -1,6 +1,6 @@
-use floorpov_wcl::{WclActivityGroup, WclGuild};
+use floorpov_wcl::WclGuild;
+pub use floorpov_wcl::WclLogScanResponse;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -71,23 +71,6 @@ pub struct WclLogScanProgressEvent {
     pub processed_bytes: u64,
     pub total_bytes: u64,
     pub percent: u8,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WclLogScanResponse {
-    pub scan_id: String,
-    pub file_name: String,
-    pub file_size_bytes: u64,
-    pub modified_at_ms: u64,
-    pub groups: Vec<WclActivityGroup>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct WclScanSession {
-    pub(crate) response: WclLogScanResponse,
-    pub(crate) canonical_path: String,
-    pub(crate) activity_fight_keys: HashMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]

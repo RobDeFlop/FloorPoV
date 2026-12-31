@@ -13,16 +13,6 @@ pub(crate) fn validate_request(request: &StartWclUploadRequest) -> Result<(), St
         return Err("Visibility must be one of: 0 (Public), 1 (Private), 2 (Unlisted)".to_string());
     }
 
-    if request.scan_id.as_deref().is_none_or(str::is_empty) {
-        return Err(
-            "Scan the combat log and select at least one activity before uploading".to_string(),
-        );
-    }
-
-    if request.selected_activity_ids.is_empty() {
-        return Err("Select at least one activity before uploading".to_string());
-    }
-
     Ok(())
 }
 
