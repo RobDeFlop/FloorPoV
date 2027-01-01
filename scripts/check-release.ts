@@ -8,9 +8,9 @@ const REPOSITORY = "https://github.com/RobDeFlop/FloorPoV";
 const EXPECTED_TAG = `v${config.version}`;
 
 export async function checkRelease(tag = EXPECTED_TAG, assets?: string): Promise<void> {
-  const tauriDir = join(import.meta.dir, "../src-tauri");
-  const cargo = Bun.TOML.parse(await Bun.file(join(tauriDir, "Cargo.toml")).text());
-  const lock = Bun.TOML.parse(await Bun.file(join(tauriDir, "Cargo.lock")).text());
+  const root = join(import.meta.dir, "..");
+  const cargo = Bun.TOML.parse(await Bun.file(join(root, "src-tauri/Cargo.toml")).text());
+  const lock = Bun.TOML.parse(await Bun.file(join(root, "Cargo.lock")).text());
   const app = lock.package.find((entry: { name: string }) => entry.name === cargo.package.name);
   assert.equal(tag, EXPECTED_TAG, `Expected release tag ${EXPECTED_TAG}`);
   assert.equal(pkg.version, config.version, "package.json version differs from Tauri");

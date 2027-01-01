@@ -1,0 +1,75 @@
+{"mazok":1}
+{"t":"file","name":"recording-save-warnings-first-read","widths":[1280,800],"phase":"approved"}
+{"t":"brief","idea":"Distinguish a failed first library read from a confirmed empty folder. Show recovery through the existing header Refresh button.","references":["recording-save-warnings-supplement.mazok:ys9fsm, otlxi7, 80dy0d"],"preferences":"Windows 800×500, 800×600, 1280×800. Match the original header and stable row gutter.","direction":"Keep the approved FloorPoV library crop. Inter approximates Segoe UI. Quiet neutral control with a white/45 focus ring, red-300 status text. No second action or empty-state decoration.","platform":"desktop","inputs":["pointer","keyboard"],"screens":["Home / Recent recordings"],"inventory":["Header refresh","First read"]}
+{"t":"token","id":"accent","kind":"color","value":"#6ee7b7","themes":{"light":"#047857"},"description":"Search focus."}
+{"t":"token","id":"edge","kind":"color","value":"#ffffff33","themes":{"light":"#11182733"},"description":"Control outlines."}
+{"t":"token","id":"error","kind":"color","value":"#fca5a5","themes":{"light":"#b91c1c"},"description":"Library read failure."}
+{"t":"token","id":"five","kind":"number","value":5,"description":"Refresh vertical padding.","role":"space"}
+{"t":"token","id":"gap","kind":"number","value":8,"description":"Control spacing.","role":"space"}
+{"t":"token","id":"ink","kind":"color","value":"#e5e7eb","themes":{"light":"#1f2937"},"description":"Primary labels."}
+{"t":"token","id":"line","kind":"color","value":"#ffffff26","themes":{"light":"#11182726"},"description":"Divider."}
+{"t":"token","id":"muted","kind":"color","value":"#9ca3af","themes":{"light":"#4b5563"},"description":"Secondary text."}
+{"t":"token","id":"one","kind":"number","value":1,"description":"Divider.","role":"border"}
+{"t":"token","id":"over","kind":"color","value":"#ffffff1a","themes":{"light":"#1118271a"},"description":"Pointer hover."}
+{"t":"token","id":"r","kind":"number","value":4,"description":"Small radius.","role":"radius"}
+{"t":"token","id":"ring","kind":"color","value":"#ffffff73","themes":{"light":"#11182773"},"description":"Header Refresh focus."}
+{"t":"token","id":"sm","kind":"number","value":14,"description":"Title.","role":"size"}
+{"t":"token","id":"surface","kind":"color","value":"#0e0e10","themes":{"dark":"#0e0e10","light":"#fcfcfd"},"description":"Library surface."}
+{"t":"token","id":"two","kind":"number","value":2,"description":"Focus ring.","role":"border"}
+{"t":"token","id":"ui","kind":"font","value":"Inter","description":"Segoe UI stand-in."}
+{"t":"token","id":"unit","kind":"number","value":16,"description":"Horizontal padding.","role":"space"}
+{"t":"token","id":"well","kind":"color","value":"#00000033","themes":{"light":"#4b556314"},"description":"Recessed field."}
+{"t":"token","id":"xs","kind":"number","value":12,"description":"Status.","role":"size"}
+{"t":"section","id":"screens","name":"Screens","order":"a2"}
+{"t":"section","id":"shared-components","name":"Shared components","order":"a1","role":"shared"}
+{"t":"section","id":"ui-kit","name":"UI kit","order":"a0","role":"kit"}
+{"t":"page","id":"hg18wv","section":"screens","name":"Screens","order":"a0"}
+{"t":"page","id":"7nsv9n","section":"screens","name":"Edge Cases","order":"a1"}
+{"t":"page","id":"emyat2","section":"screens","name":"Parts and states","order":"a2"}
+{"t":"set","id":"First read","description":"Show one library read error when no current results are available. Keep Refresh enabled after failure. Never imply a successful empty read.","kind":"feedback","notes":["Hide the error while retrying. Keep Search available and preserve its query."]}
+{"t":"set","id":"Header refresh","description":"Read the configured library again. Do not retry a save or dismiss missing video attempts.","kind":"button","axes":[{"key":"state","role":"state","values":["default","hover","pressed","focus","disabled"]}],"notes":["Use existing pressFeedback: hover lifts 1 px, press scales to .98. Busy rotates the existing icon."],"motion":[{"from":"*","to":"*","props":["fill"],"duration":150,"easing":"linear"}]}
+{"t":"node","id":"5eoukf","section":"screens","parent":"wcp0gi","order":"a0","kind":"instance","name":"Unavailable","style":{"width":"fill"},"component":"5y2nfn"}
+{"t":"node","id":"6mkkw5","section":"screens","parent":"mj4tfa","order":"a0","kind":"instance","name":"Unavailable","component":"5y2nfn","overrides":{"2f125e":{"style":{"height":189}},"bxct9a":{"component":"vjxks7"},"z4ewlq":{"style":{"display":"none"}}}}
+{"t":"node","id":"8ewpcs","section":"screens","parent":"m4a4br","order":"a0","kind":"instance","name":"Unavailable","component":"5y2nfn","overrides":{"bxct9a":{"component":"mzu910"}}}
+{"t":"node","id":"a8oho1","section":"screens","parent":"setxiv","order":"a2","kind":"text","name":"Pressed","text":"Pressed"}
+{"t":"node","id":"aqneal","section":"screens","parent":"setxiv","order":"a9","kind":"instance","name":"Loading","component":"vjxks7"}
+{"t":"node","id":"bev164","section":"screens","parent":"vhe1w6","order":"a0","kind":"instance","name":"Unavailable","component":"5y2nfn"}
+{"t":"node","id":"gc1cyv","section":"screens","parent":"setxiv","order":"a8","kind":"instance","name":"Focused","component":"mzu910"}
+{"t":"node","id":"m4a4br","section":"screens","order":"a1","kind":"frame","name":"Keyboard retry","style":{"background":[{"color":"$surface"}],"width":520}}
+{"t":"node","id":"mj4tfa","section":"screens","order":"a2","kind":"frame","name":"Retry pending","style":{"background":[{"color":"$surface"}],"width":520}}
+{"t":"node","id":"ot9l2g","section":"screens","parent":"setxiv","order":"a4","kind":"text","name":"Disabled","text":"Disabled"}
+{"t":"node","id":"ps7558","section":"screens","parent":"setxiv","order":"a7","kind":"instance","name":"Pressed","component":"pkbfv9"}
+{"t":"node","id":"qgut5t","section":"screens","parent":"setxiv","order":"a3","kind":"text","name":"Focus","text":"Focus"}
+{"t":"node","id":"qptm0p","section":"screens","parent":"setxiv","order":"a0","kind":"text","name":"Rest","text":"Rest"}
+{"t":"node","id":"s8w3hx","section":"screens","parent":"ys2rs3","order":"a0","kind":"instance","name":"Unavailable","component":"5y2nfn","overrides":{"4chnia":{"style":{"color":"$ink","stroke":{"color":"$accent","width":"$two","align":"outer"}},"text":"Hollow Gate"}}}
+{"t":"node","id":"setxiv","section":"screens","page":"emyat2","order":"a5","kind":"frame","name":"Header refresh states","style":{"background":[{"color":"$surface"}],"color":"$ink","display":"grid","font-family":"$ui","font-size":"$xs","gap":"$unit","grid-template-columns":"80px 80px 80px 80px 80px","line-height":"16px","padding":"$unit","width":496}}
+{"t":"node","id":"trzwp7","section":"screens","parent":"setxiv","order":"a5","kind":"instance","name":"Refresh","component":"7ukogz"}
+{"t":"node","id":"vhe1w6","section":"screens","order":"a0","kind":"frame","name":"First library read failed","style":{"background":[{"color":"$surface"}],"width":520}}
+{"t":"node","id":"wcp0gi","section":"screens","page":"7nsv9n","order":"a4","kind":"frame","name":"Wide failure","style":{"background":[{"color":"$surface"}],"width":1000}}
+{"t":"node","id":"wyrrqj","section":"screens","parent":"setxiv","order":"a1","kind":"text","name":"Hover","text":"Hover"}
+{"t":"node","id":"ys2rs3","section":"screens","page":"7nsv9n","order":"a3","kind":"frame","name":"Failed with a query","style":{"background":[{"color":"$surface"}],"width":520}}
+{"t":"node","id":"zyxep4","section":"screens","parent":"setxiv","order":"a6","kind":"instance","name":"Hover","component":"hqikkm"}
+{"t":"node","id":"2f125e","section":"shared-components","parent":"5y2nfn","order":"a4","kind":"frame","name":"Results","style":{"height":165,"margin":["$gap",0,0,0]}}
+{"t":"node","id":"4chnia","section":"shared-components","parent":"5y2nfn","order":"a2","kind":"text","name":"Query","style":{"background":[{"color":"$well"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":"$one","color":"$muted","font-family":"$ui","font-size":"$sm","line-height":"20px","padding":["$gap","$xs"]},"text":"Search by title, zone, encounter, or file name"}
+{"t":"node","id":"5y2nfn","section":"shared-components","order":"a0","kind":"component","name":"Unavailable","style":{"background":[{"color":"$surface"}],"border-color":"$line","border-style":"solid","border-width":["$one",0,0,0],"color":"$ink","font-family":"$ui","font-size":"$xs","height":336,"line-height":"16px","padding":["$xs","$unit"],"width":520},"set":"First read"}
+{"t":"node","id":"bxct9a","section":"shared-components","parent":"g7dqax","order":"a1","kind":"instance","name":"Action","component":"7ukogz"}
+{"t":"node","id":"d90vvt","section":"shared-components","parent":"swegd0","order":"a0","kind":"frame","name":"Frame","style":{"border-color":"$muted","border-style":"solid","border-width":[0,0,"$one",0],"height":3}}
+{"t":"node","id":"ef6o9n","section":"shared-components","parent":"lgg27p","order":"a1","kind":"text","name":"Your latest sessions across Myth","style":{"color":"$muted","margin":["$r",0,0,0]},"text":"Your latest sessions across Mythic+, raid, and PvP."}
+{"t":"node","id":"g7dqax","section":"shared-components","parent":"5y2nfn","order":"a0","kind":"frame","name":"Behind / Header","style":{"align-items":"center","display":"flex","justify-content":"space-between","padding":[0,"$gap",0,0]}}
+{"t":"node","id":"lgg27p","section":"shared-components","parent":"g7dqax","order":"a0","kind":"frame","name":"Frame"}
+{"t":"node","id":"pv64y6","section":"shared-components","parent":"lgg27p","order":"a0","kind":"frame","name":"Frame","style":{"align-items":"center","display":"flex","gap":"$gap"}}
+{"t":"node","id":"pvopnc","section":"shared-components","parent":"5y2nfn","order":"a1","kind":"text","name":"Behind / Search label","style":{"font-family":"$ui","font-size":"$sm","line-height":"20px","margin":["$gap",0]},"text":"Search"}
+{"t":"node","id":"swegd0","section":"shared-components","parent":"pv64y6","order":"a0","kind":"frame","name":"Frame","style":{"border-color":"$muted","border-radius":"$two","border-style":"solid","border-width":"$one","height":14,"padding":"$two","width":16}}
+{"t":"node","id":"z4ewlq","section":"shared-components","parent":"5y2nfn","order":"a3","kind":"text","name":"Error","style":{"color":"$error","margin":["$gap",0,0,0]},"text":"Could not load recordings from the output folder."}
+{"t":"node","id":"z99adc","section":"shared-components","parent":"pv64y6","order":"a1","kind":"text","name":"Recent recordings","style":{"font-family":"$ui","font-size":"$sm","font-weight":500,"line-height":"20px"},"text":"Recent recordings"}
+{"t":"node","id":"1m10s5","section":"ui-kit","parent":"pkbfv9","order":"a0","kind":"text","name":"↻  Refresh","style":{"background":[{"color":"$over"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":"$one","color":"$ink","font-family":"$ui","font-size":"$xs","line-height":"16px","padding":["$five",0],"text-align":"center"},"text":"↻  Refresh"}
+{"t":"node","id":"7ukogz","section":"ui-kit","order":"a0","kind":"component","name":"Refresh","style":{"background":[{"color":"$well"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":"$one","color":"$ink","font-family":"$ui","font-size":"$xs","line-height":"16px","padding":["$five",0],"text-align":"center","width":80},"variant":{"state":"default"},"set":"Header refresh"}
+{"t":"node","id":"h1k5xk","section":"ui-kit","parent":"mzu910","order":"a0","kind":"text","name":"↻  Refresh","text":"↻  Refresh"}
+{"t":"node","id":"hqikkm","section":"ui-kit","order":"a1","kind":"component","name":"Hover","style":{"background":[{"color":"$over"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":"$one","color":"$ink","font-family":"$ui","font-size":"$xs","line-height":"16px","padding":["$five",0],"text-align":"center","width":80},"variant":{"state":"hover"},"set":"Header refresh"}
+{"t":"node","id":"k3zboi","section":"ui-kit","parent":"7ukogz","order":"a0","kind":"text","name":"↻  Refresh","text":"↻  Refresh"}
+{"t":"node","id":"mzu910","section":"ui-kit","order":"a3","kind":"component","name":"Focused","style":{"background":[{"color":"$well"}],"border-color":"$edge","border-radius":"$r","border-style":"solid","border-width":"$one","color":"$ink","font-family":"$ui","font-size":"$xs","line-height":"16px","padding":["$five",0],"stroke":{"color":"$ring","width":"$two","align":"outer"},"text-align":"center","width":80},"variant":{"state":"focus"},"set":"Header refresh"}
+{"t":"node","id":"okx4sc","section":"ui-kit","parent":"vjxks7","order":"a0","kind":"text","name":"↺  Refresh","text":"↺  Refresh"}
+{"t":"node","id":"pkbfv9","section":"ui-kit","order":"a2","kind":"component","name":"Pressed","style":{"padding":[0,"$one"],"width":80},"variant":{"state":"pressed"},"set":"Header refresh"}
+{"t":"node","id":"vjxks7","section":"ui-kit","order":"a4","kind":"component","name":"Loading","style":{"background":[{"color":"$surface"}],"border-color":"$line","border-radius":"$r","border-style":"solid","border-width":"$one","color":"$muted","font-family":"$ui","font-size":"$xs","line-height":"16px","padding":["$five",0],"text-align":"center","width":80},"variant":{"state":"disabled"},"set":"Header refresh"}
+{"t":"node","id":"yhzanm","section":"ui-kit","parent":"hqikkm","order":"a0","kind":"text","name":"↻  Refresh","text":"↻  Refresh"}
+{"t":"review","id":"077b07","action":"approved","by":"RobDeFlop","time":"2026-12-31T21:15:51Z"}

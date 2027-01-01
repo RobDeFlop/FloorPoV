@@ -41,7 +41,7 @@ from the first PTS or average rate.
 For the controls, vary only 60 FPS windows with audio in the default writer. Keep both
 WGC and output at 60. The comparisons used temporary test builds, not runtime switches.
 
-- **A:** original 30-only [timing gate](../../src-tauri/src/recording/ffmpeg.rs), so
+- **A:** original 30-only [timing gate](../../crates/floorpov-capture/src/ffmpeg.rs), so
   nearest rounding, original fragmented header and `source={n}` at 60.
 - **B:** A plus `+delay_moov` only in `append_mp4` for those windows.
 - **D:** extend the gate to 60. This also selects `fps=60:round=down` and
@@ -119,7 +119,7 @@ not evidence for changing concat globally or subtracting a fixed marker offset.
   each on A and B and six times on D. Each process checked 30 then 60 FPS. All eight
   30 FPS checks passed. At 60 FPS, A and B passed and D passed **5/6**. One D report
   failed `motion` despite 83/81 distinct frames and a restore error of 48 ms. Both cues
-  measured +16.667/+5.000/+11.667 ms in table order. The [motion check](../../src-tauri/src/recording/session/diagnostics/media.rs)
+  measured +16.667/+5.000/+11.667 ms in table order. The [motion check](../../crates/floorpov-capture/src/diagnostics/media.rs)
   also rejects zero or decreasing IDs and a lost restore bit. The report cannot distinguish
   those causes. Four follow-ups logging invalid rows did not reproduce it. This fixture
   uses a separate clock and 60 Hz analysis grid. It does not publish a recording.

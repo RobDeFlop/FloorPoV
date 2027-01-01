@@ -9,6 +9,7 @@ import { Settings, type SettingsGroupId } from "../settings/Settings";
 import { CombatLogDebug } from "../debug/CombatLogDebug";
 import { WarcraftLogsUploadPage } from "../warcraftlogs/WarcraftLogsUploadPage";
 import { useVideo, VideoProvider } from "../../contexts/VideoContext";
+import { SaveNoticeProvider } from "../../contexts/SaveNoticeContext";
 import { RecordingProvider } from "../../contexts/RecordingContext";
 import { SettingsProvider, useSettings } from "../../contexts/SettingsContext";
 import { MarkerProvider } from "../../contexts/MarkerContext";
@@ -173,6 +174,12 @@ function LayoutContent() {
               transition={smoothTransition}
             >
               <HomePage />
+              {!isFullscreen && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-40 hidden border-2 border-emerald-300 peer-focus-visible/home:block"
+                />
+              )}
             </motion.div>
           ) : currentView === "settings" ? (
             <motion.div
@@ -271,7 +278,9 @@ export function Layout() {
         <MarkerProvider>
           <RecordingProvider>
             <WclUploadProvider>
-              <LayoutContent />
+              <SaveNoticeProvider>
+                <LayoutContent />
+              </SaveNoticeProvider>
             </WclUploadProvider>
           </RecordingProvider>
         </MarkerProvider>

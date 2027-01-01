@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { act, createElement } from "react";
+import { recordingFeed } from "../../../tests/recording";
 import { createTestDom, settingsBootstrap } from "../../../tests/react-dom";
 import { MarkerProvider } from "../../contexts/MarkerContext";
 import { RecordingProvider, useRecording } from "../../contexts/RecordingContext";
@@ -13,7 +14,7 @@ let fixture: ReturnType<typeof createTestDom>;
 let video: ReturnType<typeof useVideo>;
 let recording: ReturnType<typeof useRecording>;
 let screenshot: PromiseWithResolvers<string>;
-let sessionId: string;
+let feed: ReturnType<typeof recordingFeed>;
 const fallback = "Enhanced recording is unavailable. Using the previous recorder.";
 const minimized = "Recording black video while the window is minimized.";
 const error = "Could not save the screenshot.";
@@ -25,14 +26,16 @@ function Player() {
 }
 
 beforeEach(async () => {
+  feed = recordingFeed();
   fixture = createTestDom({ isTauri: true });
   screenshot = Promise.withResolvers<string>();
   mockIPC((command, args) => {
     switch (command) {
       case "get_playback_tray_generation": throw new Error("Unavailable");
       case "save_playback_screenshot": return screenshot.promise;
+      case "get_recording_snapshot": return feed.read();
       case "start_recording":
-        sessionId = (args as { sessionId: string }).sessionId;
+        void feed.update("recording", { sessionId: (args as { sessionId: string }).sessionId });
         return { output_path: "next.mp4", elapsed_ms: 0, width: 640, height: 360 };
       default: return settingsBootstrap(command, args);
     }
@@ -62,9 +65,7 @@ function notices() {
 }
 
 async function status(message: string | null) {
-  await act(async () => emit("recording-session", {
-    sessionId, kind: message ? "warning" : "clearWarning", message,
-  }));
+  await act(async () => feed.update("recording", { playerStatus: message }));
 }
 
 test("a live warning is not busy when recording interrupts playback loading", async () => {
@@ -126,7 +127,7 @@ for (const stop of [false, true]) {
     await status(fallback);
     await act(async () => screenshot.reject(error));
     expect(notices()).toEqual([error]);
-    if (stop) await act(async () => emit("recording-session", { sessionId, kind: "stopped" }));
+    if (stop) await act(async () => feed.update("idle"));
     else await status(null);
     await act(async () => button("Dismiss screenshot error")!.click());
     expect(notices()).toEqual([]);

@@ -17,6 +17,11 @@ name = "floorpov_lib"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+floorpov-capture = { path = "../crates/floorpov-capture" }
+floorpov-combat-log = { path = "../crates/floorpov-combat-log" }
+floorpov-recording = { path = "../crates/floorpov-recording" }
+floorpov-storage = { path = "../crates/floorpov-storage" }
+floorpov-wcl = { path = "../crates/floorpov-wcl" }
 tauri = { version = "2", features = ["protocol-asset", "image-png", "tray-icon"] }
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
@@ -34,22 +39,13 @@ chrono = "0.4"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 notify = "8.2.0"
-wasapi = "0.23"
-windows = { version = "0.62", features = ["Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_IO", "Win32_UI_Controls_Dialogs", "Wdk_Foundation", "Wdk_Storage_FileSystem"] }
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "multipart", "cookies", "rustls"] }
-regex = "1"
-zip = { version = "8", default-features = false, features = ["deflate"] }
+windows = "0.62"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Security", "Win32_System_IO", "Win32_UI_Controls_Dialogs", "Wdk_Foundation", "Wdk_Storage_FileSystem"] }
 keyring = "3"
 
 [dev-dependencies]
+floorpov-capture = { path = "../crates/floorpov-capture", features = ["qualification"] }
 windows-sys = { version = "0.61", features = ["Win32_System_JobObjects", "Win32_System_ProcessStatus"] }
 
-# Clocked recording verifies the entire FFmpeg binary before every start.
-[profile.dev.package.sha2]
-opt-level = 3
-
-[lints.clippy]
-dbg_macro = "forbid"
-todo = "forbid"
-unimplemented = "forbid"
+[lints]
+workspace = true

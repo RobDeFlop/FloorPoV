@@ -1,7 +1,5 @@
 //! An isolated synthetic test. Only the admission lock is shared with a recording.
 pub(crate) mod export;
-mod fixture;
-mod media;
 #[cfg(test)]
 mod tests;
 mod workspace;
@@ -9,20 +7,21 @@ mod workspace;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use floorpov_capture::diagnostics::{
+    self, CapturePath, Checks, DiagnosticResult, EncoderEvidence, Reason, HEIGHT, WIDTH,
+};
+use floorpov_capture::probe::Failure;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::{mpsc, watch};
 
-use super::super::{ffmpeg, model::*, window_capture};
-use super::{cancelled, probe, probe::Failure, Stop};
+use super::super::{ffmpeg, model::*};
+use super::{cancelled, Stop};
 use crate::settings::RecordingSettings;
-use window_capture::Adapters;
 pub(crate) use workspace::recover;
 use workspace::{Cleanup, Workspace};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
-const WIDTH: u32 = 640;
-const HEIGHT: u32 = 360;
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,41 +65,6 @@ impl Options {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum Reason {
-    Passed,
-    Unavailable,
-    Encoder,
-    Unknown,
-    Timeout,
-    Capture,
-    Playback,
-    Color,
-    Motion,
-    Restore,
-    Sync,
-    SyncAfterRestore,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum CapturePath {
-    Direct,
-    Standard,
-    None,
-    Unknown,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum EncoderEvidence {
-    None,
-    Unknown,
-    #[serde(untagged)]
-    Confirmed(&'static str),
-}
-
 /// The export allowlist. No IPC strings, window data, paths, timestamps or logs.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,23 +79,23 @@ struct Report {
     encoder: EncoderEvidence,
     reason: Reason,
     duration_ms: u64,
-    checks: media::Checks,
+    checks: Checks,
 }
 
 impl Report {
-    fn new(requested: Options) -> Self {
+    fn new(requested: Options, result: DiagnosticResult) -> Self {
         Self {
             schema_version: 1,
             app_version: env!("CARGO_PKG_VERSION"),
             requested,
-            vendor: "unknown",
-            adapter_count: "unknown",
-            sdr_eligible: None,
-            path: CapturePath::None,
-            encoder: EncoderEvidence::None,
-            reason: Reason::Capture,
+            vendor: result.vendor,
+            adapter_count: result.adapter_count,
+            sdr_eligible: result.sdr_eligible,
+            path: result.path,
+            encoder: result.encoder,
+            reason: result.reason,
             duration_ms: 0,
-            checks: Default::default(),
+            checks: result.checks,
         }
     }
 
@@ -142,7 +106,7 @@ impl Report {
                 path: CapturePath::Unknown,
                 encoder: EncoderEvidence::Unknown,
                 reason: Reason::Unknown,
-                ..Self::new(options)
+                ..Self::new(options, DiagnosticResult::default())
             })
         })
     }
@@ -237,9 +201,7 @@ impl DiagnosticState {
             report_id: report_id.clone(),
             path: report.path,
             encoder: report.encoder,
-            frame_rate: (matches!(report.encoder, EncoderEvidence::Confirmed(_))
-                && matches!(report.requested.frame_rate, 30 | 60))
-            .then_some(report.requested.frame_rate),
+            frame_rate: report.encoder.confirmed_rate(report.requested.frame_rate),
             reason: report.reason,
         };
         self.latest = Some((report_id, report));
@@ -310,16 +272,7 @@ pub(crate) async fn run_gpu_capture_test(
             let workspace = Workspace::create(&folder).map_err(|error| {
                 tracing::warn!(step = "workspace", kind = ?error.kind(), code = error.raw_os_error(), "GPU test workspace unavailable");
             })?;
-            let mut report = Report::new(options);
-            let deadline = started + TIMEOUT;
-            report.reason = match run(&binary, &workspace, &stop, deadline, &mut report) {
-                _ if Instant::now() >= deadline => {
-                    tracing::warn!(step = "deadline", cause = ?Reason::Timeout, "GPU test timed out");
-                    Reason::Timeout
-                }
-                reason => reason,
-            };
-            Ok::<_, ()>(report)
+            Ok::<_, ()>(run(&binary, &workspace, &stop, started + TIMEOUT, options))
         })
         .await;
         let mut report = match Report::from_worker(worker, options) {
@@ -395,132 +348,19 @@ fn run(
     workspace: &Workspace,
     stop: &Stop,
     deadline: Instant,
-    report: &mut Report,
-) -> Reason {
-    if cancelled(stop) || Instant::now() >= deadline {
-        return Reason::Timeout;
-    }
-    let adapter = match window_capture::adapters() {
-        Some(Adapters::Single(device)) => device,
-        Some(Adapters::Multiple) => {
-            report.adapter_count = "multiple";
-            return Reason::Unavailable;
-        }
-        None => return Reason::Unavailable,
+    options: Options,
+) -> Report {
+    let request = diagnostics::Request {
+        binary,
+        path: &workspace.path,
+        output: &|| workspace.output(),
+        video_encoder_preference: options.video_encoder_preference,
+        video_quality: options.video_quality,
+        frame_rate: options.frame_rate,
+        bitrate: options.bitrate(),
     };
-    report.adapter_count = "single";
-    report.vendor = adapter.class();
-    if cancelled(stop) || Instant::now() >= deadline {
-        return Reason::Timeout;
-    }
-    let target = match fixture::Target::open() {
-        Ok(target) => target,
-        Err(cause) => {
-            tracing::warn!(step = "target_open", ?cause, "GPU test target unavailable");
-            return Reason::Capture;
-        }
-    };
-    report.sdr_eligible = Some(adapter.sdr_window(target.hwnd()));
-    capture(binary, workspace, stop, deadline, &target, &adapter, report)
-}
-
-// Only probes and confirmed pre-media failures can return a retryable cause.
-fn failed_attempt(step: &'static str, cause: Failure, report: &Report) -> Option<Reason> {
-    let reason = match cause {
-        Failure::Timeout => Some(Reason::Timeout),
-        Failure::Device | Failure::Encoder | Failure::Size => None,
-        _ if report.path == CapturePath::Unknown || report.encoder == EncoderEvidence::Unknown => {
-            Some(Reason::Unknown)
-        }
-        _ => Some(Reason::Capture),
-    };
-    tracing::warn!(
-        step,
-        ?cause,
-        retryable = reason.is_none(),
-        "GPU test attempt failed"
-    );
-    reason
-}
-
-fn capture(
-    binary: &Path,
-    workspace: &Workspace,
-    stop: &Stop,
-    deadline: Instant,
-    target: &fixture::Target,
-    adapter: &window_capture::Adapter,
-    report: &mut Report,
-) -> Reason {
-    let options = report.requested;
-    let direct = adapter.direct_encoder(options.frame_rate, Transport::Direct, false);
-    let (encoders, eligible) = ffmpeg::encoder_candidates(options.video_encoder_preference, direct);
-    if !eligible || report.sdr_eligible != Some(true) {
-        return Reason::Unavailable;
-    }
-    let auto = options.video_encoder_preference == "auto";
-    let attempts = std::iter::once((Transport::Direct, encoders[0])).chain(
-        encoders
-            .into_iter()
-            .map(|encoder| (Transport::Baseline, encoder)),
-    );
-    for (transport, encoder) in attempts {
-        if cancelled(stop) || Instant::now() >= deadline {
-            return Reason::Timeout;
-        }
-        let config = SegmentConfig {
-            ffmpeg_binary_path: binary,
-            runtime_capture_mode: RuntimeCaptureMode::Window,
-            clocked: false,
-            wgc_4x: false,
-            output_path: &workspace.path,
-            video_quality: options.video_quality,
-            transport,
-            output_frame_rate: options.frame_rate,
-            bitrate: options.bitrate(),
-            audio_capture_mode: None,
-            enable_diagnostics: false,
-            video_encoder: encoder,
-            capture_width: WIDTH,
-            capture_height: HEIGHT,
-        };
-        let probe_started = Instant::now();
-        let probe = workspace
-            .output()
-            .and_then(|output| probe::verify_generated(&config, stop, deadline, Some(output)));
-        report.checks.probe_ms += probe_started.elapsed().as_millis() as u64;
-        let attempt = probe.and_then(|()| {
-            if window_capture::single_adapter().as_ref() != Some(adapter)
-                || !adapter.sdr_window(target.hwnd())
-            {
-                return Err(Failure::Access);
-            }
-            let started = Instant::now();
-            let result =
-                fixture::record(&config, workspace.output()?, target, stop, deadline, report);
-            report.checks.capture_ms += started.elapsed().as_millis() as u64;
-            result
-        });
-        if let Err(cause) = attempt {
-            let step = if probe.is_err() { "probe" } else { "capture" };
-            if let Some(reason) = failed_attempt(step, cause, report) {
-                return reason;
-            }
-            continue;
-        }
-        let started = Instant::now();
-        let reason = media::verify(&config, stop, deadline, report);
-        report.checks.decode_ms = Some(started.elapsed().as_millis() as u64);
-        if reason != Reason::Passed {
-            tracing::warn!(step = "validation", cause = ?reason, "GPU test validation failed");
-        }
-        return reason;
-    }
-    if report.path == CapturePath::Unknown {
-        Reason::Unknown
-    } else if auto {
-        Reason::Capture
-    } else {
-        Reason::Encoder
-    }
+    Report::new(
+        options,
+        diagnostics::run(&request, &|| cancelled(stop), deadline),
+    )
 }

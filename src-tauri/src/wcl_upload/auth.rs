@@ -1,58 +1,36 @@
 use std::path::PathBuf;
 
+use floorpov_wcl::{SavedLoginStore, UploadError};
 use tauri::{AppHandle, Manager};
 
 use crate::wcl_upload::constants::{
     WCL_LOGIN_METADATA_LEGACY_FILE, WCL_LOGIN_SAVED_EMAIL_ACCOUNT,
     WCL_LOGIN_SAVED_EMAIL_INDEX_ACCOUNT, WCL_LOGIN_SERVICE,
 };
-use crate::wcl_upload::error::UploadError;
-use crate::wcl_upload::types::{ResolvedLoginCredentials, SavedLoginMetadata};
+use crate::wcl_upload::types::SavedLoginMetadata;
 
-pub(crate) fn resolve_login_credentials(
-    app_handle: &AppHandle,
-    email: &str,
-    password: Option<String>,
-    use_saved_login: bool,
-) -> Result<ResolvedLoginCredentials, UploadError> {
-    let trimmed_email = email.trim();
-    if trimmed_email.is_empty() {
-        return Err(UploadError::Message(
-            "WarcraftLogs email is required".to_string(),
-        ));
+pub(super) struct KeyringStore<'a>(pub(super) &'a AppHandle);
+
+impl SavedLoginStore for KeyringStore<'_> {
+    fn saved_email(&self) -> Result<Option<String>, UploadError> {
+        read_saved_login_email(self.0)
     }
 
-    if let Some(password_value) = password {
-        let trimmed_password = password_value.trim();
-        if trimmed_password.is_empty() {
-            return Err(UploadError::Message(
-                "WarcraftLogs password is required".to_string(),
-            ));
-        }
-
-        return Ok(ResolvedLoginCredentials {
-            email: trimmed_email.to_string(),
-            password: trimmed_password.to_string(),
-        });
+    fn has_any_credentials(&self) -> Result<bool, UploadError> {
+        has_any_saved_login_credentials(self.0)
     }
 
-    if !use_saved_login {
-        return Err(UploadError::Message(
-            "WarcraftLogs password is required".to_string(),
-        ));
+    fn password_for(&self, email: &str) -> Result<Option<String>, UploadError> {
+        resolve_saved_login_for_email(self.0, email)
     }
 
-    let saved_password = resolve_saved_login_for_email(app_handle, trimmed_email)?;
-    let Some(saved_password) = saved_password else {
-        return Err(UploadError::Message(format!(
-            "No saved credentials found for {trimmed_email}"
-        )));
-    };
+    fn save(&self, email: &str, password: &str) -> Result<(), UploadError> {
+        save_login_credentials(self.0, email, password)
+    }
 
-    Ok(ResolvedLoginCredentials {
-        email: trimmed_email.to_string(),
-        password: saved_password,
-    })
+    fn clear(&self) -> Result<(), UploadError> {
+        clear_saved_login(self.0)
+    }
 }
 
 fn login_metadata_path(app_handle: &AppHandle) -> Result<PathBuf, UploadError> {
@@ -62,9 +40,7 @@ fn login_metadata_path(app_handle: &AppHandle) -> Result<PathBuf, UploadError> {
     Ok(app_data_dir.join(WCL_LOGIN_METADATA_LEGACY_FILE))
 }
 
-pub(crate) fn read_saved_login_email(
-    app_handle: &AppHandle,
-) -> Result<Option<String>, UploadError> {
+fn read_saved_login_email(app_handle: &AppHandle) -> Result<Option<String>, UploadError> {
     let entry =
         keyring::Entry::new(WCL_LOGIN_SERVICE, WCL_LOGIN_SAVED_EMAIL_ACCOUNT).map_err(|error| {
             UploadError::Message(format!("Failed to open secure credential store: {error}"))
@@ -233,7 +209,7 @@ fn clear_saved_email_index_entry() -> Result<(), UploadError> {
     }
 }
 
-pub(crate) fn save_login_credentials(
+fn save_login_credentials(
     app_handle: &AppHandle,
     email: &str,
     password: &str,
@@ -270,7 +246,7 @@ fn read_saved_password(email: &str) -> Result<Option<String>, UploadError> {
     }
 }
 
-pub(crate) fn clear_saved_login(app_handle: &AppHandle) -> Result<(), UploadError> {
+fn clear_saved_login(app_handle: &AppHandle) -> Result<(), UploadError> {
     let mut emails_to_clear = read_saved_email_index()?;
 
     if let Some(saved_email) = read_saved_login_email(app_handle)? {
@@ -306,7 +282,7 @@ pub(crate) fn clear_saved_login(app_handle: &AppHandle) -> Result<(), UploadErro
     Ok(())
 }
 
-pub(crate) fn resolve_saved_login_for_email(
+fn resolve_saved_login_for_email(
     app_handle: &AppHandle,
     email: &str,
 ) -> Result<Option<String>, UploadError> {
@@ -350,7 +326,7 @@ pub(crate) fn resolve_saved_login_for_email(
     Ok(None)
 }
 
-pub(crate) fn has_any_saved_login_credentials(app_handle: &AppHandle) -> Result<bool, UploadError> {
+fn has_any_saved_login_credentials(app_handle: &AppHandle) -> Result<bool, UploadError> {
     let mut candidate_emails = read_saved_email_index()?;
 
     if let Some(saved_email) = read_saved_login_email(app_handle)? {

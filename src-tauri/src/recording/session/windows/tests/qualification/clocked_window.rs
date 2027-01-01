@@ -402,7 +402,7 @@ fn capture(transport: Transport, rate: u32, scenario: Scenario) {
         transport,
         rate,
     );
-    assert!(recorder.clocked);
+    assert!(recorder.options.clocked);
     request.audio = Audio::Pulses;
     let state = SharedRecordingState::default();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -598,7 +598,7 @@ fn immediate_visible_stop() {
         Transport::Direct,
         60,
     );
-    assert!(recorder.clocked);
+    assert!(recorder.options.clocked);
     request.audio = Audio::Pulses;
     let state = SharedRecordingState::default();
     let job = RecorderJob::new();
@@ -688,6 +688,32 @@ fn isolated_stop_job() -> &'static RecorderJob {
     job
 }
 
+fn visible_stop_log_target(target: &str) -> bool {
+    target.contains("recording::session")
+        || matches!(
+            target,
+            "floorpov_capture::segment_runner"
+                | "floorpov_capture::recorder"
+                | "floorpov_capture::recorder::clocked"
+        )
+}
+
+#[test]
+fn visible_stop_log_includes_session_and_segment_runner_events_only() {
+    assert!(visible_stop_log_target(
+        "floorpov_lib::recording::session::windows"
+    ));
+    assert!(visible_stop_log_target("floorpov_capture::segment_runner"));
+    assert!(visible_stop_log_target("floorpov_capture::recorder"));
+    assert!(visible_stop_log_target(
+        "floorpov_capture::recorder::clocked"
+    ));
+    assert!(!visible_stop_log_target("floorpov_capture::probe"));
+    assert!(!visible_stop_log_target(
+        "floorpov_lib::recording::segments"
+    ));
+}
+
 #[test]
 #[ignore = "one process, no trial overrides, installed clocked pin and interactive NVIDIA SDR"]
 fn saved_enhanced_visible_stop_60() {
@@ -714,13 +740,18 @@ fn saved_enhanced_visible_stop_60() {
         .with_writer(
             std::io::stdout
                 .and(|| LOG.make_writer())
-                .with_filter(|meta| meta.target().contains("recording::session")),
+                .with_filter(|meta| visible_stop_log_target(meta.target())),
         )
         .init();
     let folder = RecordingTestFolder::new();
     let target = fixture_target(folder.path(), true, 30, true);
     let state = SharedRecordingState::default();
     let app = recording_app(&state);
+    recording::controller::run(
+        app.handle(),
+        recording::warnings::Warnings::new(folder.path(), |_| {}),
+        recording::applied::Applied::parse(serde_json::json!({"outputFolder": folder.path()})),
+    );
     let binary = ffmpeg::resolve_ffmpeg_binary_path(app.handle()).unwrap();
     let (request, recorder) = setup(
         folder.path(),
@@ -755,12 +786,12 @@ fn saved_enhanced_visible_stop_60() {
     let job = isolated_stop_job();
     let id = "visible-60";
     let output = tauri::async_runtime::block_on(recording::start_recording(
-        app.handle().clone(),
         app.state(),
-        settings,
-        request.folder.to_string_lossy().into_owned(),
-        u64::MAX,
+        Some(settings),
+        Some(request.folder.to_string_lossy().into_owned()),
+        Some(u64::MAX),
         Some(id.into()),
+        None,
     ))
     .unwrap();
     let accepted = Instant::now();
@@ -910,8 +941,8 @@ fn reminimize_during_direct_restart_60() {
         Transport::Direct,
         60,
     );
-    recorder.clocked = true;
-    recorder.sampling_override = Some("1".into());
+    recorder.options.clocked = true;
+    recorder.options.sampling_override = Some("1".into());
     let job = isolated_stop_job();
     let state = SharedRecordingState::default();
     let (tx, rx) = std::sync::mpsc::channel();

@@ -1,0 +1,213 @@
+{"mazok":1}
+{"t":"file","name":"quit-unsaved-notices","widths":[1280,800],"phase":"approved"}
+{"t":"brief","idea":"Warn only on real quit when pending recording notices still cannot be saved after retry. Stay open by default.","references":["src/components/ui/DeleteConfirmDialog.tsx","src-tauri/src/app_close.rs","800×500 minimum, 800×600 default, 1280×800 wide"],"preferences":"Window and tray, hidden or minimized. Enter initially stays open; Escape and X cancel. Quit anyway requires explicit choice.","direction":"FloorPoV light and dark DeleteConfirmDialog convention, neutral safe focus, rose warning and secondary destructive choice. App sans 16/14/12. Windows native fallback only if WebView unavailable or unresponsive.","platform":"desktop","inputs":["pointer","keyboard"],"screens":["Window quit","Tray quit restored","Minimum window","Parts and states","Native fallback"],"inventory":["App action","App close","Quit warning","Native action","Native close","Notice warning"]}
+{"t":"token","id":"accent","kind":"color","value":"#881337","themes":{"dark":"#ffe4e6"},"description":"Rose 100."}
+{"t":"token","id":"app","kind":"color","value":"#eef0f4","themes":{"dark":"#0a0a0b"},"description":"Behind / app-bg-1."}
+{"t":"token","id":"bar","kind":"color","value":"#f0f0f0","description":"Windows command strip."}
+{"t":"token","id":"body","kind":"color","value":"#111827","themes":{"dark":"#e5e7eb"},"description":"Behind / text-body."}
+{"t":"token","id":"close","kind":"color","value":"#c42b1c","description":"Hot caption close."}
+{"t":"token","id":"control","kind":"number","value":32,"description":"FloorPoV button height.","role":"size"}
+{"t":"token","id":"corner","kind":"number","value":4,"description":"Control corner.","role":"radius"}
+{"t":"token","id":"danger","kind":"color","value":"#f43f5e24","description":"Rose 14%."}
+{"t":"token","id":"dangerEdge","kind":"color","value":"#be123c59","themes":{"dark":"#fda4af59"},"description":"Rose 35%."}
+{"t":"token","id":"dangerHeld","kind":"color","value":"#f43f5e4d","description":"Rose 30%."}
+{"t":"token","id":"dangerHot","kind":"color","value":"#f43f5e38","description":"Rose 22%."}
+{"t":"token","id":"depth","kind":"shadow","value":{"blur":32,"color":"#00000066","inset":false,"spread":0,"x":0,"y":12},"description":"System window elevation."}
+{"t":"token","id":"down","kind":"color","value":"#c7e4ff","description":"Held action."}
+{"t":"token","id":"face","kind":"color","value":"#fafafa","description":"Action face."}
+{"t":"token","id":"focus","kind":"color","value":"#0067b8","description":"Focused action outline."}
+{"t":"token","id":"gap","kind":"number","value":8,"description":"Button separation.","role":"space"}
+{"t":"token","id":"glyph","kind":"number","value":24,"description":"Caption close glyph size.","role":"size"}
+{"t":"token","id":"hairline","kind":"number","value":1,"description":"Dialog and command borders.","role":"border"}
+{"t":"token","id":"heading","kind":"number","value":16,"description":"Heading.","role":"size"}
+{"t":"token","id":"held","kind":"color","value":"#941f14","description":"Held caption close."}
+{"t":"token","id":"hot","kind":"color","value":"#e4f2ff","description":"Pointer over action."}
+{"t":"token","id":"ink","kind":"color","value":"#171717","description":"Window text."}
+{"t":"token","id":"inset","kind":"number","value":12,"description":"FloorPoV md:p-3 and gap-3.","role":"space"}
+{"t":"token","id":"instant","kind":"number","value":0,"description":"No application transition.","role":"duration"}
+{"t":"token","id":"line","kind":"color","value":"#808080","description":"Native edge."}
+{"t":"token","id":"muted","kind":"color","value":"#374151","themes":{"dark":"#d1d5db"},"description":"Neutral 300."}
+{"t":"token","id":"normal","kind":"number","value":14,"description":"Body and buttons.","role":"size"}
+{"t":"token","id":"over","kind":"color","value":"#1118270d","themes":{"dark":"#ffffff0d"},"description":"White 5%."}
+{"t":"token","id":"pad","kind":"number","value":16,"description":"Dialog inset.","role":"space"}
+{"t":"token","id":"paper","kind":"color","value":"#ffffff","description":"Native body and inverse label."}
+{"t":"token","id":"press","kind":"color","value":"#11182726","themes":{"dark":"#ffffff26"},"description":"White 15%."}
+{"t":"token","id":"rim","kind":"color","value":"#11182733","themes":{"dark":"#ffffff33"},"description":"White 20% border."}
+{"t":"token","id":"ring","kind":"number","value":2,"description":"Visible focus width.","role":"border"}
+{"t":"token","id":"rose","kind":"color","value":"#be123c","themes":{"dark":"#fda4af"},"description":"Rose 300."}
+{"t":"token","id":"shade","kind":"color","value":"#4b5563b3","themes":{"dark":"#000000b3"},"description":"Backdrop black/70."}
+{"t":"token","id":"small","kind":"number","value":12,"description":"Button label.","role":"size"}
+{"t":"token","id":"soft","kind":"color","value":"#4b556333","themes":{"dark":"#00000033"},"description":"Black 20%."}
+{"t":"token","id":"surface","kind":"color","value":"#ffffff","themes":{"dark":"#141416"},"description":"Behind / surface-2."}
+{"t":"token","id":"symbol","kind":"number","value":20,"description":"Caption close.","role":"size"}
+{"t":"token","id":"target","kind":"number","value":40,"description":"Illustrative command height and app title bar.","role":"size"}
+{"t":"token","id":"ui","kind":"font","value":"Inter","description":"Metrics proxy only for Windows system type."}
+{"t":"token","id":"warning","kind":"color","value":"#be8700","description":"Darker amber for legibility against white in this diagram. Use Windows warning icon."}
+{"t":"section","id":"screens","name":"Screens","order":"a2"}
+{"t":"section","id":"shared-components","name":"Shared components","order":"a1","role":"shared"}
+{"t":"section","id":"ui-kit","name":"UI kit","order":"a0","role":"kit"}
+{"t":"page","id":"j29d85","section":"screens","name":"Screens","order":"a0"}
+{"t":"page","id":"bpya7i","section":"screens","name":"Edge Cases","order":"a1"}
+{"t":"page","id":"7ec4q3","section":"screens","name":"Parts and states","order":"a2"}
+{"t":"set","id":"App action","description":"FloorPoV quit dialog commands. Use neutral for staying, rose only for explicit loss, never for a default choice.","kind":"button","axes":[{"key":"tone","role":"other","values":["safe","loss"]},{"key":"state","role":"state","values":["default","hover","pressed","focus"]}],"without":[{"key":"state","value":"disabled","reason":"Dialog closes on decision; no inline work follows."}],"motion":[{"from":"*","to":"*","props":["fill","border"],"duration":"instant","easing":"linear"}]}
+{"t":"set","id":"App close","description":"Dismiss the app warning without quitting. Not the native window control.","kind":"button","without":[{"key":"state","value":"disabled","reason":"Cancellation is always available."}],"motion":[{"from":"*","to":"*","props":["fill","border"],"duration":"instant","easing":"linear"}]}
+{"t":"set","id":"App states","description":"Compare the three app controls in either theme. This board is not an app surface.","kind":"display"}
+{"t":"set","id":"Behind / Owner","description":"Illustrative inactive FloorPoV window for native dialog placement. Never implement this simplified context.","kind":"display"}
+{"t":"set","id":"Native action","description":"Windows push button for either notice decision. Do not reuse as a Home control.","kind":"button","axes":[{"key":"state","role":"state","values":["default","hover","pressed","focus"]}],"notes":["Windows owns feedback. Stay open takes initial focus."],"without":[{"key":"state","value":"disabled","reason":"Both choices stay enabled until the dialog closes."}],"motion":[{"from":"*","to":"*","props":["border","fill"],"duration":"instant","easing":"linear"}]}
+{"t":"set","id":"Native close","description":"Windows caption close cancels the notice prompt. Do not add a third command button.","kind":"button","without":[{"key":"state","value":"disabled","reason":"Dialog cancellation is always available."},{"key":"state","value":"focus","reason":"Nonclient caption chrome is not a Tab stop. Escape or Alt+F4 cancels."}],"motion":[{"from":"*","to":"*","props":["fill"],"duration":"instant","easing":"linear"}]}
+{"t":"set","id":"Notice warning","description":"Native fallback only when the main WebView cannot present the warning. Never show together with the app modal.","kind":"overlay","notes":["Fixed copy. No count, list, loading, empty, busy or inline retry. A later quit retries.","Only the explicit Quit anyway ID exits. Escape and caption close stay open."]}
+{"t":"set","id":"Quit warning","description":"Active-theme FloorPoV dialog for pending notices after final persistence fails. Never show on hide or a read failure alone.","kind":"overlay","notes":["Focus Stay open. Escape and Close cancel. Only Quit anyway accepts loss.","No inline busy, empty, retry or list states. A later quit retries."]}
+{"t":"node","id":"0bonyr","section":"screens","parent":"f3ea5v","order":"a2","kind":"frame","name":"Backdrop","style":{"background":[{"color":"$shade"}],"bottom":0,"left":0,"position":"absolute","right":0,"top":0}}
+{"t":"node","id":"2isje9","section":"screens","page":"bpya7i","theme":"dark","order":"a5","kind":"frame","name":"Native fallback","style":{"align-items":"center","display":"flex","height":500,"justify-content":"center","position":"relative","width":800}}
+{"t":"node","id":"2xqnzw","section":"screens","parent":"6txvbf","order":"a0","kind":"instance","name":"Behind / Many attempts","style":{"height":500,"left":0,"position":"absolute","top":0},"component":"lvf3n0","overrides":{"efcmby":{"text":"No video saved (128)\n11:24 · The Stonevault\n11:13 · Unknown attempt\n11:02 · The Stonevault"}}}
+{"t":"node","id":"4b0i4y","section":"screens","parent":"s73kw3","order":"a0","kind":"instance","name":"App comparison","component":"ljk03j"}
+{"t":"node","id":"4gfvva","section":"screens","parent":"z6y57g","order":"a0","kind":"instance","name":"App comparison","component":"ljk03j"}
+{"t":"node","id":"626j7z","section":"screens","parent":"9r4wxb","order":"a0","kind":"frame","name":"Frame","style":{"display":"flex","flex-direction":"column","gap":"$pad"}}
+{"t":"node","id":"6txvbf","section":"screens","page":"bpya7i","theme":"light","order":"a4","kind":"frame","name":"Minimum light","style":{"align-items":"center","display":"flex","height":500,"justify-content":"center","position":"relative","width":800}}
+{"t":"node","id":"7m3h9j","section":"screens","parent":"626j7z","order":"a0","kind":"text","name":"Default","text":"Default"}
+{"t":"node","id":"7m8eqx","section":"screens","theme":"light","order":"a1","kind":"frame","name":"Tray quit restored","style":{"align-items":"center","display":"flex","height":800,"justify-content":"center","position":"relative","width":1280}}
+{"t":"node","id":"90vaq4","section":"screens","parent":"7m8eqx","order":"a0","kind":"instance","name":"Behind / Restored","style":{"height":800,"left":0,"position":"absolute","top":0,"width":1280},"component":"lvf3n0"}
+{"t":"node","id":"9bkjuh","section":"screens","parent":"vu9v82","order":"a1","kind":"instance","name":"Action held","component":"8wpml1"}
+{"t":"node","id":"9c5rvh","section":"screens","parent":"t67ttw","order":"a1","kind":"instance","name":"Action over","component":"a6t4k9"}
+{"t":"node","id":"9mzhsy","section":"screens","parent":"tmcdr0","order":"a2","kind":"instance","name":"Action focused","component":"z16cp6","overrides":{"mlpmq6":{"text":"Quit anyway"}}}
+{"t":"node","id":"9r4wxb","section":"screens","page":"7ec4q3","order":"a3","kind":"frame","name":"Native fallback controls","style":{"background":[{"color":"$bar"}],"color":"$ink","display":"flex","font-family":"$ui","font-size":"$normal","font-weight":400,"gap":"$glyph","line-height":1.4,"padding":"$glyph","width":800}}
+{"t":"node","id":"c6p3an","section":"screens","parent":"626j7z","order":"a2","kind":"instance","name":"Action","component":"7soh0k","overrides":{"qgej2l":{"text":"Quit anyway"}}}
+{"t":"node","id":"cgsxem","section":"screens","parent":"t67ttw","order":"a2","kind":"instance","name":"Action over","component":"a6t4k9","overrides":{"1mx296":{"text":"Quit anyway"}}}
+{"t":"node","id":"f3ea5v","section":"screens","page":"bpya7i","theme":"dark","order":"a2","kind":"frame","name":"Minimum window","style":{"align-items":"center","display":"flex","height":500,"justify-content":"center","position":"relative","width":800}}
+{"t":"node","id":"g0nnzk","section":"screens","parent":"vu9v82","order":"a3","kind":"instance","name":"Close held","component":"za1gm2"}
+{"t":"node","id":"h1swoj","section":"screens","parent":"tmcdr0","order":"a1","kind":"instance","name":"Action focused","component":"z16cp6"}
+{"t":"node","id":"h6fltr","section":"screens","parent":"tmcdr0","order":"a3","kind":"text","name":"Close is outside the Tab order.","text":"Close is outside the Tab order."}
+{"t":"node","id":"h8ggbx","section":"screens","parent":"2isje9","order":"a1","kind":"instance","name":"Warning","style":{"position":"relative"},"component":"qvs7x0"}
+{"t":"node","id":"i70ros","section":"screens","parent":"626j7z","order":"a1","kind":"instance","name":"Action","component":"7soh0k"}
+{"t":"node","id":"iaja2z","section":"screens","parent":"tmcdr0","order":"a0","kind":"text","name":"Focus","text":"Focus"}
+{"t":"node","id":"l77uit","section":"screens","parent":"r73b25","order":"a0","kind":"instance","name":"Behind / Default","style":{"left":0,"position":"absolute","top":0},"component":"lvf3n0"}
+{"t":"node","id":"l82epg","section":"screens","parent":"6txvbf","order":"a1","kind":"frame","name":"Backdrop","style":{"background":[{"color":"$shade"}],"bottom":0,"left":0,"position":"absolute","right":0,"top":0}}
+{"t":"node","id":"mtu44y","section":"screens","parent":"r73b25","order":"a2","kind":"instance","name":"Warning","style":{"position":"relative"},"component":"mymcm2"}
+{"t":"node","id":"ndkhi1","section":"screens","parent":"t67ttw","order":"a0","kind":"text","name":"Hover","text":"Hover"}
+{"t":"node","id":"p2b0oy","section":"screens","parent":"f3ea5v","order":"a3","kind":"instance","name":"Warning","style":{"position":"relative"},"component":"mymcm2"}
+{"t":"node","id":"pd8tvm","section":"screens","parent":"vu9v82","order":"a2","kind":"instance","name":"Action held","component":"8wpml1","overrides":{"tjf4kw":{"text":"Quit anyway"}}}
+{"t":"node","id":"r73b25","section":"screens","theme":"dark","order":"a0","kind":"frame","name":"Window quit","style":{"align-items":"center","display":"flex","height":600,"justify-content":"center","position":"relative","width":800}}
+{"t":"node","id":"s3x374","section":"screens","parent":"626j7z","order":"a3","kind":"instance","name":"Close","component":"l3q0nn"}
+{"t":"node","id":"s73kw3","section":"screens","page":"7ec4q3","theme":"light","order":"a7","kind":"frame","name":"App light","style":{"width":720}}
+{"t":"node","id":"t67ttw","section":"screens","parent":"9r4wxb","order":"a1","kind":"frame","name":"Frame","style":{"display":"flex","flex-direction":"column","gap":"$pad"}}
+{"t":"node","id":"tmcdr0","section":"screens","parent":"9r4wxb","order":"a3","kind":"frame","name":"Frame","style":{"display":"flex","flex-direction":"column","gap":"$pad"}}
+{"t":"node","id":"v3ljwg","section":"screens","parent":"vu9v82","order":"a0","kind":"text","name":"Pressed","text":"Pressed"}
+{"t":"node","id":"vhssgb","section":"screens","parent":"7m8eqx","order":"a1","kind":"frame","name":"Backdrop","style":{"background":[{"color":"$shade"}],"bottom":0,"left":0,"position":"absolute","right":0,"top":0}}
+{"t":"node","id":"vu9v82","section":"screens","parent":"9r4wxb","order":"a2","kind":"frame","name":"Frame","style":{"display":"flex","flex-direction":"column","gap":"$pad"}}
+{"t":"node","id":"vuwdl7","section":"screens","parent":"2isje9","order":"a0","kind":"instance","name":"Behind / Unresponsive owner","style":{"height":500,"left":0,"position":"absolute","top":0},"component":"lvf3n0"}
+{"t":"node","id":"w1h9t1","section":"screens","parent":"6txvbf","order":"a2","kind":"instance","name":"Warning","style":{"position":"relative"},"component":"mymcm2"}
+{"t":"node","id":"ydth2m","section":"screens","parent":"7m8eqx","order":"a2","kind":"instance","name":"Warning","style":{"position":"relative"},"component":"mymcm2"}
+{"t":"node","id":"ypd6yl","section":"screens","parent":"t67ttw","order":"a3","kind":"instance","name":"Close over","component":"r9d2sq"}
+{"t":"node","id":"z61esf","section":"screens","parent":"r73b25","order":"a1","kind":"frame","name":"Backdrop","style":{"background":[{"color":"$shade"}],"bottom":0,"left":0,"position":"absolute","right":0,"top":0}}
+{"t":"node","id":"z6y57g","section":"screens","page":"7ec4q3","theme":"dark","order":"a6","kind":"frame","name":"App dark","style":{"width":720}}
+{"t":"node","id":"zihowg","section":"screens","parent":"f3ea5v","order":"a0","kind":"instance","name":"Behind / Many attempts","style":{"height":500,"left":0,"position":"absolute","top":0},"component":"lvf3n0","overrides":{"6bbv1j":{"text":"The Stonevault · Mythic Keystone · Sunday evening group · 12:48"},"efcmby":{"text":"No video saved (128)\n11:24 · The Stonevault\n11:13 · Unknown attempt\n11:02 · The Stonevault"}}}
+{"t":"node","id":"10trn5","section":"shared-components","parent":"mymcm2","order":"a3","kind":"frame","name":"Frame","style":{"display":"flex","gap":"$gap","justify-content":"end"}}
+{"t":"node","id":"140cqx","section":"shared-components","parent":"o4fblc","order":"a1","kind":"text","name":"Consequence","text":"FloorPoV could not save all recording notices. If you quit now, unsaved notices will be lost."}
+{"t":"node","id":"1b2rw9","section":"shared-components","parent":"hruxli","order":"a3","kind":"instance","name":"Dismiss","component":"q88dp3"}
+{"t":"node","id":"2525ht","section":"shared-components","parent":"c959ag","order":"a0","kind":"frame","name":"AlertTriangle","style":{"background":[{"color":"$danger"}],"border-color":"$dangerEdge","border-radius":"$corner","border-style":"solid","border-width":"$hairline","height":"$control","position":"relative","width":"$control"}}
+{"t":"node","id":"28i6w3","section":"shared-components","parent":"peqi83","order":"a1","kind":"instance","name":"Stay hover","component":"d7s8r7"}
+{"t":"node","id":"36n74l","section":"shared-components","parent":"hruxli","order":"a2","kind":"instance","name":"Quit","component":"mkkerz"}
+{"t":"node","id":"36sb1y","section":"shared-components","parent":"3g7byq","order":"a0","kind":"text","name":"Save notices not saved","text":"Save notices not saved"}
+{"t":"node","id":"3fg8tr","section":"shared-components","parent":"fp5jst","order":"a1","kind":"instance","name":"Stay focused","component":"mjl1s8"}
+{"t":"node","id":"3g7byq","section":"shared-components","parent":"qvs7x0","order":"a0","kind":"frame","name":"Caption","style":{"align-items":"center","display":"flex","justify-content":"space-between","padding":[0,0,0,"$pad"]}}
+{"t":"node","id":"3z8fic","section":"shared-components","order":"aD","kind":"component","name":"Dismiss focused","style":{"border-radius":"$corner","height":"$control","stroke":{"color":"$body","width":"$ring","align":"outer"},"width":"$control"},"variant":{"state":"focus"},"set":"App close"}
+{"t":"node","id":"45vvxp","section":"shared-components","parent":"ljk03j","order":"a2","kind":"frame","name":"Frame","style":{"align-items":"start","display":"flex","flex-direction":"column","gap":"$pad"}}
+{"t":"node","id":"4pthwf","section":"shared-components","order":"aC","kind":"component","name":"Dismiss pressed","style":{"background":[{"color":"$press"}],"border-radius":"$corner","height":"$control","width":"$control"},"variant":{"state":"pressed"},"set":"App close"}
+{"t":"node","id":"5vr0xt","section":"shared-components","parent":"orn0u7","order":"a3","kind":"text","name":"Game modes","text":"Game modes"}
+{"t":"node","id":"6bbv1j","section":"shared-components","parent":"z3vt8m","order":"a2","kind":"text","name":"Recording","text":"The Stonevault · 12:48"}
+{"t":"node","id":"7596ba","section":"shared-components","parent":"fp5jst","order":"a0","kind":"text","name":"Focus","text":"Focus"}
+{"t":"node","id":"779flv","section":"shared-components","parent":"10trn5","order":"a1","kind":"instance","name":"Quit anyway","component":"mkkerz"}
+{"t":"node","id":"7lw33e","section":"shared-components","parent":"orn0u7","order":"a7","kind":"text","name":"Retry","text":"Dismiss all"}
+{"t":"node","id":"8bx0tc","section":"shared-components","parent":"orn0u7","order":"a5","kind":"frame","name":"Frame","style":{"flex-grow":1}}
+{"t":"node","id":"8f3dp4","section":"shared-components","parent":"3g7byq","order":"a1","kind":"instance","name":"Close","component":"l3q0nn"}
+{"t":"node","id":"997v1d","section":"shared-components","parent":"b92mjo","order":"a0","kind":"text","name":"×","style":{"color":"$body","font-family":"$ui","font-size":"$symbol","font-weight":400,"line-height":1.6,"text-align":"center"},"text":"×"}
+{"t":"node","id":"9mnst1","section":"shared-components","order":"a2","kind":"component","name":"Stay","style":{"align-items":"center","background":[{"color":"$soft"}],"border-color":"$rim","border-radius":"$corner","border-style":"solid","border-width":"$hairline","display":"flex","height":"$control","padding":[0,"$inset"],"width":"hug"},"variant":{"state":"default","tone":"safe"},"set":"App action"}
+{"t":"node","id":"ajr1tz","section":"shared-components","parent":"45vvxp","order":"a0","kind":"text","name":"Pressed","text":"Pressed"}
+{"t":"node","id":"aurfhh","section":"shared-components","parent":"mymcm2","order":"a1","kind":"text","name":"Save notices not saved","style":{"color":"$body","font-family":"$ui","font-size":"$heading","font-weight":600,"line-height":1.5},"text":"Save notices not saved"}
+{"t":"node","id":"b92mjo","section":"shared-components","order":"aB","kind":"component","name":"Dismiss hover","style":{"background":[{"color":"$over"}],"border-radius":"$corner","height":"$control","width":"$control"},"variant":{"state":"hover"},"set":"App close"}
+{"t":"node","id":"by0fob","section":"shared-components","parent":"9mnst1","order":"a0","kind":"text","name":"Stay open","style":{"color":"$body","font-family":"$ui","font-size":"$small","font-weight":400,"line-height":1.33},"text":"Stay open"}
+{"t":"node","id":"c959ag","section":"shared-components","parent":"mymcm2","order":"a0","kind":"frame","name":"Frame","style":{"display":"flex","justify-content":"space-between","margin":[0,0,"$inset",0]}}
+{"t":"node","id":"chb0gk","section":"shared-components","parent":"orn0u7","order":"a2","kind":"text","name":"Settings","text":"Settings"}
+{"t":"node","id":"csonz7","section":"shared-components","parent":"q88dp3","order":"a0","kind":"text","name":"×","style":{"color":"$muted","font-family":"$ui","font-size":"$symbol","font-weight":400,"line-height":1.6,"text-align":"center"},"text":"×"}
+{"t":"node","id":"ctwpbf","section":"shared-components","parent":"peqi83","order":"a0","kind":"text","name":"Hover","text":"Hover"}
+{"t":"node","id":"cvuzpu","section":"shared-components","parent":"45vvxp","order":"a3","kind":"instance","name":"Dismiss pressed","component":"4pthwf"}
+{"t":"node","id":"cz1wbm","section":"shared-components","parent":"i8a1up","order":"a0","kind":"text","name":"Quit anyway","style":{"color":"$accent","font-family":"$ui","font-size":"$small","font-weight":600,"line-height":1.33},"text":"Quit anyway"}
+{"t":"node","id":"d7s8r7","section":"shared-components","order":"a3","kind":"component","name":"Stay hover","style":{"align-items":"center","background":[{"color":"$over"}],"border-color":"$rim","border-radius":"$corner","border-style":"solid","border-width":"$hairline","display":"flex","height":"$control","padding":[0,"$inset"],"width":"hug"},"variant":{"state":"hover","tone":"safe"},"set":"App action"}
+{"t":"node","id":"efcmby","section":"shared-components","parent":"orn0u7","order":"a6","kind":"text","name":"Status","text":"No video saved\n11:24 · The Stonevault"}
+{"t":"node","id":"ehxfll","section":"shared-components","parent":"ikifzu","order":"a0","kind":"text","name":"Quit anyway","style":{"color":"$accent","font-family":"$ui","font-size":"$small","font-weight":600,"line-height":1.33},"text":"Quit anyway"}
+{"t":"node","id":"f9ocjj","section":"shared-components","parent":"mkkerz","order":"a0","kind":"text","name":"Quit anyway","style":{"color":"$accent","font-family":"$ui","font-size":"$small","font-weight":600,"line-height":1.33},"text":"Quit anyway"}
+{"t":"node","id":"fhjt7w","section":"shared-components","parent":"z3vt8m","order":"a3","kind":"text","name":"Incomplete video","text":"Incomplete video"}
+{"t":"node","id":"fp57go","section":"shared-components","parent":"qvs7x0","order":"a2","kind":"frame","name":"Choices","style":{"background":[{"color":"$bar"}],"display":"flex","gap":"$gap","justify-content":"end","padding":["$inset","$pad"]}}
+{"t":"node","id":"fp5jst","section":"shared-components","parent":"ljk03j","order":"a3","kind":"frame","name":"Frame","style":{"align-items":"start","display":"flex","flex-direction":"column","gap":"$pad"}}
+{"t":"node","id":"fyn7ff","section":"shared-components","parent":"lvf3n0","order":"a0","kind":"frame","name":"Behind / Title bar","style":{"align-items":"center","background":[{"color":"$surface"}],"display":"flex","height":"$target","justify-content":"space-between","padding":[0,"$pad"]}}
+{"t":"node","id":"g0k8gv","section":"shared-components","order":"a8","kind":"component","name":"Quit pressed","style":{"align-items":"center","background":[{"color":"$dangerHeld"}],"border-color":"$dangerEdge","border-radius":"$corner","border-style":"solid","border-width":"$hairline","display":"flex","height":"$control","padding":[0,"$inset"],"width":"hug"},"variant":{"state":"pressed","tone":"loss"},"set":"App action"}
+{"t":"node","id":"g2n8c2","section":"shared-components","parent":"2525ht","order":"a0","kind":"text","name":"⚠","style":{"color":"$accent","font-family":"$ui","font-size":"$symbol","font-weight":600,"line-height":1.5,"text-align":"center"},"text":"⚠"}
+{"t":"node","id":"g3p5vv","section":"shared-components","parent":"mjl1s8","order":"a0","kind":"text","name":"Stay open","style":{"color":"$body","font-family":"$ui","font-size":"$small","font-weight":400,"line-height":1.33},"text":"Stay open"}
+{"t":"node","id":"g8905n","section":"shared-components","parent":"g0k8gv","order":"a0","kind":"text","name":"Quit anyway","style":{"color":"$accent","font-family":"$ui","font-size":"$small","font-weight":600,"line-height":1.33},"text":"Quit anyway"}
+{"t":"node","id":"g8u73k","section":"shared-components","parent":"imbk2q","order":"a0","kind":"text","name":"▲","style":{"color":"$warning","font-family":"$ui","font-size":"$target","font-weight":400,"line-height":1,"text-align":"center"},"text":"▲"}
+{"t":"node","id":"hruxli","section":"shared-components","parent":"ljk03j","order":"a0","kind":"frame","name":"Frame","style":{"align-items":"start","display":"flex","flex-direction":"column","gap":"$pad"}}
+{"t":"node","id":"i8a1up","section":"shared-components","order":"a9","kind":"component","name":"Quit focused","style":{"align-items":"center","background":[{"color":"$danger"}],"border-color":"$dangerEdge","border-radius":"$corner","border-style":"solid","border-width":"$hairline","display":"flex","height":"$control","padding":[0,"$inset"],"stroke":{"color":"$rose","width":"$ring","align":"outer"},"width":"hug"},"variant":{"state":"focus","tone":"loss"},"set":"App action"}
+{"t":"node","id":"ikifzu","section":"shared-components","order":"a7","kind":"component","name":"Quit hover","style":{"align-items":"center","background":[{"color":"$dangerHot"}],"border-color":"$dangerEdge","border-radius":"$corner","border-style":"solid","border-width":"$hairline","display":"flex","height":"$control","padding":[0,"$inset"],"width":"hug"},"variant":{"state":"hover","tone":"loss"},"set":"App action"}
+{"t":"node","id":"imbk2q","section":"shared-components","parent":"o4fblc","order":"a0","kind":"frame","name":"Windows warning","style":{"flex-shrink":0,"height":"$target","position":"relative","width":"$target"}}
+{"t":"node","id":"j6r5gw","section":"shared-components","parent":"orn0u7","order":"a8","kind":"text","name":"About","text":"About"}
+{"t":"node","id":"j8mnad","section":"shared-components","parent":"45vvxp","order":"a2","kind":"instance","name":"Quit pressed","component":"g0k8gv"}
+{"t":"node","id":"jfpgn7","section":"shared-components","parent":"imbk2q","order":"a1","kind":"text","name":"!","style":{"color":"$ink","font-family":"$ui","font-size":"$symbol","font-weight":700,"left":"$pad","line-height":1,"position":"absolute","top":"$inset"},"text":"!"}
+{"t":"node","id":"kout5g","section":"shared-components","parent":"nj1hj1","order":"a0","kind":"text","name":"Stay open","style":{"color":"$body","font-family":"$ui","font-size":"$small","font-weight":400,"line-height":1.33},"text":"Stay open"}
+{"t":"node","id":"kqwbgt","section":"shared-components","parent":"fp57go","order":"a0","kind":"instance","name":"Stay","component":"z16cp6"}
+{"t":"node","id":"lcquo1","section":"shared-components","parent":"c959ag","order":"a1","kind":"instance","name":"Close","component":"q88dp3"}
+{"t":"node","id":"ljk03j","section":"shared-components","order":"aF","kind":"component","name":"App comparison","style":{"background":[{"color":"$surface"}],"color":"$body","display":"flex","font-family":"$ui","font-size":"$normal","font-weight":400,"gap":"$control","line-height":1.43,"padding":"$glyph","width":720},"set":"App states"}
+{"t":"node","id":"lvf3n0","section":"shared-components","order":"a1","kind":"component","name":"Behind / Owner","style":{"background":[{"color":"$app"}],"color":"$body","display":"flex","flex-direction":"column","font-family":"$ui","font-size":"$normal","font-weight":400,"height":600,"line-height":1.4,"width":800},"set":"Behind / Owner"}
+{"t":"node","id":"mjl1s8","section":"shared-components","order":"a5","kind":"component","name":"Stay focused","style":{"align-items":"center","background":[{"color":"$soft"}],"border-color":"$rim","border-radius":"$corner","border-style":"solid","border-width":"$hairline","display":"flex","height":"$control","padding":[0,"$inset"],"stroke":{"color":"$body","width":"$ring","align":"outer"},"width":"hug"},"variant":{"state":"focus","tone":"safe"},"set":"App action"}
+{"t":"node","id":"mk7c2c","section":"shared-components","parent":"orn0u7","order":"a4","kind":"text","name":"World of Warcraft","text":"World of Warcraft"}
+{"t":"node","id":"mkkerz","section":"shared-components","order":"a6","kind":"component","name":"Quit","style":{"align-items":"center","background":[{"color":"$danger"}],"border-color":"$dangerEdge","border-radius":"$corner","border-style":"solid","border-width":"$hairline","display":"flex","height":"$control","padding":[0,"$inset"],"width":"hug"},"variant":{"state":"default","tone":"loss"},"set":"App action"}
+{"t":"node","id":"mymcm2","section":"shared-components","order":"aE","kind":"component","name":"FloorPoV warning","style":{"background":[{"color":"$surface"}],"border-color":"$press","border-radius":"$corner","border-style":"solid","border-width":"$hairline","box-shadow":["$depth"],"padding":"$pad","width":448},"set":"Quit warning"}
+{"t":"node","id":"nj1hj1","section":"shared-components","order":"a4","kind":"component","name":"Stay pressed","style":{"align-items":"center","background":[{"color":"$press"}],"border-color":"$rim","border-radius":"$corner","border-style":"solid","border-width":"$hairline","display":"flex","height":"$control","padding":[0,"$inset"],"width":"hug"},"variant":{"state":"pressed","tone":"safe"},"set":"App action"}
+{"t":"node","id":"o4fblc","section":"shared-components","parent":"qvs7x0","order":"a1","kind":"frame","name":"Message","style":{"display":"flex","gap":"$pad","padding":["$pad","$glyph","$glyph","$pad"]}}
+{"t":"node","id":"orn0u7","section":"shared-components","parent":"q0edzr","order":"a0","kind":"frame","name":"Behind / Sidebar","style":{"background":[{"color":"$surface"}],"display":"flex","flex-direction":"column","gap":"$pad","padding":"$inset","width":224}}
+{"t":"node","id":"otx7t8","section":"shared-components","parent":"z3vt8m","order":"a1V","kind":"text","name":"Recent recordings","text":"Recent recordings"}
+{"t":"node","id":"peqi83","section":"shared-components","parent":"ljk03j","order":"a1","kind":"frame","name":"Frame","style":{"align-items":"start","display":"flex","flex-direction":"column","gap":"$pad"}}
+{"t":"node","id":"pfummd","section":"shared-components","parent":"orn0u7","order":"a0","kind":"text","name":"Navigation","text":"Navigation"}
+{"t":"node","id":"pleyyp","section":"shared-components","parent":"fp5jst","order":"a3","kind":"instance","name":"Dismiss focused","component":"3z8fic"}
+{"t":"node","id":"q0edzr","section":"shared-components","parent":"lvf3n0","order":"a1","kind":"frame","name":"Behind / Layout","style":{"display":"flex","flex-grow":1,"gap":"$inset","padding":"$inset"}}
+{"t":"node","id":"q88dp3","section":"shared-components","order":"aA","kind":"component","name":"Dismiss","style":{"border-radius":"$corner","height":"$control","width":"$control"},"variant":{"state":"default"},"set":"App close"}
+{"t":"node","id":"qqm3xy","section":"shared-components","parent":"45vvxp","order":"a1","kind":"instance","name":"Stay pressed","component":"nj1hj1"}
+{"t":"node","id":"qvs7x0","section":"shared-components","order":"a0","kind":"component","name":"Notice warning","style":{"background":[{"color":"$paper"}],"border-radius":"$gap","box-shadow":["$depth"],"color":"$ink","font-family":"$ui","font-size":"$normal","font-weight":400,"line-height":1.43,"overflow":"hidden","width":440},"set":"Notice warning"}
+{"t":"node","id":"rbj7uy","section":"shared-components","parent":"4pthwf","order":"a0","kind":"text","name":"×","style":{"color":"$body","font-family":"$ui","font-size":"$symbol","font-weight":400,"line-height":1.6,"text-align":"center"},"text":"×"}
+{"t":"node","id":"rg6okr","section":"shared-components","parent":"fp5jst","order":"a2","kind":"instance","name":"Quit focused","component":"i8a1up"}
+{"t":"node","id":"rmao1i","section":"shared-components","parent":"10trn5","order":"a0","kind":"instance","name":"Stay open","component":"mjl1s8"}
+{"t":"node","id":"s0bv32","section":"shared-components","parent":"fp57go","order":"a1","kind":"instance","name":"Quit","component":"7soh0k","overrides":{"qgej2l":{"text":"Quit anyway"}}}
+{"t":"node","id":"srq8te","section":"shared-components","parent":"3z8fic","order":"a0","kind":"text","name":"×","style":{"color":"$body","font-family":"$ui","font-size":"$symbol","font-weight":400,"line-height":1.6,"text-align":"center"},"text":"×"}
+{"t":"node","id":"t0zikb","section":"shared-components","parent":"orn0u7","order":"a1","kind":"text","name":"Home","text":"Home"}
+{"t":"node","id":"v7v8cw","section":"shared-components","parent":"mymcm2","order":"a2","kind":"text","name":"FloorPoV could not save all reco","style":{"color":"$muted","font-family":"$ui","font-size":"$normal","font-weight":400,"line-height":1.43,"margin":["$gap",0,"$pad",0]},"text":"FloorPoV could not save all recording notices. If you quit now, unsaved notices will be lost."}
+{"t":"node","id":"v9y6z4","section":"shared-components","parent":"peqi83","order":"a3","kind":"instance","name":"Dismiss hover","component":"b92mjo"}
+{"t":"node","id":"vbql4j","section":"shared-components","parent":"fyn7ff","order":"a1","kind":"text","name":"−　 □　 ×","text":"−　 □　 ×"}
+{"t":"node","id":"w6ptyv","section":"shared-components","parent":"hruxli","order":"a0","kind":"text","name":"Default","text":"Default"}
+{"t":"node","id":"x0jf47","section":"shared-components","parent":"hruxli","order":"a1","kind":"instance","name":"Stay","component":"9mnst1"}
+{"t":"node","id":"xmfw67","section":"shared-components","parent":"d7s8r7","order":"a0","kind":"text","name":"Stay open","style":{"color":"$body","font-family":"$ui","font-size":"$small","font-weight":400,"line-height":1.33},"text":"Stay open"}
+{"t":"node","id":"y5ifcu","section":"shared-components","parent":"fyn7ff","order":"a0","kind":"text","name":"FloorPoV","text":"FloorPoV"}
+{"t":"node","id":"y9agev","section":"shared-components","parent":"peqi83","order":"a2","kind":"instance","name":"Quit hover","component":"ikifzu"}
+{"t":"node","id":"ym6az5","section":"shared-components","parent":"z3vt8m","order":"a1","kind":"frame","name":"Behind / Player","style":{"background":[{"color":"$app"}],"flex-grow":1}}
+{"t":"node","id":"z3vt8m","section":"shared-components","parent":"q0edzr","order":"a1","kind":"frame","name":"Behind / Home","style":{"background":[{"color":"$surface"}],"display":"flex","flex-direction":"column","flex-grow":1,"gap":"$pad","padding":"$pad"}}
+{"t":"node","id":"1mx296","section":"ui-kit","parent":"a6t4k9","order":"a0","kind":"text","name":"Label","style":{"color":"$ink","font-family":"$ui","font-size":"$normal","font-weight":400,"line-height":1.4},"text":"Stay open"}
+{"t":"node","id":"7soh0k","section":"ui-kit","order":"a0","kind":"component","name":"Action","style":{"align-items":"center","background":[{"color":"$face"}],"border-radius":"$corner","display":"flex","height":40,"justify-content":"center","stroke":{"color":"$line","width":"$hairline"},"width":112},"variant":{"state":"default"},"set":"Native action"}
+{"t":"node","id":"8wpml1","section":"ui-kit","order":"a2","kind":"component","name":"Action held","style":{"align-items":"center","background":[{"color":"$down"}],"border-radius":"$corner","display":"flex","height":40,"justify-content":"center","stroke":{"color":"$focus","width":"$hairline"},"width":112},"variant":{"state":"pressed"},"set":"Native action"}
+{"t":"node","id":"a6t4k9","section":"ui-kit","order":"a1","kind":"component","name":"Action over","style":{"align-items":"center","background":[{"color":"$hot"}],"border-radius":"$corner","display":"flex","height":40,"justify-content":"center","stroke":{"color":"$focus","width":"$hairline"},"width":112},"variant":{"state":"hover"},"set":"Native action"}
+{"t":"node","id":"a775gr","section":"ui-kit","parent":"l3q0nn","order":"a0","kind":"text","name":"×","style":{"color":"$ink","font-family":"$ui","font-size":"$glyph","font-weight":400,"line-height":1,"text-align":"center","width":"$symbol"},"text":"×"}
+{"t":"node","id":"l3q0nn","section":"ui-kit","order":"a4","kind":"component","name":"Close","style":{"align-items":"center","background":[{"color":"$paper"}],"display":"flex","height":40,"justify-content":"center","width":40},"variant":{"state":"default"},"set":"Native close"}
+{"t":"node","id":"mkwbly","section":"ui-kit","parent":"za1gm2","order":"a0","kind":"text","name":"×","style":{"color":"$paper","font-family":"$ui","font-size":"$glyph","font-weight":400,"line-height":1,"text-align":"center","width":"$symbol"},"text":"×"}
+{"t":"node","id":"mlpmq6","section":"ui-kit","parent":"z16cp6","order":"a0","kind":"text","name":"Label","style":{"color":"$ink","font-family":"$ui","font-size":"$normal","font-weight":400,"line-height":1.4},"text":"Stay open"}
+{"t":"node","id":"qgej2l","section":"ui-kit","parent":"7soh0k","order":"a0","kind":"text","name":"Label","style":{"color":"$ink","font-family":"$ui","font-size":"$normal","font-weight":400,"line-height":1.4},"text":"Stay open"}
+{"t":"node","id":"r9d2sq","section":"ui-kit","order":"a5","kind":"component","name":"Close over","style":{"align-items":"center","background":[{"color":"$close"}],"display":"flex","height":40,"justify-content":"center","width":40},"variant":{"state":"hover"},"set":"Native close"}
+{"t":"node","id":"tjf4kw","section":"ui-kit","parent":"8wpml1","order":"a0","kind":"text","name":"Label","style":{"color":"$ink","font-family":"$ui","font-size":"$normal","font-weight":400,"line-height":1.4},"text":"Stay open"}
+{"t":"node","id":"x7tng5","section":"ui-kit","parent":"r9d2sq","order":"a0","kind":"text","name":"×","style":{"color":"$paper","font-family":"$ui","font-size":"$glyph","font-weight":400,"line-height":1,"text-align":"center","width":"$symbol"},"text":"×"}
+{"t":"node","id":"z16cp6","section":"ui-kit","order":"a3","kind":"component","name":"Action focused","style":{"align-items":"center","background":[{"color":"$paper"}],"border-radius":"$corner","display":"flex","height":40,"justify-content":"center","stroke":{"color":"$focus","width":"$ring"},"width":112},"variant":{"state":"focus"},"set":"Native action"}
+{"t":"node","id":"za1gm2","section":"ui-kit","order":"a6","kind":"component","name":"Close held","style":{"align-items":"center","background":[{"color":"$held"}],"display":"flex","height":40,"justify-content":"center","width":40},"variant":{"state":"pressed"},"set":"Native close"}
+{"t":"thread","id":"27b5sy","target":"h8ggbx","status":"resolved","width":800}
+{"t":"comment","id":"70oxkm","thread":"27b5sy","author":"RobDeFlop","time":"2027-01-01T01:44:42Z","body":"Make it matching the color of the theme"}
+{"t":"comment","id":"ecfbt4","thread":"27b5sy","author":"pi","agent":true,"time":"2027-01-01T01:53:47Z","body":"The warning now follows FloorPoV’s active theme. Compare Minimum window (dark, f3ea5v) and Minimum light (6txvbf) at 800×500. Stay open has initial focus. The Windows prompt shown here is now only the fallback for an unavailable or unresponsive WebView."}
+{"t":"comment","id":"egge4e","thread":"27b5sy","author":"RobDeFlop","time":"2027-01-01T01:50:41Z","body":"Use FloorPoV theme"}
+{"t":"comment","id":"pkfhdq","thread":"27b5sy","author":"pi","agent":true,"time":"2027-01-01T01:46:48Z","body":"Confirmed in chat: use a FloorPoV dialog matching the active app theme, with a native Windows fallback if the WebView does not respond. Keep Stay open as the safe default and require explicit Quit anyway. Both app themes need review before implementation."}
+{"t":"review","id":"apxy2d","action":"approved","by":"RobDeFlop","time":"2027-01-01T01:54:39Z","threads":["27b5sy"]}
+{"t":"review","id":"io05yf","action":"sent","by":"RobDeFlop","time":"2027-01-01T01:50:42Z","threads":["27b5sy"]}
+{"t":"review","id":"jqd601","action":"sent","by":"RobDeFlop","time":"2027-01-01T01:45:42Z","threads":["27b5sy"]}
+{"t":"review","id":"k54zwx","action":"approved","by":"RobDeFlop","time":"2027-01-01T01:49:35Z"}

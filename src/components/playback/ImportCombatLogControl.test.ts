@@ -84,17 +84,16 @@ async function startImport(
 ) {
   mockIPC((command, args) => {
     switch (command) {
+      case "get_recording_snapshot": return { revision: 0, phase: "idle" };
       case "get_recording_metadata": return readMetadata((args as { filePath: string }).filePath);
       case "plugin:dialog|open": return "combat.log";
       case "import_combat_log_onto_recording": {
         expect(args).toMatchObject({ recordingPath: "a.mp4" });
         return importFile();
       }
-      case "get_default_output_folder": return "recordings";
-      case "plugin:store|load": return 1;
-      case "plugin:store|get": return (args as { key: string }).key === "recording-settings"
-        ? [{ ...DEFAULT_SETTINGS, outputFolder: "recordings", markerHotkey: "none" }, true]
-        : [true, true];
+      case "get_recording_settings": return {
+        revision: 0, settings: { ...DEFAULT_SETTINGS, outputFolder: "recordings", markerHotkey: "none" },
+      };
       case "allow_recordings_folder": return undefined;
       default: throw new Error(`Unexpected command: ${command}`);
     }

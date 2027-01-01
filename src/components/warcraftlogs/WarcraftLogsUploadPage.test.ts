@@ -60,15 +60,11 @@ async function mountPage(authCommands: (command: string) => unknown) {
   mockIPC((command, args) => {
     switch (command) {
       case "get_wcl_live_upload_state": return { isRunning: false };
-      case "get_default_output_folder": return "recordings";
+      case "get_recording_settings": return {
+        revision: 0, settings: { ...DEFAULT_SETTINGS, outputFolder: "recordings", markerHotkey: "none" },
+      };
       case "plugin:store|load": return 1;
-      case "plugin:store|get": {
-        switch ((args as { key: string }).key) {
-          case "recording-settings": return [{ ...DEFAULT_SETTINGS, markerHotkey: "none" }, true];
-          case "fork-in-app-updates-v1": return [true, true];
-          default: return [false, true];
-        }
-      }
+      case "plugin:store|get": return [false, true];
       case "allow_recordings_folder":
       case "plugin:store|set":
       case "plugin:store|save": return undefined;

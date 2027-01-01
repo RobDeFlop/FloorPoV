@@ -7,13 +7,24 @@ commit conventions and merging.
 
 | Check | Local equivalent |
 | --- | --- |
-| Frontend, repository root | `bun install --frozen-lockfile`, `bunx tsc --noEmit`, `bun test`, `bun run build` |
-| Rust, from `src-tauri/` | `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` |
+| Frontend, repository root | `bun scripts/check-workspace.ts`, `bun install --frozen-lockfile`, `bunx tsc --noEmit`, `bun test`, `bun run build` |
+| Rust, repository root | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` |
 | [Commitlint](../../.github/workflows/commitlint.yml) | `bun run commitlint -- --from origin/main --to HEAD --verbose` for the branch; check the PR title too |
 
 [The local gate](../../scripts/gate.ps1) runs the frontend and Rust checks after dependency
 installation. Use `bun run check -Full` for both, including the frontend build. The gate
 does not run commitlint or opt-in hardware tests.
+
+Every gate mode, CI and release packaging run the [workspace check](../../scripts/check-workspace.ts).
+It reads locked Cargo metadata with all features and no platform filter. Even `-Frontend`
+requires Cargo and may download dependencies, but it does not compile Rust. The
+[fixture tests](../../scripts/check-workspace.test.ts) run under `bun test`. See the
+[dependency rules](13-target-architecture.md#dependency-rules) for permitted edges.
+
+The [desktop package](../../src-tauri/Cargo.toml) builds in the root workspace's `target/`.
+Both Rust caches use that default. Tauri puts NSIS bundles under `target/release/bundle/nsis/`
+or `target/debug/bundle/nsis/` for debug builds. [Recording qualification](../../scripts/qualify-recording.ps1)
+asks Cargo for the app's library test executable only.
 
 A browser preview cannot establish that Windows capture or native commands work. For a
 change to recording, exercise start, target loss and recovery, stop and playback of the
@@ -40,8 +51,8 @@ and any untested cases in a [trial report](../spikes/README.md).
 ## Check a release locally
 
 Run `bun run release:check` before tagging. [The check](../../scripts/check-release.ts)
-compares the app version in `package.json`, Tauri configuration, `Cargo.toml` and
-`Cargo.lock`. It also checks the fork's updater endpoint, a nonempty public key and
+compares the app version in `package.json`, Tauri configuration, `src-tauri/Cargo.toml` and
+the root `Cargo.lock`. It also checks the fork's updater endpoint, a nonempty public key and
 NSIS updater settings. Pass the proposed tag to check it against the version.
 
 To check a draft, download its installer, matching `.exe.sig` and `latest.json` into one
