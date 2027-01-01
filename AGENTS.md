@@ -41,7 +41,8 @@ without a branch, commit or PR. Save research notes in the ignored `research/` d
    at handoff, or when the task is complete. Before pushing, make sure the relevant
    local checks cover the combined branch tip. Push to the task branch on `origin`
    without waiting for approval. Never force-push or push to `main`. Target `main` and
-   mark a draft ready after the final change passes CI. Follow the
+   mark a draft ready after the final change passes CI. When opening or updating a PR,
+   use the [template](.github/pull_request_template.md) and follow the
    [PR guidelines](CONTRIBUTING.md#branches-and-pull-requests).
 4. Watch the PR checks for the latest commit. Fix failures caused by the task, rerun the
    relevant checks and push the verified fix promptly. Report blocked checks or unrelated failures

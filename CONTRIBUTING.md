@@ -98,11 +98,37 @@ Use a branch prefix that describes the change:
 - `test/<short-description>`
 - `build/<short-description>` or `ci/<short-description>`
 
-Keep pull requests focused and include:
+Keep each pull request focused on one purpose. Write in English and use the
+[pull request template](.github/pull_request_template.md). Keep the `##` headings in
+order and in sentence case. Remove prompts and unused sections.
 
-- A short summary of the user-visible or technical change.
-- Validation steps and their results.
-- Screenshots or recordings for relevant UI changes.
-- Any known limitations or follow-up work.
+Only **Summary** and **Verification** are required for every change. A small fix can be this short:
+
+```markdown
+## Summary
+
+Use the Git tag as the release title so manual and automated releases match.
+
+## Verification
+
+Parsed the workflow and confirmed that releaseName matches tagName.
+No release was triggered.
+```
+
+For larger changes, keep the summary to two to four sentences. Include the following
+sections when they apply:
+
+| Section | What to include |
+| --- | --- |
+| Changes | Group changes by behavior rather than listing files or commits. |
+| Preview | Show UI changes with before and after screenshots or a short recording for interactions. |
+| Review notes | Suggest a reading order or point out decisions that need close review. |
+| Risks and limitations | Explain the impact, recovery steps and known follow-up work. |
+| Related issues | Use `Closes #123` for each issue this resolves and `Refs #456` for context. |
+
+For multiple checks, use a table with **Check** and **Result** columns. Report what
+you observed and explain any relevant gaps, such as hardware you could not test.
+Keep key results visible and put long logs or benchmark data in `<details>` blocks.
+Reserve GitHub alerts for warnings or actions reviewers might otherwise miss.
 
 See [AGENTS.md](AGENTS.md) and the [coding guidelines](docs/coding-guidelines.md) for repository-specific engineering rules.
