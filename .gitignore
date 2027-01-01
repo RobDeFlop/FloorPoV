@@ -11,6 +11,7 @@ research/
 .opencode/
 docs/release-checklist.md
 
+/target/
 node_modules
 dist
 dist-ssr

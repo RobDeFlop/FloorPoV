@@ -387,12 +387,29 @@ impl Destination {
             .and_then(|_| self.pin_parent())
             .and_then(|_| publish_new(&file, &self.directory, &self.path));
         if result.is_err() {
-            if let Err(cleanup) = storage::discard_output_reservation(file) {
+            if let Err(cleanup) = discard_partial_report(file) {
                 log_io_failure("partial_cleanup", &cleanup);
             }
         }
         result
     }
+}
+
+fn discard_partial_report(file: File) -> io::Result<()> {
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: The file handle and correctly sized disposition stay valid for this call.
+    let changed = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const disposition).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if changed == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 fn check_status(status: i32) -> io::Result<()> {

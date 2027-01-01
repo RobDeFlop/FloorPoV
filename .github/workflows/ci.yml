@@ -27,6 +27,12 @@ jobs:
         with:
           bun-version-file: .bun-version
 
+      - name: Set up Rust for workspace checks
+        run: rustup toolchain install
+
+      - name: Check workspace dependencies
+        run: bun scripts/check-workspace.ts
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -49,9 +55,6 @@ jobs:
     env:
       # CI never attaches a debugger, so skip the cost of generating debug info.
       CARGO_PROFILE_DEV_DEBUG: 0
-    defaults:
-      run:
-        working-directory: src-tauri
 
     steps:
       - name: Check out repository
@@ -63,15 +66,14 @@ jobs:
       - name: Cache Rust dependencies
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
           # Pull requests restore the main cache. Their own copies would crowd it out.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: Run Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Run tests
-        run: cargo test --locked
+        run: cargo test --workspace --locked

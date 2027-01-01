@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Store } from "@tauri-apps/plugin-store";
-import type { MarkerHotkey, RecordingSettings } from "../types/settings";
+import type { RecordingSettings } from "../types/settings";
 import { allowRecordingsFolderForPlayback } from "../utils/recording-playback";
 
 export enum SettingsSaveResult {
@@ -9,6 +8,7 @@ export enum SettingsSaveResult {
 }
 
 export interface RecordingSettingsState {
+  revision: number;
   settings: RecordingSettings;
   playbackUnavailable: boolean;
 }
@@ -16,55 +16,27 @@ export interface RecordingSettingsState {
 export async function checkRecordingSettingsPlayback(
   settings: RecordingSettings,
   allowPlayback = allowRecordingsFolderForPlayback,
+  revision = 0,
 ): Promise<RecordingSettingsState> {
   try {
     await allowPlayback(settings.outputFolder);
-    return { settings, playbackUnavailable: false };
+    return { revision, settings, playbackUnavailable: false };
   } catch (error) {
     console.error("Failed to allow recordings folder for playback:", settings.outputFolder, error);
-    return { settings, playbackUnavailable: true };
+    return { revision, settings, playbackUnavailable: true };
   }
-}
-
-export async function setMarkerHotkey(hotkey: MarkerHotkey): Promise<void> {
-  await invoke("set_marker_hotkey", { hotkey });
 }
 
 export async function saveRecordingSettings(
-  store: Pick<Store, "set" | "save">,
   settings: RecordingSettings,
   current: RecordingSettingsState,
   allowPlayback = allowRecordingsFolderForPlayback,
-  applyMarkerHotkey = setMarkerHotkey,
+  commit = (settings: RecordingSettings, revision: number) =>
+    invoke<number>("commit_recording_settings", { settings, revision }),
 ): Promise<RecordingSettingsState> {
-  const hotkeyChanged = settings.markerHotkey !== current.settings.markerHotkey;
-  if (hotkeyChanged) {
-    await applyMarkerHotkey(settings.markerHotkey);
-  }
-
-  try {
-    await store.set("recording-settings", settings);
-    await store.save();
-  } catch (error) {
-    if (hotkeyChanged) {
-      try {
-        await applyMarkerHotkey(current.settings.markerHotkey);
-      } catch (restoreError) {
-        console.error("Failed to restore the previous marker hotkey:", restoreError);
-      }
-      try {
-        await store.set("recording-settings", current.settings);
-        await store.save();
-      } catch (restoreError) {
-        console.error("Failed to restore the previous recording settings:", restoreError);
-      }
-    }
-    throw error;
-  }
-
+  const revision = await commit(settings, current.revision);
   if (current.playbackUnavailable || current.settings.outputFolder !== settings.outputFolder) {
-    return checkRecordingSettingsPlayback(settings, allowPlayback);
+    return checkRecordingSettingsPlayback(settings, allowPlayback, revision);
   }
-
-  return { settings, playbackUnavailable: false };
+  return { revision, settings, playbackUnavailable: false };
 }

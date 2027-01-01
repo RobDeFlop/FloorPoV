@@ -10,6 +10,7 @@ export enum KeyCode {
   Space = " ",
   Tab = "Tab",
   F = "f",
+  F4 = "F4",
   J = "j",
   L = "l",
   M = "m",

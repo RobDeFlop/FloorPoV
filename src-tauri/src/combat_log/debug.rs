@@ -1,9 +1,10 @@
+use floorpov_combat_log::ActivityContext;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use super::parse::{parse_important_log_line, DebugParseContext};
+use super::parse::parse_important_log_line;
 use super::{ParseCombatLogDebugResult, ParsedCombatEvent, MAX_DEBUG_EVENTS};
 
 #[tauri::command]
@@ -32,7 +33,7 @@ pub(crate) fn parse_combat_log_file(
     let mut parsed_events: Vec<ParsedCombatEvent> = Vec::new();
     let mut event_counts: BTreeMap<String, u64> = BTreeMap::new();
     let mut truncated = false;
-    let mut debug_context = DebugParseContext::default();
+    let mut debug_context = ActivityContext::default();
 
     for line_result in reader.lines() {
         let line = line_result.map_err(|error| error.to_string())?;

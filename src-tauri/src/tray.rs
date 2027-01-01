@@ -60,7 +60,15 @@ fn hide_to_tray(
 }
 
 pub(crate) fn show_main_window(app_handle: &AppHandle) {
-    let Some(window) = app_handle.get_webview_window("main") else {
+    let Some(window) = app_handle
+        .get_webview_window("main")
+        .map(|view| view.as_ref().window())
+        .or_else(|| {
+            app_handle
+                .try_state::<tauri::Window>()
+                .map(|owner| owner.inner().clone())
+        })
+    else {
         tracing::warn!("Cannot restore from tray because the main window is missing");
         return;
     };

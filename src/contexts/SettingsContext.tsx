@@ -1,130 +1,67 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { Store } from '@tauri-apps/plugin-store';
-import { RecordingSettings, DEFAULT_SETTINGS } from '../types/settings';
-import { applyAppTheme, normalizeAppTheme, persistAppTheme } from '../utils/theme';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { RecordingSettings, DEFAULT_SETTINGS } from "../types/settings";
+import { applyAppTheme, normalizeAppTheme, persistAppTheme } from "../utils/theme";
 import {
   checkRecordingSettingsPlayback,
   saveRecordingSettings,
-  setMarkerHotkey,
   SettingsSaveResult,
   type RecordingSettingsState,
 } from "../services/save-recording-settings";
 
 interface SettingsContextType extends RecordingSettingsState {
   isLoading: boolean;
+  reconcileSettings: (revision: number) => void;
   updateSettings: (newSettings: RecordingSettings) => Promise<SettingsSaveResult>;
 }
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
 
-const FORK_IN_APP_UPDATES_KEY = "fork-in-app-updates-v1";
-
-function getLegacyDefaultOutputFolderPath(defaultFolder: string): string | null {
-  if (defaultFolder.endsWith('\\FloorPoV')) {
-    return defaultFolder.slice(0, -'\\FloorPoV'.length) + '\\Floorpov';
-  }
-
-  if (defaultFolder.endsWith('/FloorPoV')) {
-    return defaultFolder.slice(0, -'/FloorPoV'.length) + '/Floorpov';
-  }
-
-  return null;
-}
-
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [recordingSettings, setRecordingSettings] = useState<RecordingSettingsState>({
+    revision: -1,
     settings: DEFAULT_SETTINGS,
     playbackUnavailable: false,
   });
   const { settings } = recordingSettings;
-  const [isLoading, setIsLoading] = useState(true);
-  const [store, setStore] = useState<Store | null>(null);
+  const isLoading = recordingSettings.revision < 0;
   const settingsSaveInFlight = useRef(false);
+  const loading = useRef(false);
+  const confirmedRevision = useRef(-1);
 
-  useEffect(() => {
-    const initStore = async () => {
-      const storeInstance = await Store.load('settings.json');
-      setStore(storeInstance);
-    };
-    initStore();
+  const accept = useCallback((next: RecordingSettingsState) => {
+    if (next.revision <= confirmedRevision.current) return;
+    confirmedRevision.current = next.revision;
+    setRecordingSettings(next);
   }, []);
 
-  useEffect(() => {
-    if (store) {
-      loadSettings();
+  // Recording snapshots also carry the settings revision. A late commit from a previous
+  // webview is visible on the next reconciliation, even if its IPC reply was lost.
+  const reconcileSettings = useCallback(async (revision: number) => {
+    if (revision <= confirmedRevision.current || loading.current || settingsSaveInFlight.current) {
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store]);
-
-  const loadSettings = useCallback(async () => {
-    if (!store) return;
-    
+    loading.current = true;
     try {
-      const stored = await store.get<RecordingSettings>('recording-settings');
-      
-      if (stored) {
-        const mergedSettings: RecordingSettings = {
-          ...DEFAULT_SETTINGS,
-          ...stored,
-          appTheme: normalizeAppTheme(stored.appTheme),
-        };
-
-        const defaultFolder = await invoke<string>('get_default_output_folder');
-        const legacyDefaultFolder = getLegacyDefaultOutputFolderPath(defaultFolder);
-        const hasEnabledInAppUpdates =
-          (await store.get<boolean>(FORK_IN_APP_UPDATES_KEY)) === true;
-        let shouldPersistMergedSettings = false;
-
-        if (!mergedSettings.outputFolder) {
-          mergedSettings.outputFolder = defaultFolder;
-          shouldPersistMergedSettings = true;
-        }
-
-        if (
-          legacyDefaultFolder &&
-          mergedSettings.outputFolder === legacyDefaultFolder
-        ) {
-          mergedSettings.outputFolder = defaultFolder;
-          shouldPersistMergedSettings = true;
-        }
-
-        if (!hasEnabledInAppUpdates && !mergedSettings.enableAutoUpdate) {
-          mergedSettings.enableAutoUpdate = true;
-          shouldPersistMergedSettings = true;
-        }
-
-        if (shouldPersistMergedSettings) {
-          await store.set('recording-settings', mergedSettings);
-        }
-
-        if (!hasEnabledInAppUpdates) {
-          await store.set(FORK_IN_APP_UPDATES_KEY, true);
-        }
-
-        if (shouldPersistMergedSettings || !hasEnabledInAppUpdates) {
-          await store.save();
-        }
-
-        setRecordingSettings(await checkRecordingSettingsPlayback(mergedSettings));
-
-        await setMarkerHotkey(mergedSettings.markerHotkey);
-      } else {
-        const defaultFolder = await invoke<string>('get_default_output_folder');
-        const initialSettings = { ...DEFAULT_SETTINGS, outputFolder: defaultFolder };
-        setRecordingSettings(await checkRecordingSettingsPlayback(initialSettings));
-        await store.set('recording-settings', initialSettings);
-        await store.set(FORK_IN_APP_UPDATES_KEY, true);
-        await store.save();
-
-        await setMarkerHotkey(initialSettings.markerHotkey);
-      }
+      const saved = await invoke<{ revision: number; settings: Partial<RecordingSettings> | null }>(
+        "get_recording_settings",
+      );
+      const settings = {
+        ...DEFAULT_SETTINGS,
+        ...saved.settings,
+        appTheme: normalizeAppTheme(saved.settings?.appTheme),
+      };
+      accept(await checkRecordingSettingsPlayback(settings, undefined, saved.revision));
     } catch (error) {
-      console.error('Failed to load settings:', error);
+      console.error("Failed to load settings:", error);
     } finally {
-      setIsLoading(false);
+      loading.current = false;
     }
-  }, [store]);
+  }, [accept]);
+
+  useEffect(() => {
+    void reconcileSettings(0);
+  }, [reconcileSettings]);
 
   useEffect(() => {
     if (isLoading) {
@@ -135,7 +72,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [isLoading, settings.appTheme]);
 
   const updateSettings = async (newSettings: RecordingSettings): Promise<SettingsSaveResult> => {
-    if (!store || isLoading || settingsSaveInFlight.current) {
+    if (isLoading || settingsSaveInFlight.current) {
       throw new Error("Settings are not ready to save");
     }
 
@@ -145,13 +82,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         ...newSettings,
         appTheme: normalizeAppTheme(newSettings.appTheme),
       };
-      const saved = await saveRecordingSettings(store, nextSettings, recordingSettings);
-      setRecordingSettings(saved);
+      const saved = await saveRecordingSettings(nextSettings, recordingSettings);
+      accept(saved);
       return saved.playbackUnavailable
         ? SettingsSaveResult.PlaybackUnavailable
         : SettingsSaveResult.Saved;
     } catch (error) {
-      console.error('Failed to save settings:', error);
+      console.error("Failed to save settings:", error);
       throw error;
     } finally {
       settingsSaveInFlight.current = false;
@@ -159,7 +96,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <SettingsContext.Provider value={{ ...recordingSettings, isLoading, updateSettings }}>
+    <SettingsContext.Provider value={{ ...recordingSettings, isLoading, reconcileSettings, updateSettings }}>
       {children}
     </SettingsContext.Provider>
   );
@@ -168,7 +105,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 export function useSettings() {
   const context = useContext(SettingsContext);
   if (context === undefined) {
-    throw new Error('useSettings must be used within a SettingsProvider');
+    throw new Error("useSettings must be used within a SettingsProvider");
   }
   return context;
 }

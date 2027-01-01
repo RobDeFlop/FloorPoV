@@ -13,23 +13,53 @@ finishes. A missing window changes the tint and detail, not the recovery label. 
 fails with capture still live, the button offers Stop again. See the [interaction spec](../design/specs/recording-stop-recovery.md)
 and [mounted Sidebar tests](../../src/contexts/RecordingContext.test.ts).
 
+[SaveNotice](../../src/components/app/sidebar/SaveNotice.tsx) lists attempts without a video
+between the recording action and any unrelated alert. Only the attempts scroll within the
+notice. A read failure keeps known attempts and offers Retry. Dismiss all captures the listed
+IDs on primary pointer down or the first Space or Enter press. Direct activation without
+a preceding press captures them at activation. Later arrivals stay in the list.
+An uncertain reply triggers a read, not another dismissal.
+Retry and Dismiss all use separate buttons. If a background read replaces the focused
+button, [focus follows the action](../../src/hooks/useActionFocus.ts) in either direction,
+not a held key or pointer gesture. If the action disappears, focus continues at GitHub.
+A held Enter cannot open the link. A user who moved elsewhere keeps focus there.
+Neither action uses the recording gate.
+
+The [provider](../../src/contexts/SaveNoticeContext.tsx) stays mounted across navigation and
+fullscreen. It keeps the visible attempt and text offset in the previous list order while
+the sidebar is absent. On return or resize the list clamps the offset and falls back to
+the nearest surviving attempt. At the top, new arrivals stay visible. A confirmed empty
+list resets the anchor. See the [mounted tests](../../src/components/app/sidebar/SaveNotice.test.ts).
+
 ## Three different settings states
 
 - **Form:** the user can edit without committing. A pending navigation request is not a save.
-- **Applied:** [SettingsProvider](../../src/contexts/SettingsContext.tsx) loads the Tauri
-  store, merges defaults and normalizes saved settings. It rejects overlapping saves.
-  [settings.ts](../../src/types/settings.ts) defines frontend defaults and quality presets.
+- **Applied:** [Rust](../../src-tauri/src/recording/applied.rs) reads the saved recording
+  options at startup, applies defaults and validates sources, quality, frame rate, encoder
+  and limits. Invalid options cannot enable unattended capture. The desktop converts GiB
+  to bytes and maps the [quality presets](../../src/types/settings.ts) to bits per second.
+  Rust migrates the legacy output folder and one-time update preference before admission.
+  [SettingsProvider](../../src/contexts/SettingsContext.tsx) reads `get_recording_settings`
+  instead of the store. A native lock serializes this read with `commit_recording_settings`,
+  including rollback. Only a successful save advances the process-local settings revision
+  and updates the controller. An active session keeps its original capture request and
+  [watch binding](06-combat-log.md).
 - **On disk:** Rust reads `recording-settings` in the app data directory's `settings.json`
-  for startup playback access and the saved close preference. An absent or blank output
-  folder falls back to the user's `Videos/FloorPoV` directory. Only an explicit saved
+  for startup playback access and the saved close preference. An absent or `null` settings
+  entry loads [defaults](../../src/types/settings.ts) with automatic recording off and
+  remains editable. An absent or blank output folder falls back to the user's
+  `Videos/FloorPoV` directory. Only an explicit saved
   `closeToTray: true` requests hiding.
 
-[saveRecordingSettings](../../src/services/save-recording-settings.ts) applies a changed
-marker shortcut before writing settings. If registration fails, the new settings are not
-saved. If persistence fails after a shortcut change, it tries to restore both the old
-shortcut and the stored settings. Check the restoration logs before assuming rollback succeeded.
+The [native commit](../../src-tauri/src/recording/applied.rs) rejects a stale revision
+before changing the marker shortcut. If registration fails, it skips the save. If saving
+fails, Rust restores the shared store values and tries to restore the previous shortcut
+before releasing the lock. The webview never writes a second copy to roll back a failure.
+A [recording snapshot](03-recording.md#start) carries `settingsRevision` so a reloaded
+webview can detect a late commit and reread the confirmed options. Rust also checks that
+revision on manual Start. See the [reload tests](../../src/contexts/RecordingContext.test.ts).
 
-After a folder change or earlier playback failure, the service asks Rust to allow the
+After a folder change or earlier playback failure, the [save service](../../src/services/save-recording-settings.ts) asks Rust to allow the
 folder for playback. A failed grant sets `playbackUnavailable` without undoing the save.
 A retry can therefore matter even with the same path. See
 [save tests](../../src/services/save-recording-settings.test.ts) and
@@ -74,6 +104,55 @@ test or native report export, even if the session clears its slot during that wa
 [export owner](09-storage.md) to join the worker even if the caller disappears or the
 worker panics. It waits for a pending save without asking again. Cancellation releases
 the start gate. A [save error](03-recording.md) keeps the app open.
+
+### Unsaved recording notices
+
+Only idle or successful recording completion reaches `finish_quit`. It waits for the
+[warning worker](09-storage.md#save-warnings) to retry persistence. A read error alone
+allows normal exit. If the worker cannot return a pending-write status, quit is canceled.
+If writes remain, Rust keeps the start gate closed and restores the main window, including
+a hidden or minimized tray owner.
+
+[The native prompt](../../src-tauri/src/app_close/notices.rs) sends `quit-unsaved-notices`
+only to the main WebView. `Request`, `Probe` and `Withdraw` carry an attempt ID.
+[The bridge](../../src/hooks/useQuitNotice.ts) calls `quit_notice_response` to check the ID
+before presenting or answering. It reconciles on focus, visibility changes and during an
+open request. A probe can recover a missed request. The [root dialog](../../src/components/app/QuitUnsavedNoticesDialog.tsx)
+uses the active app theme and the browser's modal top layer. Stay open receives focus.
+Escape, X and a main-window close cancel. A main-window close can cancel from the first
+successful ID check, even before Rust receives `Presented`. Repeated tray quits do not
+queue another choice. The first decision removes the dialog before IPC completes. Rust
+still checks the attempt and its deadline before accepting an answer.
+
+After dismissal, [modal focus](../../src/hooks/useModalFocus.ts) returns to the previous
+visible, enabled control in the active context. If a scan finished and removed Cancel scan,
+the surviving activity dialog's current initial target is header Close. The root dialog
+tracks where each fresh key press began and clears that record on window focus changes.
+A dismissal key pressed in Windows or the app warning cannot activate a restored control
+through repeats or keyup. A new press works even if the WebView missed the release.
+
+Rust probes every second. If the WebView is absent or delivery fails, or if presentation
+or a fresh probe response is missing for five seconds, Rust revokes the attempt before
+opening a parented Windows warning. There is no deadline for a responsive user interface.
+
+[Windows fallback](../../src-tauri/src/app_close/notices/surface.rs) hides Wry's child
+window and clears the native owner's client area independently of JavaScript. If the
+surface cannot be suppressed, quit is canceled. Native main-window cancellation and
+renderer timeout both retain the ID of any granted prompt. Until the main renderer
+removes it and confirms `Withdrawn` for that ID, the child stays hidden. Another tray
+quit goes straight to Windows without granting a new prompt or clearing the old ID.
+
+Cancellation releases the start gate and finishes close dispatch before recovery retries.
+Rust retries withdrawal and failed restoration every second. A reloaded renderer can
+acknowledge a repeated withdrawal. A matching acknowledgement allows immediate restoration
+unless the Windows dialog is still open. The native owner can remain blank during an outage.
+
+Only the first valid main-window answer to the current attempt can apply. **Quit anyway**
+requires a presented app dialog or a successful Windows call returning that exact button's
+ID. Otherwise the app stays open, releases the start gate and retains pending writes for
+retry. See [the approved behavior](../design/specs/quit-unsaved-notices.md),
+[native race tests](../../src-tauri/src/app_close/notices/tests.rs) and
+[dialog tests](../../src/components/app/QuitUnsavedNoticesDialog.test.ts).
 
 Run the [Windows lifecycle checks](../windows-window-lifecycle.md) for changes to
 single-instance launch, tray or fullscreen behavior. The Rust tests cover queued quit

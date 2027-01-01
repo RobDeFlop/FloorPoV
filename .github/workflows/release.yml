@@ -34,8 +34,9 @@ jobs:
 
       - name: Cache Rust dependencies
         uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
+
+      - name: Check workspace dependencies
+        run: bun scripts/check-workspace.ts
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile

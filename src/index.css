@@ -15,6 +15,12 @@
   --surface-glow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 10px 24px rgba(0, 0, 0, 0.45);
   --focus-ring: 0 0 0 2px rgba(255, 255, 255, 0.35);
   --text-body: #e5e7eb;
+  --mode-key-quiet: #baa4e2;
+  --mode-key-lock: #f1e7ff;
+  --mode-raid-quiet: #d7b876;
+  --mode-raid-lock: #fff1c2;
+  --mode-pvp-quiet: #e79f96;
+  --mode-pvp-lock: #ffe6e2;
   --text-on-accent: #ffffff;
   --autofill-shadow: rgba(0, 0, 0, 0.2);
   
@@ -65,6 +71,12 @@
   --surface-glow: 0 0 0 1px rgba(17, 24, 39, 0.06), 0 10px 24px rgba(15, 23, 42, 0.14);
   --focus-ring: 0 0 0 2px rgba(17, 24, 39, 0.35);
   --text-body: #111827;
+  --mode-key-quiet: #65458f;
+  --mode-key-lock: #220044;
+  --mode-raid-quiet: #795610;
+  --mode-raid-lock: #180a00;
+  --mode-pvp-quiet: #993f36;
+  --mode-pvp-lock: #290000;
   --autofill-shadow: rgba(17, 24, 39, 0.06);
 
   --color-white: #111827;

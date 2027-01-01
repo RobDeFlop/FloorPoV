@@ -10,9 +10,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::recording::metadata::MANUAL_MARKER_EVENT_TYPE as EVENT_MANUAL_MARKER;
+
 const MAX_DEBUG_EVENTS: usize = 2_000;
 const MAX_PERSISTED_HIGH_VOLUME_EVENTS: usize = 20_000;
-const EVENT_MANUAL_MARKER: &str = "MANUAL_MARKER";
 const EVENT_ENCOUNTER_START: &str = "ENCOUNTER_START";
 const EVENT_ENCOUNTER_END: &str = "ENCOUNTER_END";
 

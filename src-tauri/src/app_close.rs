@@ -1,5 +1,7 @@
 //! Coordinates closing the window and quitting from the tray.
 
+pub(crate) mod notices;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -18,11 +20,23 @@ const STOP_AND_QUIT: &str = "Stop recording and quit";
 pub(crate) struct AppExitState {
     allow_exit: AtomicBool,
     close_dispatch: Mutex<CloseDispatch>,
+    notices: Mutex<notices::Prompt>,
 }
 
 impl AppExitState {
     pub(crate) fn allows_exit(&self) -> bool {
         self.allow_exit.load(Ordering::Relaxed)
+    }
+
+    fn request(&self, request: &CloseRequest) -> bool {
+        if matches!(request, CloseRequest::MainWindow) && self.notices().cancel_granted() {
+            return false;
+        }
+        self.close_dispatch().request(request)
+    }
+
+    fn notices(&self) -> MutexGuard<'_, notices::Prompt> {
+        self.notices.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn close_dispatch(&self) -> MutexGuard<'_, CloseDispatch> {
@@ -82,11 +96,7 @@ impl CloseDispatch {
 }
 
 pub(crate) fn request_close(app: &AppHandle, request: CloseRequest) {
-    if !app
-        .state::<AppExitState>()
-        .close_dispatch()
-        .request(&request)
-    {
+    if !app.state::<AppExitState>().request(&request) {
         return;
     }
 
@@ -127,7 +137,7 @@ async fn quit_app(app: AppHandle) {
     let state = app.state::<SharedRecordingState>();
     let completion = match recording::prepare_for_window_quit(&state).await {
         RecordingOnQuit::Idle => {
-            schedule_close_action(&app, CloseAction::Quit);
+            finish_quit(&app).await;
             return;
         }
         RecordingOnQuit::Capturing(completion) => {
@@ -142,7 +152,7 @@ async fn quit_app(app: AppHandle) {
     };
 
     match recording::save_before_window_quit(&state, completion).await {
-        Ok(()) => schedule_close_action(&app, CloseAction::Quit),
+        Ok(()) => finish_quit(&app).await,
         Err(error) => {
             tracing::error!("Cannot quit after recording save failed: {error}");
             cancel_quit(&app).await;
@@ -162,6 +172,26 @@ async fn quit_app(app: AppHandle) {
             };
             show_close_error(app, message, title);
         }
+    }
+}
+
+async fn finish_quit(app: &AppHandle) {
+    let warnings = app.state::<recording::warnings::Warnings>();
+    let may_exit = match warnings.flush_for_quit().await {
+        Ok(false) => true,
+        Ok(true) => notices::confirm_loss(app).await,
+        Err(error) => {
+            tracing::error!(%error, "Could not check for pending save warnings before quit");
+            false
+        }
+    };
+    if may_exit {
+        schedule_close_action(app, CloseAction::Quit);
+    } else {
+        cancel_quit(app).await;
+        tray::show_main_window(app);
+        finish_close_request(app);
+        notices::recover(app);
     }
 }
 
@@ -236,6 +266,7 @@ fn schedule_close_action(app: &AppHandle, action: CloseAction) {
         tauri::async_runtime::spawn(async move {
             cancel_quit(&app).await;
             finish_close_request(&app);
+            notices::recover(&app);
         });
     }
 }

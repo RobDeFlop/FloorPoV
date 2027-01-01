@@ -8,7 +8,9 @@ import { MarkerProvider } from "../../contexts/MarkerContext";
 import { RecordingProvider, useRecording } from "../../contexts/RecordingContext";
 import { SettingsProvider, useSettings } from "../../contexts/SettingsContext";
 import { VideoProvider } from "../../contexts/VideoContext";
-import type { RecordingCommandSettings } from "../../types/recording";
+import { recordingFeed } from "../../../tests/recording";
+
+let feed: ReturnType<typeof recordingFeed>;
 import { DEFAULT_SETTINGS, type RecordingSettings } from "../../types/settings";
 import { Settings } from "./Settings";
 import { GpuCaptureDiagnostics } from "./GpuCaptureDiagnostics";
@@ -55,27 +57,25 @@ async function mountSettings(
   stored: Partial<RecordingSettings>,
   pendingSave?: Promise<void>,
   diagnostic?: Promise<unknown>,
-  recordingPending?: () => boolean,
   pendingStart?: Promise<unknown>,
 ) {
   const writes: RecordingSettings[] = [];
-  const starts: RecordingCommandSettings[] = [];
+  feed = recordingFeed();
+  const starts: unknown[] = [];
   const sessionIds: string[] = [];
   mockIPC((command, args) => {
     switch (command) {
-      case "plugin:store|set":
-        writes.push((args as { value: RecordingSettings }).value);
-        return;
-      case "plugin:store|save": {
+      case "commit_recording_settings": {
+        writes.push((args as { settings: RecordingSettings }).settings);
         const attempt = pendingSave;
         pendingSave = undefined;
-        return attempt;
+        return Promise.resolve(attempt).then(() => writes.length);
       }
       case "run_gpu_capture_test": return diagnostic;
       case "cancel_gpu_capture_test": return;
       case "gpu_capture_cleanup_pending": return false;
-      case "stop_recording": return "clip.mp4";
-      case "recording_session_pending": return recordingPending?.();
+      case "stop_recording": return feed.update("cancelling");
+      case "get_recording_snapshot": return feed.read();
       case "release_gpu_capture_report": return;
       case "export_gpu_capture_report": return "failed";
       case "get_folder_size": return 0;
@@ -86,10 +86,10 @@ async function mountSettings(
         { value: "auto", label: "Auto (recommended)" },
         { value: "h264_nvenc", label: "NVIDIA NVENC" },
       ];
-      case "is_wow_process_running": return true;
       case "start_recording": {
-        starts.push((args as { settings: RecordingCommandSettings }).settings);
+        starts.push(args);
         sessionIds.push((args as { sessionId: string }).sessionId);
+        void feed.update(pendingStart ? "starting" : "recording", { sessionId: sessionIds.at(-1) });
         return pendingStart ?? { output_path: "clip.mp4", elapsed_ms: 0, width: 640, height: 360 };
       }
       default: return settingsBootstrap(command, args, stored);
@@ -141,24 +141,27 @@ test("enhanced GPU recording defaults off and a monitor with software encoding c
   expect(save.disabled).toBe(true);
   expect(starts).toHaveLength(0);
   await act(async () => emit("combat-trigger", { triggerType: "start", mode: "raid" }));
-  expect(starts[0]).toMatchObject({ enable_direct_gpu_capture: true, unattended: true, frame_rate: 30 });
+  expect(starts).toHaveLength(0);
+  await act(async () => feed.update("recording", { sessionId: "auto", origin: "auto", mode: "raid" }));
   expect(checkbox.closest("fieldset")!.disabled).toBe(true);
 });
 
 test("manual recording uses the saved GPU preference, not the current draft", async () => {
-  const { checkbox, save, starts } = await mountSettings({ enableDirectGpuCapture: true, frameRate: 60 });
+  const { checkbox, save, writes, starts } = await mountSettings({ enableDirectGpuCapture: true, frameRate: 60 });
   expect(checkbox.checked).toBe(true);
   await act(async () => checkbox.click());
   await act(async () => startRecording());
-  expect(starts[0]).toMatchObject({ enable_direct_gpu_capture: true, unattended: false, frame_rate: 60 });
-  await act(async () => emit("recording-stopped"));
+  expect(writes).toHaveLength(0);
+  expect(starts[0]).toEqual({ sessionId: expect.any(String), settingsRevision: 0 });
+  await act(async () => feed.update("idle"));
   await act(async () => save.click());
   await act(async () => startRecording());
-  expect(starts[1]).toMatchObject({ enable_direct_gpu_capture: false, unattended: false, frame_rate: 60 });
+  expect(writes[0]).toMatchObject({ enableDirectGpuCapture: false, frameRate: 60 });
+  expect(starts[1]).toEqual({ sessionId: expect.any(String), settingsRevision: 1 });
 });
 
 for (const frameRate of [30, 60] as const) {
-  test(`manual and automatic window starts use saved enhancement and audio at ${frameRate} FPS`, async () => {
+  test(`window recording never sends draft enhancement or audio at ${frameRate} FPS`, async () => {
     const { starts, checkbox, writes } = await mountSettings({
       captureSource: "window", captureWindowHwnd: "1", captureWindowTitle: windowTitles[0],
       frameRate, enableDirectGpuCapture: true, enableAutoRecording: true,
@@ -168,16 +171,10 @@ for (const frameRate of [30, 60] as const) {
     expect(starts).toHaveLength(0);
     expect(writes).toHaveLength(0);
     await act(async () => startRecording());
-    await act(async () => emit("recording-stopped"));
+    await act(async () => feed.update("idle"));
     await act(async () => emit("combat-trigger", { triggerType: "start", mode: "raid" }));
-    expect(starts).toHaveLength(2);
-    for (const [index, command] of starts.entries()) {
-      expect(command).toMatchObject({
-        unattended: index === 1, capture_source: "window", capture_window_hwnd: "1",
-        frame_rate: frameRate, enable_direct_gpu_capture: true, video_encoder_preference: "auto",
-        enable_system_audio: frameRate === 60, audio_capture_mode: "wow",
-      });
-    }
+    expect(starts).toEqual([{ sessionId: expect.any(String), settingsRevision: 0 }]);
+    expect(writes).toHaveLength(0);
   });
 }
 
@@ -393,12 +390,7 @@ test("only confirmed encoders show a known target rate, independently of capture
 
 test("an accepted cancellation keeps both report actions locked until native idle", async () => {
   const start = Promise.withResolvers<unknown>();
-  let pending = true;
-  let reads = 0;
-  const { sessionIds } = await mountSettings({}, undefined, Promise.resolve(verified), () => {
-    reads++;
-    return pending;
-  }, start.promise);
+  const { sessionIds } = await mountSettings({}, undefined, Promise.resolve(verified), start.promise);
   await act(async () => action("Test GPU capture").click());
   const testAgain = action("Test again");
   const exportReport = action("Export report");
@@ -410,12 +402,10 @@ test("an accepted cancellation keeps both report actions locked until native idl
     start.resolve({ output_path: "clip.mp4", elapsed_ms: 0, width: 640, height: 360 });
     await starting;
   });
-  expect(reads).toBe(1);
   expect(testAgain.disabled && exportReport.disabled).toBe(true);
-  pending = false;
   await act(async () => emit("recording-session", { sessionId: sessionIds[0], kind: "clearWarning" }));
-  await act(async () => emit("recording-stopped"));
-  expect(reads).toBe(2);
+  expect(testAgain.disabled && exportReport.disabled).toBe(true);
+  await act(async () => feed.update("idle"));
   expect(testAgain.disabled).toBe(false);
   expect(exportReport.disabled).toBe(false);
 });
@@ -836,7 +826,7 @@ for (const [label, id, selection] of downstreamSelectors) {
       expect(document.activeElement === trigger).toBe(false);
       await act(async () => option.click());
       await key("Enter");
-      await act(async () => emit("recording-stopped"));
+      await act(async () => feed.update("idle"));
       expect(save.disabled).toBe(true);
       expect(trigger.textContent).toBe(selection);
     });

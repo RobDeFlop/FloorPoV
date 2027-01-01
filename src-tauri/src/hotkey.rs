@@ -7,6 +7,10 @@ static CURRENT_HOTKEY: Mutex<Option<Shortcut>> = Mutex::new(None);
 
 #[tauri::command]
 pub async fn set_marker_hotkey(app_handle: AppHandle, hotkey: String) -> Result<(), String> {
+    apply_marker_hotkey(&app_handle, &hotkey)
+}
+
+pub(crate) fn apply_marker_hotkey(app_handle: &AppHandle, hotkey: &str) -> Result<(), String> {
     let next = if hotkey == "none" {
         None
     } else {

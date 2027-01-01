@@ -72,13 +72,15 @@ Every pull request runs these checks. `main` accepts a pull request only after `
 
 | Check | Commands |
 | --- | --- |
-| `frontend` | `bunx tsc --noEmit`, `bun test`, `bun run build` |
-| `rust` (in `src-tauri`) | `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` |
+| `frontend` | `bun scripts/check-workspace.ts`, `bunx tsc --noEmit`, `bun test`, `bun run build` |
+| `rust` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` |
 | `commitlint` | Validates the pull request title and every commit |
 
 After `bun install --frozen-lockfile`, run `bun run check -Full` from the repository root on
 Windows for the frontend and Rust checks. Omit `-Full` to skip the production build, or use
-`-Frontend` or `-Backend` to check just one side without the build. The script reports
+`-Frontend` or `-Backend` to check just one side without the build. All modes check the
+[workspace dependency rules](docs/architecture/13-target-architecture.md#dependency-rules).
+Even `-Frontend` needs Cargo for metadata, but it does not compile Rust. The script reports
 each result and exits nonzero if any check fails. Run commitlint and any live recording
 tests separately.
 

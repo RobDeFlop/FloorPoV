@@ -21,6 +21,7 @@ import { MOTION_EASE, contentTransition, pressFeedback, recordingPulse } from ".
 import { KeyCode } from "../../types/key-code";
 import { type AppView } from "../../types/ui";
 import { formatTime } from "../../utils/format";
+import { SaveNotice } from "./sidebar/SaveNotice";
 import { SidebarDividerBlock } from "./sidebar/SidebarDividerBlock";
 import { SidebarNavButton } from "./sidebar/SidebarNavButton";
 import { SidebarSectionLabel } from "./sidebar/SidebarSectionLabel";
@@ -69,13 +70,14 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
   // When idle and the selected window is gone, shift the status box to amber.
   const idleTheme = isSelectedWindowAlive ? "emerald" : "amber";
   const isStopping = stopAction !== null;
-  const isCancellingStart = stopAction === "cancelStart";
-  const showLiveRecording = isRecording && !isCancellingStart;
+  const showLiveRecording = isRecording && stopAction !== "cancelStart";
+  const isStoppingBeforeMedia = isStopping && !showLiveRecording;
   const recordingAction = isStopping || isStarting;
   const recordingDisabled = isStopping || (!isStarting && !isRecording && !isSelectedWindowAlive);
 
   const feedbackEnabled = !recordingDisabled && !reduceMotion;
   const [recordingPressed, setRecordingPressed] = useState(false);
+  const github = useRef<HTMLAnchorElement>(null);
   const recordingButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const button = recordingButton.current;
@@ -301,7 +303,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
             <div className="min-w-0 flex-1">
               <div className="h-5 overflow-hidden">
                 {/* An in-progress exit must not keep an old action visible during recovery. */}
-                <AnimatePresence key={isCancellingStart ? "cancel" : "normal"} mode="wait" initial={false}>
+                <AnimatePresence key={isStoppingBeforeMedia ? "cancel" : "normal"} mode="wait" initial={false}>
                   {showLiveRecording ? (
                     <motion.div
                       key="recording-status"
@@ -324,7 +326,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
                       exit={{ opacity: 0 }}
                       transition={contentTransition}
                     >
-                      {isCancellingStart ? "Stopping…"
+                      {isStoppingBeforeMedia ? "Stopping…"
                         : isStarting ? "Starting… Cancel"
                         : idleTheme === "amber" ? "Window unavailable"
                         : "Ready to record."}
@@ -340,6 +342,8 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
             </div>
           </div>
         </motion.button>
+
+        <SaveNotice nextFocus={github} />
 
         {(lastError || (!isRecording && recordingWarning)) && (
           <p
@@ -357,6 +361,10 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
 
         <footer className="mt-3 border-t border-white/5 pt-3" aria-label="About">
           <a
+            ref={github}
+            onKeyDown={(event) => {
+              if (event.repeat && event.key === KeyCode.Enter) event.preventDefault();
+            }}
             href={REPOSITORY_URL}
             target="_blank"
             rel="noreferrer noopener"

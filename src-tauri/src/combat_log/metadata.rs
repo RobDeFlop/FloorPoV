@@ -2,27 +2,34 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use floorpov_combat_log::{
+    extract_raw_event_type_from_line, log_clock_diff_seconds, log_clock_origin_seconds,
+    normalize_name, parse_combat_amount_sample, parse_combatant_info_snapshot,
+    parse_important_combat_event, parse_player_identities_from_log_line,
+    should_reset_player_roster_for_event, ActivityContext, CombatAmountKind, CombatAmountSample,
+    ImportantCombatEvent, LogTimestamp,
+};
+use floorpov_recording::Mode;
+
 use crate::recording::metadata::{
-    RecordingEncounterSnapshot, RecordingImportantEventMetadata, RecordingMetadata,
-    RecordingMetadataSnapshot, RecordingPlayerMetadata,
+    write_recording_metadata_snapshot, RecordingEncounterSnapshot, RecordingImportantEventMetadata,
+    RecordingMetadata, RecordingMetadataSnapshot, RecordingPlayerMetadata,
 };
 use crate::recording::RecordingCutoff;
 
-use super::parse::{
-    extract_raw_event_type_from_line, is_context_only_event, log_clock_diff_seconds,
-    normalize_name, parse_combat_amount_sample, parse_combatant_info_snapshot,
-    parse_important_combat_event, parse_player_identities_from_log_line,
-    should_reset_player_roster_for_event, CombatAmountKind, CombatAmountSample, DebugParseContext,
-    ImportantCombatEvent, LogTimestamp,
-};
 use super::{
     CombatTriggerEvent, EVENT_ENCOUNTER_END, EVENT_ENCOUNTER_START, EVENT_MANUAL_MARKER,
     MAX_PERSISTED_HIGH_VOLUME_EVENTS,
 };
 
+pub(crate) struct BoundActivity {
+    pub(crate) mode: Mode,
+    pub(crate) encounter_name: Option<String>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct RecordingMetadataAccumulator {
-    context: DebugParseContext,
+    context: ActivityContext,
     context_players: BTreeMap<String, RecordingPlayerMetadata>,
     recording_players: BTreeMap<String, RecordingPlayerMetadata>,
     zone_name: Option<String>,
@@ -79,14 +86,14 @@ impl RecordingMetadataAccumulator {
             }
         }
 
-        if self.recording_active && parsed_event.raw_event_type == "CHALLENGE_MODE_START" {
+        if self.recording_active && parsed_event.is_challenge_start() {
             update_option_if_some(&mut self.zone_name, parsed_event.zone_name.as_ref());
             if let Some(key_level) = parsed_event.key_level {
                 self.key_level = Some(key_level);
             }
         }
 
-        if self.recording_active && !is_context_only_event(&parsed_event.raw_event_type) {
+        if self.recording_active && !parsed_event.is_context_only() {
             self.record_important_event(&parsed_event, elapsed_seconds);
         }
         Some(parsed_event)
@@ -98,10 +105,10 @@ impl RecordingMetadataAccumulator {
         self.recording_elapsed_origin_seconds = 0.0;
         self.persist_all_high_volume_events = true;
         self.recording_players = self.context_players.clone();
-        self.zone_name = self.context.current_zone.clone();
-        self.latest_encounter_name = self.context.current_encounter.clone();
-        self.latest_encounter_category = self.context.current_encounter_category.clone();
-        self.key_level = self.context.current_key_level;
+        self.zone_name = self.context.zone_name().map(str::to_owned);
+        self.latest_encounter_name = self.context.encounter_name().map(str::to_owned);
+        self.latest_encounter_category = self.context.encounter_category().map(str::to_owned);
+        self.key_level = self.context.key_level();
     }
 
     pub(crate) fn begin_media_session(&mut self, elapsed_seconds: f64, cutoff: RecordingCutoff) {
@@ -117,31 +124,20 @@ impl RecordingMetadataAccumulator {
         self.persist_all_high_volume_events = false;
         self.recording_elapsed_origin_seconds = elapsed_seconds;
         self.recording_players = self.context_players.clone();
-        self.zone_name = self.context.current_zone.clone();
-        self.latest_encounter_name = self.context.current_encounter.clone();
-        self.latest_encounter_category = self.context.current_encounter_category.clone();
-        self.key_level = self.context.current_key_level;
+        self.zone_name = self.context.zone_name().map(str::to_owned);
+        self.latest_encounter_name = self.context.encounter_name().map(str::to_owned);
+        self.latest_encounter_category = self.context.encounter_category().map(str::to_owned);
+        self.key_level = self.context.key_level();
 
-        // Try to anchor log-clock to activity start time (encounter, M+, or PvP)
-        // Priority: ENCOUNTER_START > CHALLENGE_MODE_START > PVP_MATCH_START
-        let anchor_log_timestamp = self
+        self.session_log_origin_seconds = self
             .context
-            .current_encounter_log_timestamp
-            .clone()
-            .or_else(|| self.context.challenge_mode_start_log_timestamp.clone())
-            .or_else(|| self.context.pvp_match_start_log_timestamp.clone());
-
-        if let Some(ref log_ts) = anchor_log_timestamp {
-            if let Some(timestamp_seconds) =
-                LogTimestamp::parse(log_ts).map(|t| t.to_seconds_since_midnight())
-            {
-                self.session_log_origin_seconds = Some(timestamp_seconds);
-            }
-        }
+            .activity_start_log_timestamp()
+            .and_then(LogTimestamp::parse)
+            .map(LogTimestamp::to_seconds_since_midnight);
 
         if let (Some(encounter_name), Some(encounter_category)) = (
-            self.context.current_encounter.clone(),
-            self.context.current_encounter_category.clone(),
+            self.context.encounter_name().map(str::to_owned),
+            self.context.encounter_category().map(str::to_owned),
         ) {
             let encounter_key = encounter_key(&encounter_name, &encounter_category);
             let index = self.encounters.len();
@@ -159,7 +155,7 @@ impl RecordingMetadataAccumulator {
                 .or_insert(0) += 1;
             self.push_event_with_cap(RecordingImportantEventMetadata {
                 timestamp_seconds: 0.0,
-                log_timestamp: self.context.current_encounter_log_timestamp.clone(),
+                log_timestamp: self.context.encounter_log_timestamp().map(str::to_owned),
                 event_type: EVENT_ENCOUNTER_START.to_string(),
                 source: None,
                 target: None,
@@ -187,44 +183,33 @@ impl RecordingMetadataAccumulator {
     }
 
     pub(crate) fn take_abandoned_auto_session_end_trigger(&mut self) -> Option<CombatTriggerEvent> {
-        if !self.recording_active {
-            return None;
-        }
+        // The live activity may already belong to the next recording, even while the
+        // previous video's metadata is frozen at its cutoff.
+        let encounter = self.context.encounter_name().map(str::to_owned);
+        let key_level = self.context.key_level();
+        self.context
+            .take_abandoned_end(encounter.as_deref(), key_level)
+            .map(Into::into)
+    }
 
-        let trigger = if self.context.in_challenge_mode {
-            CombatTriggerEvent {
-                trigger_type: "end".to_string(),
-                mode: "mythicPlus".to_string(),
-                event_type: "CHALLENGE_MODE_END".to_string(),
-                encounter_name: self.latest_encounter_name.clone(),
-                key_level: self.key_level,
-            }
-        } else if self.context.in_pvp_match {
-            CombatTriggerEvent {
-                trigger_type: "end".to_string(),
-                mode: "pvp".to_string(),
-                event_type: "PVP_MATCH_COMPLETE".to_string(),
-                encounter_name: self.latest_encounter_name.clone(),
-                key_level: None,
-            }
+    pub(crate) fn current_activity(&self) -> Option<BoundActivity> {
+        let mode = if self.context.in_challenge_mode() {
+            Mode::MythicPlus
+        } else if self.context.in_pvp_match() {
+            Mode::Pvp
+        } else if self.context.encounter_category() == Some("raid") {
+            Mode::Raid
         } else {
             return None;
         };
-
-        if trigger.mode == "mythicPlus" {
-            self.context.in_challenge_mode = false;
-            self.context.current_key_level = None;
-            self.context.challenge_mode_start_log_timestamp = None;
-        } else {
-            self.context.in_pvp_match = false;
-            self.context.pvp_match_start_log_timestamp = None;
-        }
-
-        Some(trigger)
+        Some(BoundActivity {
+            mode,
+            encounter_name: self.context.encounter_name().map(str::to_owned),
+        })
     }
 
     pub(crate) fn current_context_zone_name(&self) -> Option<String> {
-        self.context.current_zone.clone()
+        self.context.zone_name().map(str::to_owned)
     }
 
     pub(crate) fn recording_elapsed_seconds(
@@ -293,7 +278,7 @@ impl RecordingMetadataAccumulator {
                 0.0
             };
             self.session_log_origin_seconds =
-                log_timestamp_seconds.map(|time| (time - offset).rem_euclid(86400.0));
+                log_timestamp_seconds.map(|time| log_clock_origin_seconds(time, offset));
         }
 
         let Some(recording_elapsed_seconds) =
@@ -307,7 +292,7 @@ impl RecordingMetadataAccumulator {
             .entry(event.event_type.clone())
             .or_insert(0) += 1;
 
-        if !self.context.in_challenge_mode {
+        if !self.context.in_challenge_mode() {
             update_option_if_some(&mut self.zone_name, event.zone_name.as_ref());
         }
         update_option_if_some(
@@ -491,6 +476,27 @@ impl RecordingMetadataAccumulator {
         true
     }
 
+    /// Move the event buffers out under the recording gate without copying a long session.
+    /// Keep the live context and roster for the next recording.
+    pub(crate) fn take_final_snapshot(&mut self) -> RecordingMetadataSnapshot {
+        self.finish_recording_session();
+        RecordingMetadataSnapshot {
+            zone_name: self.zone_name.take(),
+            encounter_name: self.latest_encounter_name.take(),
+            encounter_category: self.latest_encounter_category.take(),
+            key_level: self.key_level.take(),
+            encounters: std::mem::take(&mut self.encounters),
+            important_events: std::mem::take(&mut self.important_events),
+            important_event_counts: std::mem::take(&mut self.important_event_counts),
+            important_events_dropped_count: std::mem::take(
+                &mut self.important_events_dropped_count,
+            ),
+            players: std::mem::take(&mut self.recording_players)
+                .into_values()
+                .collect(),
+        }
+    }
+
     pub(crate) fn snapshot(&self) -> RecordingMetadataSnapshot {
         RecordingMetadataSnapshot {
             zone_name: self.zone_name.clone(),
@@ -620,37 +626,6 @@ pub(crate) fn persist_recording_metadata_snapshot(
         accumulator.snapshot()
     };
     write_recording_metadata_snapshot(recording_output_path, snapshot)
-}
-
-pub(super) fn write_recording_metadata_snapshot(
-    recording_output_path: &Path,
-    mut snapshot: RecordingMetadataSnapshot,
-) -> Result<(), String> {
-    if !snapshot.has_content() {
-        return Ok(());
-    }
-
-    let _metadata_update = crate::recording::metadata::lock_recording_metadata_update()?;
-    let mut metadata = crate::recording::metadata::read_recording_metadata(recording_output_path)?
-        .unwrap_or_else(|| RecordingMetadata::new(recording_output_path));
-    // The recorder owns manual markers even when there is no combat-log watcher.
-    let events_before_markers = snapshot.important_events.len();
-    snapshot.important_events.extend(
-        metadata
-            .important_events
-            .drain(..)
-            .filter(|event| event.event_type == EVENT_MANUAL_MARKER),
-    );
-    let marker_count = snapshot.important_events.len() - events_before_markers;
-    if marker_count > 0 {
-        snapshot
-            .important_event_counts
-            .insert(EVENT_MANUAL_MARKER.to_string(), marker_count as u64);
-    }
-    metadata.apply_combat_log_snapshot(snapshot);
-
-    crate::recording::metadata::write_recording_metadata(recording_output_path, &metadata)?;
-    Ok(())
 }
 
 fn merge_player_update(

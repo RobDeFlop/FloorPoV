@@ -1,5 +1,8 @@
 # WarcraftLogs Upload Implementation Plan
 
+> Historical plan. For current authentication, file uploads and live reports, see
+> [Warcraft Logs](architecture/10-warcraft-logs.md).
+
 ## Goal
 
 Add a dedicated WarcraftLogs upload experience to FloorPoV with:

@@ -1,56 +1,50 @@
 # 07. Auto-recording
 
-Rust identifies [activity boundaries](06-combat-log.md). React decides whether a trigger
-should change the recording. A recording's **origin** is manual or automatic; its **mode**
-identifies the activity that owns an automatic recording. These are not capture sources.
+The [desktop controller](../../src-tauri/src/recording/controller.rs) serializes native
+inputs and admission under the session gate. [RecordingPolicy](../../crates/floorpov-recording/src/lib.rs)
+receives monotonic time and returns actions, never Tauri commands. The [live watcher](06-combat-log.md)
+feeds activity edges directly. A webview reload, missing listener or upload failure is not
+an input to the policy.
 
 ## Trigger rules
 
-[resolveAutoRecordTriggerAction](../../src/utils/auto-record-policy.ts) returns an action.
-[RecordingContext](../../src/contexts/RecordingContext.tsx) owns timers, the pending mode
-and the actual start and stop calls. With auto-recording disabled both edges are ignored.
-During startup the context cancels a pending automatic start on a matching end and
-ignores other triggers. If native startup succeeds after cancellation, the context
-blocks new starts until [confirmed completion](03-recording.md). It ignores triggers
-before evaluating policy for a canceled start, even if watch binding settles before
-the Stop reply. Otherwise it applies the following rules:
+A recording's origin is manual or automatic. The mode of an automatic recording identifies
+its activity, not its capture source. With automatic recording enabled:
 
 | Condition | Result |
 | --- | --- |
-| Raid start during a pending raid stop | Cancel the timer and keep the recording. |
-| Stop in flight | Queue a non-raid start; ignore other triggers. |
-| Idle, start | Start an automatic recording for that mode. |
-| Stable manual recording | Leave it alone. |
-| Automatic recording, another start | Ignore a raid start; otherwise queue the new mode and request stop. |
-| Automatic recording, matching end | Schedule one stop after five seconds. Ignore unrelated or repeated ends. |
+| Idle, eligible start | Claim the gate and start once. |
+| Starting, matching automatic end | Cancel startup, even if automatic recording was just disabled. Ignore other triggers during startup. |
+| Uncanceled startup, writer exits with flushed footage | Enter `saving` without announcing a media start. Without footage, reject the start instead. |
+| Stable manual capture | Activity starts can identify the [save attempt](09-storage.md#save-warnings) but cannot stop or replace the recording. |
+| Automatic raid, repull during grace | Cancel the grace deadline and keep one video. |
+| Automatic capture, another start | Ignore a raid start. Otherwise remember the latest mode and stop. |
+| Automatic capture, matching end | Schedule one stop after five seconds. Ignore unrelated or repeated ends. |
+| Saving after Stop or capture failure | Remember the latest eligible non-raid start. Its matching end, including an abandoned activity on [log rotation](06-combat-log.md), clears it. |
+| Native completion | Start that activity once if still eligible, even if the previous save failed. |
 
-The grace timer rechecks that recording is active, automatic and not busy. A separate
-three-second poll checks whether WoW is running. Two consecutive missing checks can stop
-an automatic session when no operation is underway. A positive check resets the count.
+A [manual Stop](03-recording.md#stop-and-save) bypasses short-pull discard and fixes the
+first media and metadata cutoff. It does not disable auto-recording. A new key during
+publication can still start. A canceled startup does not queue a restart, even if the
+writer flushes a partial video. Changing the [watch folder](06-combat-log.md), losing the
+watcher, disabling auto-recording or beginning [quit](02-desktop.md#closing-while-work-is-in-flight)
+clears the pending start. While quit awaits confirmation, a matching end can still schedule
+grace and a raid repull can still cancel it.
 
-## Ordering cases to preserve or decide explicitly
+## Native deadlines and completion
 
-There is one pending start slot, not a queue of all triggers. A later eligible start
-replaces the pending mode. A rejected or unanswered stop command reports the error
-and leaves the slot available for an automatic retry of the same live session. A manual
-caller also receives the rejection. [RecordingContext](../../src/contexts/RecordingContext.tsx)
-clears any leftover mode when it admits a new start. A later recording cannot consume
-the old slot, whether the stopped event came before or after the failure or only
-[native idle](03-recording.md) confirmed termination. See the [ordering tests](../../src/contexts/RecordingContext.test.ts).
+Each automatic start schedules an immediate WoW check. The desktop runs the [process lookup](../../crates/floorpov-capture/src/audio_pipeline.rs)
+on a blocking worker. Polls are three seconds apart. Two consecutive missing results stop
+the session. A positive result resets the count. Grace and poll callbacks return their
+original deadline tokens so old callbacks cannot stop a replacement session.
 
-An event timeout after acknowledgment still clears UI recording state and reaches the
-queued start check. That check requires auto-recording enabled and an idle UI; Rust can
-still reject the start. Start completion does not drain the slot.
+The policy compares the media origin, not probe time, with the automatic Stop cutoff and
+the applied raid minimum. Only a complete save of a short automatic raid after automatic
+Stop can produce `ConsiderDiscard`. The desktop checks the session and passes the actual
+publication to the [storage guard](09-storage.md#short-pull-discard), never a client path.
+[Save warnings](09-storage.md#save-warnings) do not gate admission.
 
-A manual stop clears the slot before awaiting the backend, so a new non-raid start
-during that wait can repopulate it. [T-02](12-decisions.md#target-decisions) resolves Q-01
-for the target: reconsider the start on native save completion, not a UI timeout.
-
-For an automatic raid stop, the context compares elapsed wall time with the configured
-minimum. A manual stop bypasses discard. The delete attempt requires a finalized event
-but uses the path captured before stop. The [final path](03-recording.md) can differ;
-check which naming rules apply before changing this behavior.
-
-Run `bun test src/utils/auto-record-policy.test.ts` for the decision table. Test delayed
-stop events with the [mounted session tests](../../src/contexts/RecordingContext.test.ts):
-a pure policy test does not exercise timers or Tauri delivery.
+See the [decision table tests](../../crates/floorpov-recording/tests/decisions.rs),
+[desktop sequences](../../src-tauri/src/recording/controller/tests.rs) and
+[reconnect checks](../../src/contexts/RecordingContext.test.ts). For remaining Windows
+verification see [step 6](14-migration-plan.md#6-switch-control-to-rust).

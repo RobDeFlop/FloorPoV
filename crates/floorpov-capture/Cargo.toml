@@ -1,0 +1,22 @@
+[package]
+name = "floorpov-capture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+serde = { version = "1", features = ["derive"] }
+tracing = "0.1"
+wasapi = "0.23"
+windows = { version = "0.62", features = ["Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+serde_json = "1"
+tracing-subscriber = "0.3"
+
+[features]
+qualification = []
+
+[lints]
+workspace = true

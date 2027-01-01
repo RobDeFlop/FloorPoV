@@ -70,10 +70,13 @@ pub fn run() {
         })
         .setup(|app| {
             recording::session::diagnostics::recover(app.handle());
+            recording::controller::install(app.handle())?;
             let main_window = app
                 .get_webview_window("main")
                 .ok_or_else(|| "Main application window was not created".to_string())?;
             main_window.set_icon(tauri::include_image!("./icons/128x128.png"))?;
+            // Keep the native dialog owner available independently of WebView registration.
+            app.manage(main_window.as_ref().window());
 
             if let Err(error) = tray::install_tray(app) {
                 tracing::error!("Failed to install the system tray: {error}");
@@ -110,6 +113,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             is_debug_build,
+            app_close::notices::quit_notice_response,
             playback_window::get_playback_tray_generation,
             playback_window::enter_playback_fullscreen,
             playback_window::exit_playback_fullscreen,
@@ -118,6 +122,11 @@ pub fn run() {
             recording::session::diagnostics::cancel_gpu_capture_test,
             recording::session::diagnostics::release_gpu_capture_report,
             recording::session::diagnostics::export::export_gpu_capture_report,
+            recording::applied::get_recording_settings,
+            recording::applied::commit_recording_settings,
+            recording::controller::get_recording_snapshot,
+            recording::warnings::get_save_notices,
+            recording::warnings::dismiss_save_notices,
             recording::start_recording,
             recording::stop_recording,
             recording::recording_session_pending,
@@ -135,9 +144,6 @@ pub fn run() {
             settings::delete_recording,
             settings::cleanup_old_recordings,
             screenshot::save_playback_screenshot,
-            combat_log::watch::start_combat_watch,
-            combat_log::watch::stop_combat_watch,
-            combat_log::watch::set_combat_watch_recording_output,
             combat_log::watch::validate_wow_folder,
             recording::emit_manual_marker,
             combat_log::watch::update_manual_marker_name,

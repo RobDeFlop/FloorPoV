@@ -21,7 +21,7 @@ fn cutoff_inside_a_queued_block_keeps_the_preceding_samples() {
         .set(start + Duration::from_millis(45))
         .unwrap();
     let mut pcm = Vec::new();
-    write_pcm(&mut pcm, blocks, &state, start, None).unwrap();
+    write_pcm(&mut pcm, blocks, &media_clock(&state), start, None).unwrap();
     assert_eq!(pcm, [vec![1; 3840], vec![2; 3840], vec![3; 960]].concat());
 }
 
@@ -38,7 +38,7 @@ fn missing_tail_is_not_padded_or_reported_as_complete() {
         .set(start + Duration::from_millis(45))
         .unwrap();
     let mut pcm = Vec::new();
-    assert!(write_pcm(&mut pcm, blocks, &state, start, None).is_err());
+    assert!(write_pcm(&mut pcm, blocks, &media_clock(&state), start, None).is_err());
     assert_eq!(pcm.len(), 3840);
 }
 
@@ -54,7 +54,7 @@ fn a_stalled_source_cannot_wait_forever_for_the_last_block() {
         .unwrap();
     let mut pcm = Vec::new();
     let blocks = pcm_blocks(vec![1; 3840], rx);
-    assert!(write_pcm(&mut pcm, blocks, &state, start, None).is_err());
+    assert!(write_pcm(&mut pcm, blocks, &media_clock(&state), start, None).is_err());
     assert_eq!(pcm.len(), 3840);
     assert!(start.elapsed() < Duration::from_secs(2));
     drop(tx);
@@ -177,7 +177,7 @@ fn inject_fault(root: &Path, failure: Fault) {
     let binary = qualification_binary();
     let (mut request, mut recorder) =
         setup(root, &target.1, &binary, "libx264", Transport::Baseline, 30);
-    recorder.clocked = true;
+    recorder.options.clocked = true;
     request.audio = Audio::Pulses;
     let recordings = request.folder.clone();
     let state = SharedRecordingState::default();
@@ -281,8 +281,9 @@ fn verify_recovery(output: &Path, before: f64, during: f64) {
     let video = workspace.join("salvage.mp4");
     let recovered = workspace.join("partial.mp4");
     // Prove that the retained originals can be recovered, without publishing them.
-    let intact =
-        segments::publish_segments(&binary, &workspace, &parts, &[], &video, None, true).unwrap();
+    let intact = segments::publish_segments(&binary, &workspace, &parts, &[], &video, None, true)
+        .unwrap()
+        .is_complete();
     println!("retained_video_parts_intact={intact}");
     assert!(Command::new(&binary)
         .args(["-nostdin", "-v", "error", "-xerror", "-i"])
@@ -411,7 +412,7 @@ fn exercise(encoder: &str, transport: Transport, rate: u32, audio: Audio, scenar
     let state = SharedRecordingState::default();
     let (mut request, mut recorder) =
         setup(folder.path(), &target.1, &binary, encoder, transport, rate);
-    recorder.clocked = true;
+    recorder.options.clocked = true;
     request.audio = audio;
     let job = RecorderJob::new();
     let output = tauri::async_runtime::block_on(start(

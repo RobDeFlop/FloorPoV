@@ -1,5 +1,8 @@
 # Implementierungsplan: Dependency-Update
 
+> Historical plan. The Rust workspace now uses `Cargo.lock` at the repository root, not
+> `src-tauri/Cargo.lock`. See [Quality and release](architecture/11-quality-and-release.md) for current checks.
+
 ## Ziel
 
 Alle direkten Frontend- und Rust-Abhängigkeiten auf den zum Umsetzungszeitpunkt aktuellen, miteinander kompatiblen Stand bringen. Danach soll FloorPoV weiterhin als Tauri-2-Anwendung gebaut werden; Recording, Combat-Log-Watcher, Hotkeys, WASAPI-Audio und WarcraftLogs-Upload müssen funktionieren.

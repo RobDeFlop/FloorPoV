@@ -33,24 +33,38 @@ export interface RecordingInfo {
   encounter_name?: string;
   encounter_category?: string;
   key_level?: number;
-}
-
-/** Settings payload sent to the Rust `start_recording` command. */
-export interface RecordingCommandSettings {
-  video_quality: string;
-  frame_rate: number;
-  enable_direct_gpu_capture: boolean;
-  bitrate: number;
-  video_encoder_preference: string;
-  capture_source: string;
-  capture_window_hwnd: string;
-  capture_window_title: string;
-  capture_window_identity?: string;
-  unattended: boolean;
-  enable_system_audio: boolean;
-  audio_capture_mode: string;
-  enable_recording_diagnostics: boolean;
+  incomplete_video?: boolean;
+  missing_combat_metadata?: boolean;
 }
 
 export type RecordingOrigin = "manual" | "auto";
 export type AutoTriggerMode = "mythicPlus" | "raid" | "pvp";
+
+export interface RecordingSnapshot {
+  settingsRevision: number;
+  revision: number;
+  sessionId: string | null;
+  phase: "idle" | "starting" | "recording" | "cancelling" | "saving";
+  origin: RecordingOrigin | null;
+  mode: AutoTriggerMode | null;
+  pendingStart: AutoTriggerMode | null;
+  graceRemainingMs: number | null;
+  media: RecordingStartedPayload | null;
+  playerStatus: string | null;
+  watcherStatus: string | null;
+  lastError: string | null;
+}
+
+export interface SaveNoticeSnapshot {
+  revision: number;
+  attempts: MissingVideo[];
+}
+
+export interface MissingVideo {
+  id: number;
+  details: {
+    time_unix_ms: number | null;
+    activity: string | null;
+    reason: "DiskFull" | "AccessDenied" | "DriveDisconnected" | "AlreadyExists" | null;
+  };
+}

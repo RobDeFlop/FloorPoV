@@ -1,5 +1,8 @@
 # Implementation Plan
 
+> Historical plan. The single `recording.rs` file and fixed High bitrate are outdated.
+> See the [architecture index](architecture/README.md) for the current recording and video modules.
+
 ## Project Goal
 
 FloorPoV records WoW gameplay with markers on important events (player deaths, kills, and manual markers). The current recorder is FFmpeg-based and supports both primary monitor and specific window capture.
