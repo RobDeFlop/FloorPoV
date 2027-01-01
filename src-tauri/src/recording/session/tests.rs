@@ -4,7 +4,7 @@ use crate::recording::{
     tests::{write_library_mp4_fixture, RecordingTestFolder},
     RecordingOnQuit,
 };
-use floorpov_capture::recorder::CaptureControl;
+use floorpov_capture::recorder::{qualification::finish_tracks, CaptureControl};
 use std::fs;
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +19,10 @@ pub(in crate::recording) enum Script {
     Cancel,
     Denied,
     Capture,
+    BlockClockedJoin,
+    BlockClockedMux,
+    BlockClockedVerification,
+    BlockPacketInspection,
     Revoke,
     ReplacePublished,
     Hold(std::sync::mpsc::Receiver<()>, bool),
@@ -60,9 +64,9 @@ impl Recorder for Script {
             prefix: "picker".into(),
         })
     }
-    fn record(&self, _: &mut (), session: &mut Session) -> Result<(), String> {
+    fn record(&self, _: &mut (), session: &mut Session) -> Result<(), VideoError> {
         if let Self::Switch(run) = self {
-            return run(session);
+            return run(session).map_err(Into::into);
         }
         if let Self::WaitingForMedia(ready) = self {
             ready.send(()).unwrap();
@@ -70,7 +74,7 @@ impl Recorder for Script {
                 std::thread::sleep(Duration::from_millis(5));
             }
             // A late first frame racing cancellation must not reactivate the session.
-            return session.media_started(Instant::now());
+            return session.media_started(Instant::now()).map_err(Into::into);
         }
         let path = session.workspace.join("native.mp4");
         write_library_mp4_fixture(&path, 1024);
@@ -86,6 +90,39 @@ impl Recorder for Script {
             return Err("Writer exited after flushing frames".into());
         }
         session.media_started(Instant::now() - Duration::from_secs(2))?;
+        if matches!(self, Self::BlockClockedJoin) {
+            session.state.blocking_write().manual_stop();
+            // Windows denies copying the segment over a directory.
+            fs::create_dir(session.workspace.join("finalized.mp4")).unwrap();
+            return session.join_video(
+                Path::new(""),
+                &[path],
+                &session.workspace.join("video.mp4"),
+            );
+        }
+        if matches!(
+            self,
+            Self::BlockClockedMux | Self::BlockClockedVerification | Self::BlockPacketInspection
+        ) {
+            session.state.blocking_write().manual_stop();
+            // Launching a directory as an executable fails with Windows access denied.
+            let binary = session.workspace.join("blocked.exe");
+            fs::create_dir(&binary).unwrap();
+            let video = session.workspace.join("video.mp4");
+            if matches!(self, Self::BlockPacketInspection) {
+                let second = session.workspace.join("second.mp4");
+                write_library_mp4_fixture(&second, 1024);
+                return session.join_video(&binary, &[path, second], &video);
+            }
+            session.join_video(&binary, &[path], &video).unwrap();
+            if matches!(self, Self::BlockClockedMux) {
+                return finish_tracks(&binary, video, None, 121, 120)
+                    .map(|_| ())
+                    .map_err(Into::into);
+            }
+            return floorpov_capture::packets::verify_clocked(&binary, &video, 120, 60, None)
+                .map_err(Into::into);
+        }
         session.finished_segment(path, Duration::from_secs(3));
         if let Self::Hold(release, failed) = self {
             release.recv_timeout(Duration::from_secs(8)).unwrap();

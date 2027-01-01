@@ -141,9 +141,9 @@ fn read_box_header<R: Read + Seek>(
 }
 
 /// The MP4 sample entry can disagree with the H.264 VUI. Compare both before concatenation.
-pub fn color_tag(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    let mut file = File::open(path).map_err(|error| error.to_string())?;
-    let mut end = file.metadata().map_err(|error| error.to_string())?.len();
+pub fn color_tag(path: &Path) -> Result<Option<Vec<u8>>, crate::MediaError> {
+    let mut file = File::open(path)?;
+    let mut end = file.metadata()?.len();
     let mut offset = 0;
     // Our writers map video first. stsd has a full-box header and entry count;
     // VisualSampleEntry has 78 bytes before its child boxes.
@@ -181,8 +181,7 @@ pub fn color_tag(path: &Path) -> Result<Option<Vec<u8>>, String> {
         return Err("Unsupported MP4 color profile".into());
     }
     let mut tag = vec![0; (end - offset) as usize];
-    file.read_exact(&mut tag)
-        .map_err(|error| error.to_string())?;
+    file.read_exact(&mut tag)?;
     Ok(Some(tag))
 }
 

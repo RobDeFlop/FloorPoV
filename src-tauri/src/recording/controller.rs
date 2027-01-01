@@ -1,7 +1,7 @@
 //! All inputs and native admission share the recording gate. No IPC future owns a session.
 use super::{
     applied::{Applied, Capture},
-    model::RecordingStartedPayload,
+    model::{RecordingStartedPayload, VideoError},
     session::{self, Admission, SavedVideo, StartResult},
     warnings::Warnings,
     RecordingSaveError, RecordingState, SharedRecordingState,
@@ -98,14 +98,12 @@ fn activity(mode: Mode, encounter: Option<&str>) -> String {
     .into()
 }
 
-fn reason(error: &str) -> Option<SaveReason> {
-    // Publication errors wrap std::io::Error. Never copy a path or worker diagnostic into the notice.
-    let (_, code) = error.strip_suffix(')')?.rsplit_once("(os error ")?;
-    match code {
-        "39" | "112" => Some(SaveReason::DiskFull),
-        "5" => Some(SaveReason::AccessDenied),
-        "1167" => Some(SaveReason::DriveDisconnected),
-        "80" | "183" => Some(SaveReason::AlreadyExists),
+fn reason(error: &VideoError) -> Option<SaveReason> {
+    match error.raw_os_error()? {
+        39 | 112 => Some(SaveReason::DiskFull),
+        5 => Some(SaveReason::AccessDenied),
+        1167 => Some(SaveReason::DriveDisconnected),
+        80 | 183 => Some(SaveReason::AlreadyExists),
         _ => None,
     }
 }
@@ -450,8 +448,8 @@ impl RecordingState {
             let outcome = result
                 .as_ref()
                 .map_err(|error| match error {
-                    RecordingSaveError::Video(message) => {
-                        active.details.reason = reason(message);
+                    RecordingSaveError::Video(error) => {
+                        active.details.reason = reason(error);
                         SaveError::NoVideo
                     }
                     RecordingSaveError::Partial => SaveError::PartialVideo,

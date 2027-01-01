@@ -24,15 +24,15 @@ pub fn fallback_video(
     options: &CaptureOptions,
     plan: &mut Plan,
     control: &mut impl CaptureControl,
-) -> Result<ClockedVideo, String> {
+) -> Result<ClockedVideo, crate::MediaError> {
     options.clocked_video(plan, control, &mut Vec::new())
 }
 
-pub fn start_clocked(
+pub fn start_clocked<C: CaptureControl>(
     options: &CaptureOptions,
     plan: &mut Plan,
-    control: &mut impl CaptureControl,
-) -> Result<(), String> {
+    control: &mut C,
+) -> Result<(), C::Error> {
     options.record_clocked(PathBuf::new(), plan, control)
 }
 

@@ -1,4 +1,5 @@
 //! Inspect packet timing without decoding frames. The caller supplies the trusted FFmpeg path.
+use crate::MediaError;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -45,7 +46,7 @@ struct Media {
     tracks: [Track; 2],
 }
 
-fn inspect(binary: &Path, path: &Path) -> Result<Media, String> {
+fn inspect(binary: &Path, path: &Path) -> Result<Media, MediaError> {
     inspect_video_packets(binary, path, |_, _| {})
 }
 
@@ -53,7 +54,7 @@ fn inspect_video_packets(
     binary: &Path,
     path: &Path,
     observe: impl FnMut(&Track, i64),
-) -> Result<Media, String> {
+) -> Result<Media, MediaError> {
     let mut child = crate::ffmpeg::command(binary)
         .args([
             "-nostdin",
@@ -70,18 +71,17 @@ fn inspect_video_packets(
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| error.to_string())?;
+        .spawn()?;
     let result = child
         .stdout
         .take()
-        .ok_or_else(|| "No packet report".to_string())
+        .ok_or_else(|| "No packet report".into())
         .and_then(|stream| parse_packets(BufReader::new(stream), observe));
     if result.is_err() {
         // FFmpeg may already have exited. Always reap it and check its status below.
         let _ = child.kill();
     }
-    let status = child.wait().map_err(|error| error.to_string())?;
+    let status = child.wait()?;
     if !status.success() {
         return Err("Could not read all recording packets".into());
     }
@@ -91,10 +91,10 @@ fn inspect_video_packets(
 fn parse_packets(
     stream: impl BufRead,
     mut observe: impl FnMut(&Track, i64),
-) -> Result<Media, String> {
+) -> Result<Media, MediaError> {
     let mut media = Media::default();
     for line in stream.lines() {
-        let line = line.map_err(|error| error.to_string())?;
+        let line = line?;
         if line.starts_with('#') {
             if let Some(timebase) = line.strip_prefix("#tb ") {
                 let (index, fraction) = timebase.split_once(": ").ok_or("Invalid stream number")?;
@@ -146,7 +146,7 @@ pub fn boundaries(
     binary: &Path,
     paths: &[PathBuf],
     wall: &[Duration],
-) -> Result<(Vec<Duration>, [u64; 2]), String> {
+) -> Result<(Vec<Duration>, [u64; 2]), MediaError> {
     let segments = paths
         .iter()
         .map(|path| Ok((inspect(binary, path)?, super::mp4::color_tag(path)?)));
@@ -154,9 +154,9 @@ pub fn boundaries(
 }
 
 fn segment_boundaries(
-    segments: impl Iterator<Item = Result<(Media, Option<Vec<u8>>), String>>,
+    segments: impl Iterator<Item = Result<(Media, Option<Vec<u8>>), MediaError>>,
     wall: &[Duration],
-) -> Result<(Vec<Duration>, [u64; 2]), String> {
+) -> Result<(Vec<Duration>, [u64; 2]), MediaError> {
     let mut previous: Option<Media> = None;
     let mut color = None;
     let mut durations = Vec::new();
@@ -194,10 +194,10 @@ pub fn verify_clocked(
     frames: u64,
     rate: u32,
     audio_end: Option<Duration>,
-) -> Result<(), String> {
+) -> Result<(), MediaError> {
     let mut ordered = true;
     let media = inspect_video_packets(binary, path, check_order(rate, &mut ordered))?;
-    verify_interval(media, ordered, frames, rate, audio_end)
+    verify_interval(media, ordered, frames, rate, audio_end).map_err(Into::into)
 }
 
 fn check_order(rate: u32, ordered: &mut bool) -> impl FnMut(&Track, i64) + '_ {
@@ -232,8 +232,8 @@ fn verify_interval(
     Ok(())
 }
 
-pub fn verify_join(binary: &Path, path: &Path, expected: [u64; 2]) -> Result<(), String> {
-    verify_counts(inspect(binary, path)?, expected)
+pub fn verify_join(binary: &Path, path: &Path, expected: [u64; 2]) -> Result<(), MediaError> {
+    verify_counts(inspect(binary, path)?, expected).map_err(Into::into)
 }
 
 fn verify_counts(media: Media, expected: [u64; 2]) -> Result<(), String> {
@@ -290,10 +290,26 @@ mod tests {
                 Ok((media(report), tag)),
             ];
             assert_eq!(
-                segment_boundaries(segments.into_iter(), &[]).unwrap_err(),
+                segment_boundaries(segments.into_iter(), &[])
+                    .unwrap_err()
+                    .to_string(),
                 "Recording stream headers changed at a cut"
             );
         }
+    }
+
+    #[test]
+    fn packet_read_failure_keeps_the_os_error() {
+        struct FailedRead;
+        impl std::io::Read for FailedRead {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::from_raw_os_error(1167))
+            }
+        }
+        assert!(matches!(
+            parse_packets(BufReader::new(FailedRead), |_, _| {}),
+            Err(MediaError::Io(error)) if error.raw_os_error() == Some(1167)
+        ));
     }
 
     #[test]
@@ -312,10 +328,10 @@ mod tests {
                 "Missing recording packets",
             ),
         ] {
-            assert_eq!(
-                parse_packets(report.as_bytes(), |_, _| {}).err().as_deref(),
-                Some(error)
-            );
+            assert!(matches!(
+                parse_packets(report.as_bytes(), |_, _| {}),
+                Err(MediaError::Diagnostic(message)) if message == error
+            ));
         }
     }
 

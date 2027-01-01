@@ -41,6 +41,8 @@ fn media_clock(state: &SharedRecordingState) -> ReadClock {
 }
 
 impl CaptureControl for Session {
+    type Error = VideoError;
+
     fn starting(&self) -> bool {
         self.started.is_some()
     }
@@ -73,7 +75,7 @@ impl CaptureControl for Session {
         self.finished_segment(path, duration);
     }
 
-    fn join_video(&self, binary: &Path, parts: &[PathBuf], video: &Path) -> Result<(), String> {
+    fn join_video(&self, binary: &Path, parts: &[PathBuf], video: &Path) -> Result<(), VideoError> {
         if !segments::publish_segments(binary, &self.workspace, parts, &[], video, None, true)?
             .is_complete()
         {
@@ -348,7 +350,7 @@ impl Recorder for WindowsRecorder {
         plan.clocked_binary()
     }
 
-    fn record(&self, plan: &mut Plan, session: &mut Session) -> Result<(), String> {
+    fn record(&self, plan: &mut Plan, session: &mut Session) -> Result<(), VideoError> {
         #[cfg(test)]
         plan.inject(self.fault.clone());
         self.options.record(plan, session)

@@ -278,6 +278,88 @@ fn pending_start_cancellation_rejects_late_media_and_quit_blocks_reentry() {
 }
 
 #[test]
+fn only_known_io_codes_supply_notice_reasons() {
+    use std::io::Error;
+
+    for (code, expected) in [
+        (39, Some(SaveReason::DiskFull)),
+        (112, Some(SaveReason::DiskFull)),
+        (5, Some(SaveReason::AccessDenied)),
+        (1167, Some(SaveReason::DriveDisconnected)),
+        (80, Some(SaveReason::AlreadyExists)),
+        (183, Some(SaveReason::AlreadyExists)),
+        (32, None),
+    ] {
+        let error = VideoError::io("private path", Error::from_raw_os_error(code))
+            .with_context("Failed to finalize recording");
+        assert_eq!(reason(&error), expected);
+        assert_eq!(reason(&VideoError::from(error.to_string())), None);
+    }
+    let spoof = r"C:\private\capture.mp4 (os error 112)";
+    assert_eq!(reason(&VideoError::from(spoof)), None);
+    assert_eq!(
+        reason(&VideoError::io("capture", Error::other(spoof))),
+        None
+    );
+}
+
+#[test]
+fn accepted_clocked_join_failure_reports_the_staging_reason() {
+    let mut desktop = Desktop::new(0);
+    desktop.line(RAID);
+    let (path, completion) = desktop.start(Script::BlockClockedJoin);
+    let error = finish(completion).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("Failed to stage recording segment"));
+    assert!(!path.exists());
+    let notices = tauri::async_runtime::block_on(desktop.warnings.snapshot()).unwrap();
+    let attempt = notices.attempts().next().unwrap();
+    assert_eq!(attempt.details.reason, Some(SaveReason::AccessDenied));
+}
+
+#[test]
+fn accepted_mux_and_packet_launch_failures_reach_the_notice() {
+    for script in [
+        Script::BlockClockedMux,
+        Script::BlockClockedVerification,
+        Script::BlockPacketInspection,
+    ] {
+        let mut desktop = Desktop::new(0);
+        desktop.line(RAID);
+        let (path, completion) = desktop.start(script);
+        let Err(RecordingSaveError::Video(error)) = finish(completion) else {
+            panic!("A failed launch cannot publish video");
+        };
+        assert_eq!(error.raw_os_error(), Some(5), "{error}");
+        assert!(!path.exists());
+        let notices = tauri::async_runtime::block_on(desktop.warnings.snapshot()).unwrap();
+        let attempt = notices.attempts().next().unwrap();
+        assert_eq!(attempt.details.reason, Some(SaveReason::AccessDenied));
+    }
+}
+
+#[test]
+fn publication_collision_reports_only_the_classified_reason() {
+    let mut desktop = Desktop::new(0);
+    desktop.line(RAID);
+    let (release, hold) = sync::channel();
+    let (path, completion) = desktop.start(Script::Hold(hold, false));
+    fs::write(&path, b"other").unwrap();
+    desktop.state.blocking_write().manual_stop();
+    release.send(()).unwrap();
+
+    let error = finish(completion).unwrap_err();
+    assert!(error
+        .to_string()
+        .starts_with("Could not publish recording: "));
+    let notices = tauri::async_runtime::block_on(desktop.warnings.snapshot()).unwrap();
+    let attempt = notices.attempts().next().unwrap();
+    assert_eq!(attempt.details.reason, Some(SaveReason::AlreadyExists));
+    assert_eq!(fs::read(path).unwrap(), b"other");
+}
+
+#[test]
 fn ended_disabled_or_quitting_cancels_the_pending_key_even_after_a_failed_save() {
     for action in ["ended", "disabled", "quit", "eligible"] {
         let mut desktop = Desktop::new(0);

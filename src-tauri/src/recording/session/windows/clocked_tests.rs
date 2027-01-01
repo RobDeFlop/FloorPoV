@@ -4,6 +4,7 @@ use floorpov_capture::{
     audio_pipeline::SYSTEM_AUDIO_CHANNEL_COUNT,
     probe::Failure,
     segment_runner::{Outcome, Restart, Transition},
+    MediaError,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -333,8 +334,8 @@ fn stop_during_preroll_join_or_probe_cancels_the_handoff_before_signal_delivery(
         );
         assert_eq!(probed, !during_join);
         assert_eq!(
-            result.err().as_deref(),
-            Some(crate::recording::session::CANCELLED)
+            result.err().unwrap().to_string(),
+            crate::recording::session::CANCELLED
         );
         let _sender = pending.try_recv().unwrap();
         assert!(!cancelled(&session.stop));
@@ -411,9 +412,9 @@ fn interrupted_video_cannot_finish_cleanly_even_if_stop_also_arrives() {
         let mut session = restoring_session(Instant::now());
         let failure = spawn_writer(
             session.writer_interrupted.clone(),
-            |_| -> Result<(), String> { Err("writer failed".into()) },
+            |_| -> Result<(), MediaError> { Err("writer failed".into()) },
         );
-        assert_eq!(join(failure).unwrap_err(), "writer failed");
+        assert_eq!(join(failure).unwrap_err().to_string(), "writer failed");
         assert!(!session.stopping());
         let cutoff = stop.then(|| request_stop(&session.state));
         let result = finish_attempt(&mut session, None, Ok(ClockedVideo::Complete(1)), |_| {
@@ -421,6 +422,27 @@ fn interrupted_video_cannot_finish_cleanly_even_if_stop_also_arrives() {
         });
         assert!(result.is_err());
         assert_eq!(session.stop_cutoff(), cutoff);
+    }
+}
+
+#[test]
+fn only_the_terminal_writer_failure_supplies_an_os_code() {
+    for video_failed in [true, false] {
+        let mut session = restoring_session(Instant::now());
+        request_stop(&session.state);
+        let audio = thread::spawn(|| Err(std::io::Error::from_raw_os_error(5).into()));
+        let video = if video_failed {
+            Err("Video failed (os error 112)".into())
+        } else {
+            Ok(ClockedVideo::Complete(1))
+        };
+        let error = finish_attempt(&mut session, Some(audio), video, |_| panic!("no retry"))
+            .err()
+            .unwrap();
+        assert_eq!(
+            VideoError::from(error).raw_os_error(),
+            (!video_failed).then_some(5)
+        );
     }
 }
 
@@ -437,7 +459,10 @@ fn failed_window_drain_interrupts_peers_before_joining_black() {
         Err("black pipe interrupted".into())
     });
     assert!(joined);
-    assert_eq!(result.unwrap_err(), "Window writer did not flush");
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Window writer did not flush"
+    );
     request_stop(&session.state);
 }
 
@@ -457,7 +482,8 @@ fn video_failure_interrupts_black_without_consuming_stop() {
             60,
             resume,
         );
-        done.send(result.clone()).unwrap();
+        done.send(result.as_ref().err().map(ToString::to_string))
+            .unwrap();
         result.map(|_| ())
     });
     let _pending_reply = next.recv_timeout(Duration::from_secs(1)).unwrap();
@@ -467,9 +493,9 @@ fn video_failure_interrupts_black_without_consuming_stop() {
         Err("video failed".into()),
         |_| panic!("no retry"),
     );
-    assert_eq!(result.err().as_deref(), Some("video failed"));
+    assert_eq!(result.err().unwrap().to_string(), "video failed");
     assert_eq!(
-        finished.try_recv().unwrap().unwrap_err(),
+        finished.try_recv().unwrap().unwrap(),
         "Window restart interrupted"
     );
     assert!(SegmentControl::stopping(&session));
@@ -491,7 +517,7 @@ fn unavailable_game_audio_never_opens_desktop_loopback_or_video() {
     let (mut session, mut accepted) = starting_session();
     let mut plan = fallback_plan(Some("wow"));
     let error = start_clocked(&recorder.options, &mut plan, &mut session).unwrap_err();
-    assert_eq!(error, "No PCM arrived before recording");
+    assert_eq!(error.to_string(), "No PCM arrived before recording");
     assert_eq!(ATTEMPTS.load(Ordering::Relaxed), 1);
     assert!(matches!(
         accepted.try_recv(),
@@ -509,7 +535,7 @@ fn failed_audio_start_does_not_stop_the_session_or_open_video() {
     plan.inject(recorder.fault.clone());
     let (mut session, _accepted) = starting_session();
     let error = start_clocked(&recorder.options, &mut plan, &mut session).unwrap_err();
-    assert_eq!(error, "No PCM arrived before recording");
+    assert_eq!(error.to_string(), "No PCM arrived before recording");
     assert!(SegmentControl::stopping(&session));
     assert!(!session.stopping());
     assert!(session.stop_cutoff().is_none());
@@ -558,6 +584,6 @@ fn replacement_probe_waits_for_preroll_shutdown_and_propagates_failures() {
         } else {
             "probe failed"
         };
-        assert_eq!(result.err().as_deref(), Some(expected));
+        assert_eq!(result.err().unwrap().to_string(), expected);
     }
 }

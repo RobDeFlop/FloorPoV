@@ -6,7 +6,7 @@ use crate::audio_pipeline::{
 };
 use crate::ffmpeg::CREATE_NO_WINDOW;
 use crate::segment_runner::{Restart, FFMPEG_STOP_TIMEOUT, WINDOW_CAPTURE_STATUS_POLL_INTERVAL};
-use crate::{mp4, packets};
+use crate::{mp4, packets, MediaError};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::process::{ChildStdin, Command, Stdio};
@@ -36,17 +36,17 @@ pub fn sample_index(start: Instant, at: Instant) -> usize {
         as usize
 }
 
-pub fn join<T>(worker: JoinHandle<Result<T, String>>) -> Result<T, String> {
+pub fn join<T>(worker: JoinHandle<Result<T, MediaError>>) -> Result<T, MediaError> {
     worker
         .join()
-        .map_err(|_| "A recording worker stopped unexpectedly.".to_owned())?
+        .map_err(|_| "A recording worker stopped unexpectedly.")?
 }
 
 // Fail the attempt, not the session. A peer may still be polling or blocked on a pipe.
 fn run_writer<T>(
     interrupted: &AtomicBool,
-    run: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
+    run: impl FnOnce() -> Result<T, MediaError>,
+) -> Result<T, MediaError> {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
         .unwrap_or_else(|_| Err("A recording worker stopped unexpectedly.".into()));
     if result.is_err() {
@@ -57,8 +57,8 @@ fn run_writer<T>(
 
 pub fn spawn_writer<T: Send + 'static>(
     interrupted: Arc<AtomicBool>,
-    run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
-) -> JoinHandle<Result<T, String>> {
+    run: impl FnOnce(&AtomicBool) -> Result<T, MediaError> + Send + 'static,
+) -> JoinHandle<Result<T, MediaError>> {
     thread::spawn(move || run_writer(&interrupted, || run(&interrupted)))
 }
 
@@ -69,16 +69,15 @@ fn pipe_writer<T: Send>(
     state: &ReadClock,
     interrupted: &AtomicBool,
     #[cfg(feature = "qualification")] crash: (&Injection, Fault),
-    feed: impl FnOnce(ChildStdin) -> Result<T, String> + Send,
-) -> Result<T, String> {
+    feed: impl FnOnce(ChildStdin) -> Result<T, MediaError> + Send,
+) -> Result<T, MediaError> {
     let mut child = command
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
+        .spawn()?;
     let Some(stdin) = child.stdin.take() else {
-        child.kill().map_err(|error| error.to_string())?;
-        child.wait().map_err(|error| error.to_string())?;
+        child.kill()?;
+        child.wait()?;
         return Err("The encoder input pipe is unavailable.".into());
     };
     thread::scope(|scope| {
@@ -89,11 +88,11 @@ fn pipe_writer<T: Send>(
             match child.try_wait() {
                 Ok(Some(status)) => break Ok(status),
                 Ok(None) => {}
-                Err(error) => break Err(error.to_string()),
+                Err(error) => break Err(MediaError::Io(error)),
             }
             #[cfg(feature = "qualification")]
             if crash.0.get() == Some(&crash.1) {
-                break Err("Test encoder crash".to_owned());
+                break Err("Test encoder crash".into());
             }
             let finished = writer.is_finished();
             let (stopping, cutoff) = {
@@ -109,7 +108,7 @@ fn pipe_writer<T: Send>(
                     Duration::from_millis(1800)
                 };
                 if since.elapsed() >= timeout {
-                    break Err("The encoder did not drain before its deadline.".to_owned());
+                    break Err("The encoder did not drain before its deadline.".into());
                 }
             }
             sleep(Duration::from_millis(10));
@@ -141,7 +140,7 @@ pub fn write_pcm(
     state: &ReadClock,
     start: Instant,
     mut ready: Option<(usize, mpsc::Sender<()>)>,
-) -> Result<(), String> {
+) -> Result<(), MediaError> {
     let mut sent = 0;
     let mut end = None;
     let mut pending = Vec::new();
@@ -164,9 +163,7 @@ pub fn write_pcm(
             }
         }
         let bytes = end.map_or(chunk.len(), |total| chunk.len().min(total - sent));
-        writer
-            .write_all(&chunk[..bytes])
-            .map_err(|error| error.to_string())?;
+        writer.write_all(&chunk[..bytes])?;
         sent += bytes;
         if let Some((_, signal)) = ready.take_if(|(preroll, _)| sent > *preroll) {
             signal.send(()).map_err(|_| "Audio start cancelled")?;
@@ -192,7 +189,7 @@ fn continuous_audio(
     source: &'static str,
     capture_audio: AudioCapture,
     #[cfg(feature = "qualification")] fault: Injection,
-) -> Result<JoinHandle<Result<(), String>>, String> {
+) -> Result<JoinHandle<Result<(), MediaError>>, MediaError> {
     let state = control.clock();
     let (ready, opened) = mpsc::channel();
     let (origin_tx, origin_rx) = mpsc::channel();
@@ -226,7 +223,8 @@ fn continuous_audio(
                     drop(rx);
                     return capture
                         .join()
-                        .map_err(|_| "Audio capture stopped unexpectedly")?;
+                        .map_err(|_| "Audio capture stopped unexpectedly")?
+                        .map_err(Into::into);
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     return Err("Video clock unavailable for audio preroll".into());
@@ -316,12 +314,12 @@ fn continuous_audio(
 
 pub struct BlackWriter {
     pub path: PathBuf,
-    pub writer: JoinHandle<Result<u64, String>>,
+    pub writer: JoinHandle<Result<u64, MediaError>>,
     pub next: mpsc::Receiver<mpsc::Sender<Restart>>,
 }
 
 impl BlackWriter {
-    pub fn finish(self, paths: &mut Vec<PathBuf>) -> Result<u64, String> {
+    pub fn finish(self, paths: &mut Vec<PathBuf>) -> Result<u64, MediaError> {
         let written = join(self.writer)?;
         if written > 0 {
             paths.push(self.path);
@@ -333,8 +331,8 @@ impl BlackWriter {
 pub fn finish_window_drain(
     frames: Option<u64>,
     interrupted: &AtomicBool,
-    finish_black: impl FnOnce() -> Result<u64, String>,
-) -> Result<u64, String> {
+    finish_black: impl FnOnce() -> Result<u64, MediaError>,
+) -> Result<u64, MediaError> {
     frames.ok_or_else(|| {
         // The provisional switch can look clean until the readers join. Start the
         // stalled-pipe deadline before waiting for a blocked black writer.
@@ -354,10 +352,10 @@ pub enum ClockedVideo {
 
 pub fn finish_attempt<C: CaptureControl>(
     control: &mut C,
-    worker: Option<JoinHandle<Result<(), String>>>,
-    video: Result<ClockedVideo, String>,
+    worker: Option<JoinHandle<Result<(), MediaError>>>,
+    video: Result<ClockedVideo, MediaError>,
     verify_previous: impl FnOnce(&C) -> Result<(), String>,
-) -> Result<ClockedVideo, String> {
+) -> Result<ClockedVideo, MediaError> {
     // A window can exit because its peer failed. Without a real cutoff, PCM cannot finish.
     let video = match video {
         Ok(ClockedVideo::Complete(_)) if control.stop_cutoff().is_none() => {
@@ -386,12 +384,12 @@ pub fn finish_attempt<C: CaptureControl>(
 }
 
 impl CaptureOptions {
-    pub(super) fn record_clocked(
+    pub(super) fn record_clocked<C: CaptureControl>(
         &self,
         binary: PathBuf,
         plan: &mut Plan,
-        control: &mut impl CaptureControl,
-    ) -> Result<(), String> {
+        control: &mut C,
+    ) -> Result<(), C::Error> {
         if control.stopping() {
             return Err(CANCELLED.into());
         }
@@ -430,7 +428,9 @@ impl CaptureOptions {
         let recorded = match attempt {
             ClockedVideo::Complete(frames) => frames,
             ClockedVideo::RetryPrevious { next_segment } => {
-                return self.record_previous(plan, control, next_segment);
+                return self
+                    .record_previous(plan, control, next_segment)
+                    .map_err(Into::into);
             }
         };
         let (elapsed, release) = {
@@ -483,7 +483,7 @@ impl CaptureOptions {
         plan: &mut Plan,
         control: &mut impl CaptureControl,
         paths: &mut Vec<PathBuf>,
-    ) -> Result<ClockedVideo, String> {
+    ) -> Result<ClockedVideo, MediaError> {
         let mut count = 0;
         let mut index = 0;
         let mut closing: Option<BlackWriter> = None;
@@ -500,7 +500,7 @@ impl CaptureOptions {
                 }
                 plan.mode = match availability(&plan.input) {
                     WindowCaptureAvailability::Closed => {
-                        return Err(Failure::Access.message(plan.width, plan.height))
+                        return Err(Failure::Access.message(plan.width, plan.height).into())
                     }
                     WindowCaptureAvailability::Minimized => RuntimeCaptureMode::Black,
                     WindowCaptureAvailability::Available => RuntimeCaptureMode::Window,
@@ -698,7 +698,7 @@ pub fn write_black(
     rate: u32,
     first: u64,
     resume: mpsc::Sender<mpsc::Sender<Restart>>,
-) -> Result<u64, String> {
+) -> Result<u64, MediaError> {
     let origin = state().started_at.ok_or("Missing black video clock")?;
     let mut count = first;
     let mut check = Instant::now();
@@ -752,9 +752,7 @@ pub fn write_black(
         let total = frame_index(origin, cutoff.unwrap_or(now), rate);
         // One 2x2 limited-range frame per tick. No desktop pixels cross this pipe.
         for _ in count..total {
-            stdin
-                .write_all(&[16, 16, 16, 16, 128, 128])
-                .map_err(|error| error.to_string())?;
+            stdin.write_all(&[16, 16, 16, 16, 128, 128])?;
         }
         count = count.max(total);
         if cutoff.is_some() {
@@ -774,7 +772,7 @@ pub fn finish_tracks(
     audio: Option<PathBuf>,
     recorded: u64,
     frames: u64,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, MediaError> {
     if frames == 0 || recorded < frames {
         return Err("Recording ended before Stop".into());
     }
@@ -805,8 +803,7 @@ pub fn finish_tracks(
     let status = mux
         .args(["-c", "copy", "-movflags", "+faststart"])
         .arg(&muxed)
-        .status()
-        .map_err(|error| error.to_string())?;
+        .status()?;
     if !status.success() {
         return Err("Clocked MP4 mux failed".into());
     }

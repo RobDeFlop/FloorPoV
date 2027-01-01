@@ -54,7 +54,15 @@ timestamp still needs matching bytes. See the [publication races](../../crates/f
 
 For each attempted save without a video, `record_missing` stores the attempt time in Unix
 milliseconds, a safe activity when available and an optional classified reason. No raw
-failure text crosses this boundary. For manual recordings the [controller](../../src-tauri/src/recording/controller.rs)
+failure text crosses this boundary. [Publication](../../crates/floorpov-storage/src/publication.rs)
+returns I/O errors to the [segment worker](../../src-tauri/src/recording/segments.rs).
+The [clocked writer](../../crates/floorpov-capture/src/recorder/clocked.rs) preserves `join_video`
+errors and uses `MediaError` for writer, mux and [packet](../../crates/floorpov-capture/src/packets.rs)
+failures. `VideoError` keeps the final OS code separate from diagnostic text. The
+[controller](../../src-tauri/src/recording/controller.rs) classifies only known Windows codes.
+Unknown codes and text alone supply no reason. See the [notice tests](../../src-tauri/src/recording/controller/tests.rs).
+
+For manual recordings the controller
 uses the activity at [watch attachment](06-combat-log.md) or an activity start before the
 cutoff. It records `Mythic+`, `PvP` or a validated raid boss name with `Raid` as the fallback.
 An unknown activity stays absent. A start during the save cannot relabel the failed attempt.

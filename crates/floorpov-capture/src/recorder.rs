@@ -48,6 +48,9 @@ pub type AudioStart = Box<dyn FnOnce(Instant) -> Result<(), String>>;
 /// The caller controls media admission and publication. `SegmentControl::stopping`
 /// also observes peer failure; only the native Stop supplies a cutoff.
 pub trait CaptureControl: SegmentControl {
+    /// Keep publication failures typed while accepting recorder diagnostics.
+    type Error: From<String> + From<&'static str> + From<crate::MediaError>;
+
     fn starting(&self) -> bool;
     fn clock(&self) -> ReadClock;
     fn writer_interrupted(&self) -> &Arc<AtomicBool>;
@@ -56,7 +59,8 @@ pub trait CaptureControl: SegmentControl {
     fn workspace(&self) -> &Path;
     fn retain_parts(&mut self);
     fn finished_segment(&mut self, path: PathBuf, duration: Duration);
-    fn join_video(&self, binary: &Path, parts: &[PathBuf], video: &Path) -> Result<(), String>;
+    fn join_video(&self, binary: &Path, parts: &[PathBuf], video: &Path)
+        -> Result<(), Self::Error>;
 
     // A replacement may take time to probe or hit the cache immediately. Stop wins in both cases.
     fn verify_replacement(
@@ -399,12 +403,16 @@ impl CaptureOptions {
         Ok(plan)
     }
 
-    pub fn record(&self, plan: &mut Plan, control: &mut impl CaptureControl) -> Result<(), String> {
+    pub fn record<C: CaptureControl>(
+        &self,
+        plan: &mut Plan,
+        control: &mut C,
+    ) -> Result<(), C::Error> {
         if let Some(binary) = plan.writer.clocked_binary() {
             tracing::info!("Using the clocked window recorder");
             return self.record_clocked(binary.to_owned(), plan, control);
         }
-        self.record_previous(plan, control, 0)
+        self.record_previous(plan, control, 0).map_err(Into::into)
     }
 
     fn record_previous(

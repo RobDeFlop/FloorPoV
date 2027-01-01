@@ -6,6 +6,7 @@ pub(crate) use floorpov_capture::ffmpeg::CREATE_NO_WINDOW;
 pub(super) use floorpov_capture::ffmpeg::{
     CaptureInput, RuntimeCaptureMode, Transport, WindowCaptureAvailability,
 };
+use floorpov_capture::MediaError;
 use tokio::sync::{mpsc, watch, RwLock};
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -69,8 +70,65 @@ impl RecordingState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VideoError {
+    diagnostic: String,
+    raw_os_error: Option<i32>,
+}
+
+impl VideoError {
+    pub(super) fn io(context: impl std::fmt::Display, error: std::io::Error) -> Self {
+        Self {
+            diagnostic: format!("{context}: {error}"),
+            raw_os_error: error.raw_os_error(),
+        }
+    }
+
+    pub(super) fn with_context(mut self, context: &str) -> Self {
+        self.diagnostic = format!("{context}: {}", self.diagnostic);
+        self
+    }
+
+    pub(super) fn raw_os_error(&self) -> Option<i32> {
+        self.raw_os_error
+    }
+}
+
+impl From<MediaError> for VideoError {
+    fn from(error: MediaError) -> Self {
+        match error {
+            MediaError::Io(error) => Self {
+                diagnostic: error.to_string(),
+                raw_os_error: error.raw_os_error(),
+            },
+            MediaError::Diagnostic(message) => message.into(),
+        }
+    }
+}
+
+impl From<String> for VideoError {
+    fn from(diagnostic: String) -> Self {
+        Self {
+            diagnostic,
+            raw_os_error: None,
+        }
+    }
+}
+
+impl From<&str> for VideoError {
+    fn from(diagnostic: &str) -> Self {
+        diagnostic.to_owned().into()
+    }
+}
+
+impl std::fmt::Display for VideoError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.diagnostic)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RecordingSaveError {
-    Video(String),
+    Video(VideoError),
     Partial,
     Metadata(String),
 }
@@ -78,7 +136,7 @@ pub(crate) enum RecordingSaveError {
 impl std::fmt::Display for RecordingSaveError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Video(error) => formatter.write_str(error),
+            Self::Video(error) => error.fmt(formatter),
             Self::Partial => formatter.write_str(
                 "Only part of the recording was saved. The original segments were kept.",
             ),

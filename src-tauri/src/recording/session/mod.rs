@@ -14,7 +14,7 @@ use floorpov_capture::probe::CANCELLED;
 use floorpov_capture::recorder::AudioStart;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::model::{RecordingSaveError, RecordingStartedPayload, SharedRecordingState};
+use super::model::{RecordingSaveError, RecordingStartedPayload, SharedRecordingState, VideoError};
 use super::{segments, storage, RecordingState};
 use crate::combat_log::watch::{
     attach_recording, detach_combat_watch_recording, persist_final_metadata,
@@ -85,7 +85,7 @@ trait Recorder: Send + 'static {
         request: &Request<Self::Selection>,
         stop: &Stop,
     ) -> Result<Ready<Self::Plan>, StartError>;
-    fn record(&self, plan: &mut Self::Plan, session: &mut Session) -> Result<(), String>;
+    fn record(&self, plan: &mut Self::Plan, session: &mut Session) -> Result<(), VideoError>;
     #[cfg(test)]
     fn before_save(&self, _output: &Path) {}
     fn publication_tool(_plan: &Self::Plan) -> Option<&Path> {
@@ -216,7 +216,7 @@ impl Session {
             StartError::ActionRequired if request.unattended => "Automatic recording needs access. Choose the source again in Settings before the next encounter.".into(),
             StartError::ActionRequired => "Choose the recording source again in Settings or renew capture access.".into(),
             StartError::Cancelled => CANCELLED.into(),
-            StartError::Unavailable(message) => message,
+            StartError::Unavailable(message) => message.into(),
         }))?;
         if ready.window_only != matches!(request.source, Source::Window(_))
             || ready.audio != request.audio
@@ -229,7 +229,7 @@ impl Session {
             return Err(RecordingSaveError::Video(CANCELLED.into()));
         }
         std::fs::create_dir_all(&request.folder).map_err(|error| {
-            RecordingSaveError::Video(format!("Cannot create the recording folder: {error}"))
+            RecordingSaveError::Video(VideoError::io("Cannot create the recording folder", error))
         })?;
         let timestamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
         let (output_path, identity, cleanup) = super::prepare_recording_storage(
@@ -239,7 +239,7 @@ impl Session {
             request.max_bytes,
             ready.estimated_bytes,
         )
-        .map_err(RecordingSaveError::Video)?;
+        .map_err(|error| RecordingSaveError::Video(error.into()))?;
         if cleanup.deleted_count > 0 {
             (self.emit)(Event::Cleanup(cleanup));
         }
@@ -377,7 +377,7 @@ impl Admission {
         gate.session_finished(
             &self.completion.subscribe(),
             None,
-            &Err(RecordingSaveError::Video(error.clone())),
+            &Err(RecordingSaveError::Video(error.clone().into())),
             false,
         );
         self.completion.send_replace(Some(Ok(())));

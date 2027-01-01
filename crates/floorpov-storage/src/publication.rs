@@ -88,11 +88,10 @@ pub fn publish_recording(
     source: &Path,
     destination: &Path,
     reservation: RecordingFileIdentity,
-) -> Result<PublishedRecording, String> {
+) -> io::Result<PublishedRecording> {
     #[cfg(windows)]
     let proof = PublicationProof::capture(source);
-    let released = file::replace_reservation(source, destination, reservation)
-        .map_err(|error| format!("Could not publish recording: {error}"))?;
+    let released = file::replace_reservation(source, destination, reservation)?;
     #[cfg(not(windows))]
     tracing::warn!(
         released,
