@@ -1,6 +1,6 @@
 # 13. Target architecture
 
-**The native controller and workspace rules apply today. Save warning visuals remain a target.**
+**The native controller, save warning display and workspace rules apply today.**
 [T-01 through T-13](12-decisions.md#target-decisions)
 record the owner's decisions. The [system map](01-system.md) describes the running app.
 The [migration plan](14-migration-plan.md) proposes how to get from one to the other.

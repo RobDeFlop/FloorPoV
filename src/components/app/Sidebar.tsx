@@ -21,6 +21,7 @@ import { MOTION_EASE, contentTransition, pressFeedback, recordingPulse } from ".
 import { KeyCode } from "../../types/key-code";
 import { type AppView } from "../../types/ui";
 import { formatTime } from "../../utils/format";
+import { SaveNotice } from "./sidebar/SaveNotice";
 import { SidebarDividerBlock } from "./sidebar/SidebarDividerBlock";
 import { SidebarNavButton } from "./sidebar/SidebarNavButton";
 import { SidebarSectionLabel } from "./sidebar/SidebarSectionLabel";
@@ -76,6 +77,7 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
 
   const feedbackEnabled = !recordingDisabled && !reduceMotion;
   const [recordingPressed, setRecordingPressed] = useState(false);
+  const github = useRef<HTMLAnchorElement>(null);
   const recordingButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const button = recordingButton.current;
@@ -341,6 +343,8 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
           </div>
         </motion.button>
 
+        <SaveNotice nextFocus={github} />
+
         {(lastError || (!isRecording && recordingWarning)) && (
           <p
             className="mt-2 rounded-sm border border-rose-300/30 bg-rose-500/10 px-2.5 py-2 text-xs leading-5 text-rose-200"
@@ -357,6 +361,10 @@ export function Sidebar({ onNavigate, currentView, isDebugMode }: SidebarProps) 
 
         <footer className="mt-3 border-t border-white/5 pt-3" aria-label="About">
           <a
+            ref={github}
+            onKeyDown={(event) => {
+              if (event.repeat && event.key === KeyCode.Enter) event.preventDefault();
+            }}
             href={REPOSITORY_URL}
             target="_blank"
             rel="noreferrer noopener"

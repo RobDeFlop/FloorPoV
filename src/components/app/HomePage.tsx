@@ -1,5 +1,6 @@
 import { Clapperboard } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useScrollTabIndex } from "../../hooks/useScrollTabIndex";
 import { KeyCode } from "../../types/key-code";
 import { MEDIA_SECTION_RESIZE_DELTA } from "../../types/settings";
 import { PageHeader } from "./PageHeader";
@@ -14,7 +15,9 @@ const EMPTY_RECORDINGS_MESSAGE =
   "Start a recording by beginning a raid encounter, a Mythic+ run, or a PvP session. Your recordings will appear here.";
 
 export function HomePage() {
-  const { loadedFilePath, isCompareMode } = useVideo();
+  const { loadedFilePath, isCompareMode, isFullscreen } = useVideo();
+  const home = useRef<HTMLDivElement>(null);
+  const tabIndex = useScrollTabIndex(home);
   const [isResizingMedia, setIsResizingMedia] = useState(false);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
   const [mediaSectionHeight, setMediaSectionHeight] = useState(() =>
@@ -101,7 +104,15 @@ export function HomePage() {
   };
 
   return (
-    <div className={`flex h-full min-h-0 flex-col ${isResizingMedia ? "select-none" : ""}`}>
+    <div
+      ref={home}
+      role="region"
+      aria-label="Home"
+      tabIndex={isFullscreen ? -1 : tabIndex}
+      className={`peer/home flex h-full min-h-0 flex-col focus-visible:outline-none! ${
+        isFullscreen ? "overflow-hidden" : "overflow-y-auto"
+      } ${isResizingMedia ? "select-none" : ""}`}
+    >
       <PageHeader
         icon={Clapperboard}
         title="Home"
@@ -120,7 +131,7 @@ export function HomePage() {
       </section>
 
       <div
-        className={`flex h-3 w-full cursor-row-resize items-center justify-center border-y border-white/10 bg-(--surface-2) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 ${
+        className={`flex h-3 w-full shrink-0 cursor-row-resize items-center justify-center border-y border-white/10 bg-(--surface-2) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 ${
           isResizingMedia ? "bg-white/10" : "hover:bg-white/5"
         }`}
         onPointerDown={handleMediaResizeStart}

@@ -6,6 +6,39 @@ not its subdirectories, for lowercase `.mp4` entries. It returns rows in ascendi
 creation order. A bad sidecar logs a warning but does not hide the video. A visible
 recording is not necessarily [eligible for cleanup](09-storage.md).
 
+The library waits up to 15 seconds for event subscriptions before scanning. A failed or
+expired subscription does not count as a read failure. Refresh retries missing subscriptions
+without waiting for them. The hook releases late listeners and ignores replies from obsolete
+requests and folders. Each scan has a separate five-minute reply limit to allow for
+[full-video verification](09-storage.md#save-warnings). This UI limit does not cancel native
+work. Only a successful scan confirms a warning revision. After a failure, Refresh or another
+delivery of that revision can retry. Home removes successfully deleted paths from both the
+visible rows and any scan already in progress. This preserves verified warnings for surviving
+rows. Later scans can show a replacement at the same path. See the
+[request tests](../../src/hooks/useRecordingsList.test.ts).
+
+[Home](../../src/components/app/HomePage.tsx) scrolls vertically outside fullscreen so the
+media section keeps its 320 px minimum. [Recent recordings](../../src/components/playback/RecordingsList.tsx)
+keeps at least 336 px, with search, errors and selection controls above a separately scrollable
+row viewport of at least 112 px. Management appears only for matching results. It wraps
+above the rows, outside their keyboard focus outline. The rows join the Tab order based on
+the list's layout height, not temporary overflow during the entrance animation.
+
+A failed read keeps this folder's known rows and selection. With no visible rows a failed
+read suppresses empty-folder and no-match guidance.
+Playback, compare and deletion failures appear separately below the read
+error. Background scans preserve the latest operation failure. Starting another operation
+or activating either Refresh clears that message without retrying the failed operation.
+Header Refresh stays available for retry. A focused Refresh regains focus after loading
+unless the user moved elsewhere. If the toolbar goes away, header Refresh takes its place.
+Search keeps its query and caret. See the
+[mounted library checks](../../src/components/app/sidebar/SaveNotice.test.ts).
+
+`EntryWarning` shows incomplete video and missing combat data
+independently inside the playback button, even when playback is disabled. A fresh scan replaces
+both flags with the [native identity check](09-storage.md#save-warnings) for that result.
+The webview never carries a warning forward by path or infers one from missing markers.
+
 ## From selection to time on screen
 
 1. [Selection](../../src/components/playback/useRecordingSelection.ts) tracks paths.

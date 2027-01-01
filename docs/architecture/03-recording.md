@@ -88,7 +88,7 @@ cancellation before opening audio and again under the lock before accepting medi
 If a writer exits before media acceptance, [capture](../../crates/floorpov-capture/src/recorder.rs)
 can still return a flushed segment. The snapshot then reports `saving` without media, not
 a successful start. The [Sidebar](../../src/components/app/Sidebar.tsx) keeps the action
-disabled as **Stopping…** while [playback](08-playback.md) retains its timeline. A canceled
+disabled as **Stoppingâ€¦** while [playback](08-playback.md) retains its timeline. A canceled
 start stays `cancelling` even if it saves footage. Without acceptance or footage, the worker
 rejects the start without a save attempt.
 

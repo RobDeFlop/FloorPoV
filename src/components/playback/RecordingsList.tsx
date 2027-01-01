@@ -1,11 +1,15 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Clock3, Columns2, Film, HardDrive, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useRecording } from '../../contexts/RecordingContext';
+import { useSaveNotices } from "../../contexts/SaveNoticeContext";
 import { useSettings } from '../../contexts/SettingsContext';
 import { useVideo } from '../../contexts/VideoContext';
 import { useRecordingsList } from '../../hooks/useRecordingsList';
+import { useActionFocus } from "../../hooks/useActionFocus";
+import { KeyCode } from "../../types/key-code";
+import { useScrollTabIndex } from "../../hooks/useScrollTabIndex";
 import { useClearStalePlayback } from '../../hooks/useClearStalePlayback';
 import { getListItemMotion, panelVariants, pressFeedback, smoothTransition } from '../../lib/motion';
 import { RecordingInfo } from '../../types/recording';
@@ -23,6 +27,23 @@ import { DeleteConfirmDialog } from '../ui/DeleteConfirmDialog';
 import { FormField } from '../ui/FormField';
 import { Input } from '../ui/Input';
 import { useRecordingSelection } from './useRecordingSelection';
+
+function preventRepeatedRefresh(event: React.KeyboardEvent<HTMLButtonElement>) {
+  if (event.repeat && (event.key === KeyCode.Enter || event.key === KeyCode.Space)) {
+    event.preventDefault();
+  }
+}
+
+function EntryWarning({ id, recording }: { id: string; recording: RecordingInfo }) {
+  return (
+    <span id={id} className="mt-1 block pl-[22px] text-xs font-medium leading-4 text-amber-200">
+      {recording.incomplete_video && <span className="block">Incomplete video</span>}
+      {recording.missing_combat_metadata && (
+        <span className="block">Combat events may be missing</span>
+      )}
+    </span>
+  );
+}
 
 interface RecordingsListProps {
   gameModeContext?: GameMode;
@@ -48,16 +69,26 @@ export function RecordingsList({
   const { settings } = useSettings();
   const { loadVideo, loadedFilePath, videoSrc, isVideoLoading, compareVideos, enterCompareMode } = useVideo();
   const { isRecording, loadPlaybackMetadata } = useRecording();
-  const { recordings, isLoading, error: listError, loadRecordings, setRecordings } = useRecordingsList();
+  const warningRevision = useSaveNotices()?.snapshot?.revision;
+  const { recordings, isLoading, error: listError, loadRecordings, removeDeleted } =
+    useRecordingsList(warningRevision);
   useClearStalePlayback(recordings, !isLoading && !listError);
   const [searchQuery, setSearchQuery] = useState("");
   const [loadingRecordingPath, setLoadingRecordingPath] = useState<string | null>(null);
   const [deletingRecordingPaths, setDeletingRecordingPaths] = useState<string[]>([]);
   const [pendingDeleteRecordings, setPendingDeleteRecordings] = useState<RecordingInfo[]>([]);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [operationError, setOperationError] = useState<string | null>(null);
+  const listId = useId();
   const recordingsContainerRef = useRef<HTMLDivElement>(null);
+  const rowsRef = useRef<HTMLUListElement>(null);
+  const tabIndex = useScrollTabIndex(recordingsContainerRef, rowsRef);
   const hasAutoSelectedLatestRef = useRef(false);
-  const displayError = deleteError ?? listError;
+  const headerRefresh = useActionFocus(isLoading);
+  const toolbarRefresh = useActionFocus(isLoading, headerRefresh.ref);
+  const refresh = () => {
+    setOperationError(null);
+    void loadRecordings();
+  };
   const isDeletingRecordings = deletingRecordingPaths.length > 0;
   const hasPendingDeleteRecordings = pendingDeleteRecordings.length > 0;
   const deletingRecordingPathSet = useMemo(() => {
@@ -86,7 +117,7 @@ export function RecordingsList({
     }
 
     setLoadingRecordingPath(recording.file_path);
-    setDeleteError(null);
+    setOperationError(null);
 
     try {
       const recordingSource = await toPlaybackSource(recording.file_path, settings.outputFolder);
@@ -95,7 +126,7 @@ export function RecordingsList({
       onRecordingActivate?.(recording);
     } catch (loadError) {
       console.error('Failed to load recording:', loadError);
-      setDeleteError('Could not load the selected recording.');
+      setOperationError('Could not load the selected recording.');
     } finally {
       setLoadingRecordingPath(null);
     }
@@ -192,7 +223,7 @@ export function RecordingsList({
     }
 
     setLoadingRecordingPath(leftRecording.file_path);
-    setDeleteError(null);
+    setOperationError(null);
 
     try {
       const [leftSrc, rightSrc] = await Promise.all([
@@ -214,7 +245,7 @@ export function RecordingsList({
       );
     } catch (compareError) {
       console.error('Failed to start compare mode:', compareError);
-      setDeleteError('Could not load the selected recordings for compare.');
+      setOperationError('Could not load the selected recordings for compare.');
     } finally {
       setLoadingRecordingPath(null);
     }
@@ -249,7 +280,7 @@ export function RecordingsList({
     const pathsBeingDeleted = recordingsToDelete.map((recording) => recording.file_path);
 
     setDeletingRecordingPaths(pathsBeingDeleted);
-    setDeleteError(null);
+    setOperationError(null);
 
     try {
       const deletionResults = await Promise.allSettled(
@@ -275,16 +306,14 @@ export function RecordingsList({
       });
 
       if (deletedPaths.size > 0) {
-        setRecordings((previousRecordings) => {
-          return previousRecordings.filter((item) => !deletedPaths.has(item.file_path));
-        });
+        removeDeleted(deletedPaths);
       }
 
       updateSelectionAfterDelete(deletedPaths, failedDeletePaths);
 
       if (failedDeletePaths.length > 0) {
         const deletedCount = deletedPaths.size;
-        setDeleteError(
+        setOperationError(
           failedDeletePaths.length === recordingsToDelete.length
             ? 'Could not delete the selected recordings.'
             : `Deleted ${deletedCount} recording${deletedCount === 1 ? '' : 's'}, but ${failedDeletePaths.length} failed to delete.`,
@@ -294,7 +323,7 @@ export function RecordingsList({
       setPendingDeleteRecordings([]);
     } catch (err) {
       console.error('Failed to delete recordings:', err);
-      setDeleteError('Could not delete the selected recordings.');
+      setOperationError('Could not delete the selected recordings.');
     } finally {
       setDeletingRecordingPaths([]);
     }
@@ -303,7 +332,7 @@ export function RecordingsList({
     isRecording,
     loadingRecordingPath,
     pendingDeleteRecordings,
-    setRecordings,
+    removeDeleted,
     updateSelectionAfterDelete,
   ]);
 
@@ -312,7 +341,7 @@ export function RecordingsList({
 
   return (
     <motion.section
-      className="flex flex-1 min-h-0 flex-col bg-(--surface-1) border-t border-white/10 px-4 py-3"
+      className="flex min-h-[336px] grow shrink-0 flex-col bg-(--surface-1) border-t border-white/10 px-4 py-3"
       variants={panelVariants}
       initial="initial"
       animate="animate"
@@ -320,7 +349,7 @@ export function RecordingsList({
     >
       <div className="mb-2 flex items-center justify-between gap-2 pr-2">
         <div>
-          <h2 className="inline-flex items-center gap-2 text-sm font-medium text-neutral-100">
+          <h2 className="flex items-center gap-2 text-sm font-medium text-neutral-100">
             <Film className="h-4 w-4 text-neutral-300" />
             {title ?? 'Recordings'}
           </h2>
@@ -330,9 +359,11 @@ export function RecordingsList({
         </div>
         <motion.button
           type="button"
-          onClick={loadRecordings}
+          {...headerRefresh}
+          onClick={refresh}
+          onKeyDown={preventRepeatedRefresh}
           disabled={isLoading || !settings.outputFolder}
-          className="inline-flex h-7 items-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex h-7 min-w-20 items-center justify-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none! focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
           {...pressFeedback}
         >
           <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isLoading ? 'animate-spin' : ''}`} />
@@ -353,24 +384,106 @@ export function RecordingsList({
         </FormField>
       )}
 
-      {displayError && <p className="mb-2 text-xs text-red-300" role="status">{displayError}</p>}
+      {listError && <p className="mb-2 text-xs text-red-300" role="status">{listError}</p>}
+      {operationError && <p className="mb-2 text-xs text-red-300" role="status">{operationError}</p>}
+
+      {showManagementActions && filteredRecordings.length > 0 && (
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+          <div className="flex items-center gap-1">
+            <label className="ml-2 inline-flex h-6 w-6 items-center justify-center">
+              <input
+                type="checkbox"
+                checked={visibleSelectedCount > 0 && visibleSelectedCount === filteredRecordings.length}
+                ref={(el) => {
+                  if (el) {
+                    el.indeterminate = visibleSelectedCount > 0 && visibleSelectedCount < filteredRecordings.length;
+                  }
+                }}
+                onChange={visibleSelectedCount === filteredRecordings.length ? clearSelection : selectAll}
+                disabled={isActionLocked || filteredRecordings.length === 0}
+                className="h-3.5 w-3.5 rounded-sm border-white/30 bg-black/30 accent-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60 disabled:cursor-not-allowed disabled:opacity-50"
+                aria-label={selectedRecordingCount === filteredRecordings.length ? "Deselect all recordings" : "Select all recordings"}
+              />
+            </label>
+            <span className="text-xs text-neutral-400">
+              {selectedRecordingCount > 0 ? `${selectedRecordingCount} selected` : ''}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1">
+            {selectedRecordingCount > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={clearSelection}
+                  disabled={isActionLocked}
+                  className="inline-flex h-6 items-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <XCircle className="h-3.5 w-3.5 shrink-0" />
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleCompareSelectedRecordings();
+                  }}
+                  disabled={isActionLocked || !canEnterCompareMode(selectedRecordingCount)}
+                  title={
+                    canEnterCompareMode(selectedRecordingCount)
+                      ? "Compare the two selected recordings"
+                      : "Select exactly two recordings to compare"
+                  }
+                  className="inline-flex h-6 items-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Columns2 className="h-3.5 w-3.5 shrink-0" />
+                  Compare
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteSelectedRecordings}
+                  disabled={isActionLocked || selectedRecordings.length === 0}
+                  className="inline-flex h-6 items-center gap-1 rounded-sm border border-rose-300/35 bg-rose-500/14 px-2 text-xs font-medium text-rose-100 transition-colors hover:bg-rose-500/22 hover:text-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  Delete selected
+                </button>
+              </>
+            )}
+            <motion.button
+              type="button"
+              {...toolbarRefresh}
+              onClick={refresh}
+              onKeyDown={preventRepeatedRefresh}
+              disabled={isLoading || !settings.outputFolder}
+              className="inline-flex h-6 min-w-20 items-center justify-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none! focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
+              {...pressFeedback}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </motion.button>
+          </div>
+        </div>
+      )}
 
       <div
         ref={recordingsContainerRef}
-        tabIndex={-1}
-        className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable]"
+        role="region"
+        aria-label={title ?? "Recordings"}
+        tabIndex={tabIndex}
+        className="h-28 grow overflow-y-auto wrap-anywhere [scrollbar-gutter:stable]"
         aria-busy={isLoading}
       >
         {!settings.outputFolder ? (
           <p className="px-1 py-6 text-sm text-neutral-400">
             Choose an output folder in Settings to see recordings here.
           </p>
-        ) : scopedRecordings.length === 0 && !isLoading ? (
+        ) : filteredRecordings.length === 0 && (isLoading || listError) ? null
+          : scopedRecordings.length === 0 ? (
           <div className="px-1 py-6">
             <p className="text-sm text-neutral-300">{emptyMessage ?? "No recordings in this folder yet"}</p>
             <p className="mt-1 text-xs text-neutral-400">{settings.outputFolder}</p>
           </div>
-        ) : filteredRecordings.length === 0 && !isLoading ? (
+        ) : filteredRecordings.length === 0 ? (
           <div className="px-1 py-6">
             <p className="text-sm text-neutral-300">No recordings match your search</p>
             <p className="mt-1 text-xs text-neutral-400">
@@ -378,90 +491,16 @@ export function RecordingsList({
             </p>
           </div>
         ) : (
-          <>
-            {showManagementActions && (
-              <div className="mb-1 flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
-              <div className="flex items-center gap-1">
-                <label className="ml-2 inline-flex h-6 w-6 items-center justify-center">
-                  <input
-                    type="checkbox"
-                    checked={visibleSelectedCount > 0 && visibleSelectedCount === filteredRecordings.length}
-                    ref={(el) => {
-                      if (el) {
-                        el.indeterminate = visibleSelectedCount > 0 && visibleSelectedCount < filteredRecordings.length;
-                      }
-                    }}
-                    onChange={visibleSelectedCount === filteredRecordings.length ? clearSelection : selectAll}
-                    disabled={isActionLocked || filteredRecordings.length === 0}
-                     className="h-3.5 w-3.5 rounded-sm border-white/30 bg-black/30 accent-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60 disabled:cursor-not-allowed disabled:opacity-50"
-                    aria-label={selectedRecordingCount === filteredRecordings.length ? "Deselect all recordings" : "Select all recordings"}
-                  />
-                </label>
-                <span className="text-xs text-neutral-400">
-                  {selectedRecordingCount > 0 ? `${selectedRecordingCount} selected` : ''}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1">
-                {selectedRecordingCount > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={clearSelection}
-                      disabled={isActionLocked}
-                      className="inline-flex h-6 items-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <XCircle className="h-3.5 w-3.5 shrink-0" />
-                      Clear
-                    </button>
-                    <button
-                    type="button"
-                    onClick={() => {
-                      void handleCompareSelectedRecordings();
-                    }}
-                    disabled={isActionLocked || !canEnterCompareMode(selectedRecordingCount)}
-                    title={
-                      canEnterCompareMode(selectedRecordingCount)
-                        ? "Compare the two selected recordings"
-                        : "Select exactly two recordings to compare"
-                    }
-                    className="inline-flex h-6 items-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <Columns2 className="h-3.5 w-3.5 shrink-0" />
-                    Compare
-                  </button>
-                    <button
-                      type="button"
-                      onClick={handleDeleteSelectedRecordings}
-                      disabled={isActionLocked || selectedRecordings.length === 0}
-                      className="inline-flex h-6 items-center gap-1 rounded-sm border border-rose-300/35 bg-rose-500/14 px-2 text-xs font-medium text-rose-100 transition-colors hover:bg-rose-500/22 hover:text-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                      Delete selected
-                    </button>
-                  </>
-                )}
-                <motion.button
-                  type="button"
-                  onClick={loadRecordings}
-                  disabled={isLoading || !settings.outputFolder}
-                  className="inline-flex h-6 items-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
-                  {...pressFeedback}
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isLoading ? 'animate-spin' : ''}`} />
-                  Refresh
-                </motion.button>
-              </div>
-              </div>
-            )}
-
-            <ul className="space-y-1" role="list">
+          <ul ref={rowsRef} className="space-y-1" role="list">
             {filteredRecordings.map((recording, index) => {
               const isLoadedRecording = loadedFilePath === recording.file_path;
               const isSelectedRecording = selectedRecordingPathSet.has(recording.file_path);
               const isActiveRecording = activeRecordingPath === recording.file_path;
               const isComparedRecording = isComparedRecordingPath(recording.file_path, compareVideos);
               const displayTitle = getRecordingDisplayTitle(recording, gameModeContext);
+              const labelId = `${listId}-recording-${index}`;
+              const hasWarning = recording.incomplete_video || recording.missing_combat_metadata;
+              const warningId = !gameModeContext && hasWarning ? `${labelId}-warning` : undefined;
 
               return (
                 <motion.li
@@ -505,36 +544,44 @@ export function RecordingsList({
                       void handleLoadRecording(recording);
                     }}
                     disabled={isActionLocked}
+                    aria-labelledby={labelId}
+                    aria-describedby={warningId}
                     aria-current={
                       isLoadedRecording || isActiveRecording || isComparedRecording
                         ? 'true'
                         : undefined
                     }
-                    className="min-w-0 flex w-full items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="group min-w-0 w-full rounded-sm px-2.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed"
                   >
-                    <span className="min-w-0 flex items-center gap-2">
-                      <HardDrive className="w-3.5 h-3.5 text-neutral-300/80 shrink-0" />
-                      <span className="min-w-0">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="block truncate text-xs text-neutral-200" title={displayTitle}>
-                            {displayTitle}
-                          </span>
-                          {!gameModeContext && inferRecordingMode(recording) && (
-                            <span className="shrink-0 rounded-full border border-emerald-300/25 bg-emerald-500/10 px-1.5 py-0.5 text-xs uppercase tracking-caps text-emerald-200">
-                              {formatEncounterCategory(inferRecordingMode(recording) ?? undefined)}
+                    <span
+                      id={labelId}
+                      className="flex min-h-[22px] min-w-0 items-center justify-between gap-2 group-disabled:opacity-60"
+                    >
+                      <span className="min-w-0 flex items-center gap-2">
+                        <HardDrive className="w-3.5 h-3.5 text-neutral-300/80 shrink-0" />
+                        <span className="min-w-0">
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="block truncate text-xs text-neutral-200" title={displayTitle}>
+                              {displayTitle}
                             </span>
-                          )}
-                        </span>
-                        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-neutral-400 sm:hidden">
-                          <Clock3 className="h-3 w-3" />
-                          {`${formatBytes(recording.size_bytes)} · ${formatDate(recording.created_at)}`}
+                            {!gameModeContext && inferRecordingMode(recording) && (
+                              <span className="shrink-0 rounded-full border border-emerald-300/25 bg-emerald-500/10 px-1.5 py-0.5 text-xs uppercase tracking-caps text-emerald-200">
+                                {formatEncounterCategory(inferRecordingMode(recording) ?? undefined)}
+                              </span>
+                            )}
+                          </span>
+                          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-neutral-400 sm:hidden">
+                            <Clock3 className="h-3 w-3" />
+                            {`${formatBytes(recording.size_bytes)} · ${formatDate(recording.created_at)}`}
+                          </span>
                         </span>
                       </span>
+                      <span className="hidden shrink-0 items-center gap-1.5 text-xs text-neutral-400 sm:inline-flex">
+                        <Clock3 className="h-3 w-3" />
+                        {`${formatBytes(recording.size_bytes)} · ${formatDate(recording.created_at)}`}
+                      </span>
                     </span>
-                    <span className="hidden shrink-0 items-center gap-1.5 text-xs text-neutral-400 sm:inline-flex">
-                      <Clock3 className="h-3 w-3" />
-                      {`${formatBytes(recording.size_bytes)} · ${formatDate(recording.created_at)}`}
-                    </span>
+                    {warningId && <EntryWarning id={warningId} recording={recording} />}
                   </button>
                   {showManagementActions && (
                     <button
@@ -551,8 +598,7 @@ export function RecordingsList({
                 </motion.li>
               );
             })}
-            </ul>
-          </>
+          </ul>
         )}
       </div>
 

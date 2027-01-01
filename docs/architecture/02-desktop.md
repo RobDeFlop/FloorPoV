@@ -13,6 +13,24 @@ finishes. A missing window changes the tint and detail, not the recovery label. 
 fails with capture still live, the button offers Stop again. See the [interaction spec](../design/specs/recording-stop-recovery.md)
 and [mounted Sidebar tests](../../src/contexts/RecordingContext.test.ts).
 
+[SaveNotice](../../src/components/app/sidebar/SaveNotice.tsx) lists attempts without a video
+between the recording action and any unrelated alert. Only the attempts scroll within the
+notice. A read failure keeps known attempts and offers Retry. Dismiss all captures the listed
+IDs on primary pointer down or the first Space or Enter press. Direct activation without
+a preceding press captures them at activation. Later arrivals stay in the list.
+An uncertain reply triggers a read, not another dismissal.
+Retry and Dismiss all use separate buttons. If a background read replaces the focused
+button, [focus follows the action](../../src/hooks/useActionFocus.ts) in either direction,
+not a held key or pointer gesture. If the action disappears, focus continues at GitHub.
+A held Enter cannot open the link. A user who moved elsewhere keeps focus there.
+Neither action uses the recording gate.
+
+The [provider](../../src/contexts/SaveNoticeContext.tsx) stays mounted across navigation and
+fullscreen. It keeps the visible attempt and text offset in the previous list order while
+the sidebar is absent. On return or resize the list clamps the offset and falls back to
+the nearest surviving attempt. At the top, new arrivals stay visible. A confirmed empty
+list resets the anchor. See the [mounted tests](../../src/components/app/sidebar/SaveNotice.test.ts).
+
 ## Three different settings states
 
 - **Form:** the user can edit without committing. A pending navigation request is not a save.

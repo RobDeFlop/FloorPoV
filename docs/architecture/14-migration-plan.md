@@ -1,6 +1,6 @@
 # 14. Migration plan
 
-**The native switch is in place. Warning visuals and Windows qualification remain open.**
+**The native switch and save warning display are in place. Windows qualification remains open.**
 The [workspace decision](../adr/0001-recording-workspace.md) defines the targets.
 
 Move one responsibility at a time and keep the app runnable at each step. Preserve existing
@@ -241,6 +241,12 @@ tests retry and dismissal.
 [Mounted tests](../../src/contexts/RecordingContext.test.ts) exercise revision ordering,
 stale Stop handlers, missing replies, null settings and reload during
 [settings commit or rollback](../../src-tauri/src/recording/applied.rs) with simulated IPC.
+[Mounted warning tests](../../src/components/app/sidebar/SaveNotice.test.ts) exercise Home row
+replacement, first-read failure and retry, reload with selection, reconnect, expired reads
+and dismissals, concurrent arrivals and focus handoff during held gestures with simulated
+IPC. They remount the sidebar with synthetic row measurements to check fullscreen anchor
+restoration. Verify the [approved layouts](../design/specs/recording-save-warnings.md) in
+both themes on Windows.
 [Storage tests](../../crates/floorpov-storage/src/save_warnings/tests.rs) check persisted
 video identity and hold stale warning and quota probes open during publication. These tests
 do not qualify hardware, an actual WebView2 crash, simultaneous live upload, the warning

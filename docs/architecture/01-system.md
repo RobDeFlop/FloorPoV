@@ -10,6 +10,7 @@ snapshots. Leaving a page does not itself stop a recording or a live upload.
 | GPU test | `GpuCaptureDiagnostics` → `recording::session::diagnostics` | Run nonce and three draft video options in; terminal findings and a local report handle back. No media crosses IPC. |
 | Combat log | WoW log files → `combat_log` → controller and webview | Native activity boundaries, display events and independently saved metadata |
 | Library | `useRecordingsList` → `settings` | Folder scan and recording summaries |
+| Save notices | [SaveNoticeProvider](../../src/contexts/SaveNoticeContext.tsx) → [warning worker](09-storage.md#save-warnings) | Revisions and failed attempts out; listed IDs for dismissal in |
 | Playback | `RecordingContext.loadPlaybackMetadata` → `settings` | Metadata by path; the webview reads video via the asset protocol |
 | Warcraft Logs | `WclUploadContext` → `wcl_upload` | Scan and report commands, state and progress; a bundled Node process runs the parser |
 
@@ -25,8 +26,8 @@ It installs the tray, shows the initially hidden window and registers playback a
 to the configured output folder. Folder errors warn without aborting startup.
 
 In the webview, [main.tsx](../../src/main.tsx) applies the persisted theme before mounting.
-[Layout.tsx](../../src/components/app/Layout.tsx) nests Video, Settings, Marker, Recording
-and WclUpload providers outside the switch between pages. Look here for operations that
+[Layout.tsx](../../src/components/app/Layout.tsx) nests Video, Settings, Marker, Recording,
+WclUpload and SaveNotice providers outside the switch between pages. Look here for operations that
 outlive a view. For example, recording can consume settings and marker state without the
 settings form or video player being mounted.
 

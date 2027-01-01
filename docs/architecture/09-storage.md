@@ -63,8 +63,21 @@ An unknown activity stays absent. A start during the save cannot relabel the fai
 takes `ids` and returns the updated snapshot. The insertion revision is the ID and survives
 dismissal. `save-warnings-changed` carries the new revision or `null` on an initial read
 failure or failed addition. Subscribe before reading and reconcile by revision. See
-[TypeScript payloads](../../src/types/recording.ts). The persistent notice and row visuals
-remain separate UI work.
+[TypeScript payloads](../../src/types/recording.ts).
+
+[SaveNoticeProvider](../../src/contexts/SaveNoticeContext.tsx) subscribes before the first read,
+checks again on window focus and polls every five seconds when no request is pending. A newer
+notification sets a minimum revision for replies. The [Home list](08-playback.md) refreshes on
+a revision from the event or a reconciled snapshot, whichever arrives first. The
+[sidebar](02-desktop.md) displays attempts separately from live recording errors.
+
+Each subscription, read and dismissal wait uses the [15-second reply limit](../../src/services/tauri.ts).
+A missing subscription reply does not prevent polling. A missing dismissal reply triggers a
+separate bounded read, never a second dismissal. A newer snapshot without the captured IDs
+can confirm success before the reply. A failed reconciliation retains the list with Retry.
+If the next authoritative read still contains a targeted ID, show the dismissal failure.
+Late replies from an expired wait cannot replace the current result. The deadline does not
+cancel a native operation or classify a recording as lost.
 
 Under `save-warnings.lock`, storage rereads `save-warnings-v1.json` before each update,
 flushes a temporary file and replaces the snapshot by rename. Only an absent file starts

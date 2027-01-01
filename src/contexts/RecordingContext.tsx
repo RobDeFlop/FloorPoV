@@ -4,8 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useSettings } from "./SettingsContext";
 import { useMarker } from "./MarkerContext";
 import { useVideo } from "./VideoContext";
-import { RECORDING_EVENT_TIMEOUT_MS } from "../types/settings";
-import { getErrorMessage } from "../services/tauri";
+import { getErrorMessage, waitForRecordingReply } from "../services/tauri";
 import {
   convertCombatEvent,
   convertRecordingMetadataToGameEvents,
@@ -32,22 +31,6 @@ interface RecordingContextType {
   bumpPlaybackMetadataEpoch: () => void;
   startRecording: () => Promise<void>;
   stopRecording: () => Promise<void>;
-}
-
-async function waitForRecordingReply<T>(reply: Promise<T>, timeoutMessage: string): Promise<T> {
-  let timeout: number | undefined;
-  try {
-    return await Promise.race([
-      reply,
-      new Promise<never>((_, reject) => {
-        timeout = window.setTimeout(
-          () => reject(new Error(timeoutMessage)), RECORDING_EVENT_TIMEOUT_MS,
-        );
-      }),
-    ]);
-  } finally {
-    window.clearTimeout(timeout);
-  }
 }
 
 // A writer can flush footage before acceptance. That save does not own the playback timeline.
