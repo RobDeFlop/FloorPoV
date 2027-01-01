@@ -38,13 +38,6 @@ Missing or uncovered paths fail. For editor integrations, `--edited <path>` skip
 uncovered paths. [Tests](../../scripts/source-budget.test.ts) cover the limits,
 baseline changes, single-file checks and merge markers.
 
-The optional [editor hook](../../.pi/extensions/quality.ts) calls the same checker
-after edits. The [review tool](../../.pi/tools/review-tools.ts) runs the gate on
-a [copy](../../.pi/tools/review-snapshot.ts) of the working files. The copy protects
-the checkout from build output, not from untrusted code. The CLI and CI run without
-the editor. [Hook tests](../../scripts/quality-hook.test.ts) and
-[copy tests](../../scripts/review-snapshot.test.ts) run under Bun.
-
 Every gate mode, CI and release packaging run the [workspace check](../../scripts/check-workspace.ts).
 It reads locked Cargo metadata with all features and no platform filter. Even `-Frontend`
 requires Cargo and may download dependencies, but it does not compile Rust. The
