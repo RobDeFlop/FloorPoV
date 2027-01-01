@@ -80,6 +80,11 @@ known failure visible. A clear status alone never establishes a run outcome. See
 | `recording-stopped` | An active recording ended, even if saving failed. A rejected start need not emit this event. |
 | Completion watch | Native result used by [quit](02-desktop.md) to distinguish a save from a video or metadata error. |
 
+[Quit](../../src-tauri/src/app_close.rs) cannot override a video, partial publication or
+metadata failure. Only idle or a successful save reaches the separate
+[unsaved notices decision](02-desktop.md#unsaved-recording-notices). Staying open releases
+the start gate without restarting a stopped recording.
+
 [RecordingState::take_stop_at](../../src-tauri/src/recording/model.rs) sets the shared
 cutoff and marks the session stopping under one lock, before delivering the signal. A Stop
 during [writer fallback](13-target-architecture.md#stop-during-a-writer-switch) cancels the

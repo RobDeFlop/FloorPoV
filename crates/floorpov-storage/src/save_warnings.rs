@@ -235,6 +235,11 @@ impl SaveWarningStore {
         self.snapshot()
     }
 
+    /// A failed read or dismissal alone leaves nothing to lose on exit.
+    pub fn has_pending_writes(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     pub fn snapshot(&mut self) -> io::Result<SaveWarnings> {
         self.dismiss(&[])
     }

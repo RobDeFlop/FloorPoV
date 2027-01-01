@@ -101,9 +101,15 @@ Under `save-warnings.lock`, storage rereads `save-warnings-v1.json` before each 
 flushes a temporary file and replaces the snapshot by rename. Only an absent file starts
 empty. On a read or write error, keep the last confirmed display. The store queues new
 losses in memory until a successful update or `snapshot` retry. Do not resubmit them.
-Closing the process before persistence succeeds loses those queued changes. Failed
-dismissals do not queue. Retry them explicitly after reconciling the list. See the
+Failed dismissals do not queue. Retry them explicitly after reconciling the list. See the
 [disposable storage tests](../../crates/floorpov-storage/src/save_warnings/tests.rs).
+
+On real quit, [Warnings::flush_for_quit](../../src-tauri/src/recording/warnings.rs) queues
+a read behind earlier video verifications. The same worker reports
+`SaveWarningStore::has_pending_writes` immediately after the retry. This includes unsaved
+row warnings as well as missing videos. A read failure alone leaves no new loss to confirm.
+[Quit anyway](02-desktop.md#unsaved-recording-notices) permits losing pending changes on
+exit. Staying open leaves the queue intact. Neither choice dismisses persisted notices.
 
 ## GPU test reports
 

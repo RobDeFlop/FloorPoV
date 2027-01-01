@@ -75,6 +75,8 @@ pub fn run() {
                 .get_webview_window("main")
                 .ok_or_else(|| "Main application window was not created".to_string())?;
             main_window.set_icon(tauri::include_image!("./icons/128x128.png"))?;
+            // Keep the native dialog owner available independently of WebView registration.
+            app.manage(main_window.as_ref().window());
 
             if let Err(error) = tray::install_tray(app) {
                 tracing::error!("Failed to install the system tray: {error}");
@@ -111,6 +113,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             is_debug_build,
+            app_close::notices::quit_notice_response,
             playback_window::get_playback_tray_generation,
             playback_window::enter_playback_fullscreen,
             playback_window::exit_playback_fullscreen,

@@ -21,7 +21,12 @@ pub(crate) struct Warnings {
 enum Job {
     Missing(AttemptDetails),
     Entry(PublishedRecording, EntryWarnings),
-    Read(Vec<u64>, oneshot::Sender<Result<Arc<SaveWarnings>, String>>),
+    Read(Vec<u64>, oneshot::Sender<ReadResult>),
+}
+
+struct ReadResult {
+    snapshot: Result<Arc<SaveWarnings>, String>,
+    pending_writes: bool,
 }
 
 #[derive(Serialize)]
@@ -124,6 +129,10 @@ impl Warnings {
                     }
                 };
                 if let Some(reply) = reply {
+                    let result = ReadResult {
+                        snapshot: result,
+                        pending_writes: store.has_pending_writes(),
+                    };
                     if reply.send(result).is_err() {
                         tracing::debug!("Save notice reader disconnected");
                     }
@@ -146,13 +155,23 @@ impl Warnings {
     }
 
     pub(super) async fn read(&self, ids: Vec<u64>) -> Result<Arc<SaveWarnings>, String> {
+        self.request(ids).await?.snapshot
+    }
+
+    // The worker retries earlier losses after all queued video verifications, then
+    // observes the pending queue before it accepts another job.
+    pub(crate) async fn flush_for_quit(&self) -> Result<bool, String> {
+        Ok(self.request(Vec::new()).await?.pending_writes)
+    }
+
+    async fn request(&self, ids: Vec<u64>) -> Result<ReadResult, String> {
         let (reply, result) = oneshot::channel();
         self.sender
             .send(Job::Read(ids, reply))
             .map_err(|_| "Save notice worker unavailable.")?;
         result
             .await
-            .map_err(|_| "Save notice worker unavailable.")?
+            .map_err(|_| "Save notice worker unavailable.".into())
     }
 
     // A long publication hash or failed warning read must not hide the rest of the library.
@@ -241,6 +260,67 @@ mod tests {
                 .unwrap(),
             flags
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quit_waits_for_a_queued_row_warning_even_without_a_missing_video() {
+        use crate::recording::tests::write_library_mp4_fixture;
+        use floorpov_storage::{publish_recording, quota::prepare_recording_storage};
+
+        let folder = RecordingTestFolder::new();
+        let directory = folder.path();
+        let (path, reservation, _) =
+            prepare_recording_storage(directory, "video", "partial", u64::MAX, 0).unwrap();
+        let staged = directory.join("stage.mp4");
+        write_library_mp4_fixture(&staged, 512);
+        let video = publish_recording(&staged, Path::new(&path), reservation).unwrap();
+        let warnings = Warnings::new(directory, |_| {});
+        let blocked = directory.join("save-warnings-v1.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        let flags = EntryWarnings {
+            incomplete_video: true,
+            missing_combat_metadata: false,
+        };
+        warnings.entry(video, flags);
+        assert!(tauri::async_runtime::block_on(warnings.flush_for_quit()).unwrap());
+        std::fs::remove_dir(blocked).unwrap();
+        assert!(!tauri::async_runtime::block_on(warnings.flush_for_quit()).unwrap());
+        let saved = SaveWarningStore::new(directory).snapshot().unwrap();
+        assert_eq!(saved.attempts().len(), 0);
+        assert_eq!(
+            saved
+                .warnings_for(&std::fs::File::open(path).unwrap())
+                .unwrap(),
+            flags
+        );
+    }
+
+    #[test]
+    fn quit_distinguishes_unreadable_snapshots_from_unsaved_writes_and_retries_once() {
+        let folder = RecordingTestFolder::new();
+        let directory = folder.path();
+        let path = directory.join("save-warnings-v1.json");
+        let blocked = path.with_extension("tmp");
+        std::fs::write(&path, b"invalid").unwrap();
+        let warnings = Warnings::new(directory, |_| {});
+        let pending = || tauri::async_runtime::block_on(warnings.flush_for_quit()).unwrap();
+        assert!(!pending());
+        std::fs::remove_file(&path).unwrap();
+        warnings.missing(AttemptDetails::default());
+        assert!(!pending());
+        std::fs::create_dir(&blocked).unwrap();
+        warnings.missing(AttemptDetails::default());
+        assert!(pending());
+        assert!(pending());
+        assert_eq!(
+            tauri::async_runtime::block_on(warnings.for_library()).revision(),
+            1
+        );
+        std::fs::remove_dir(blocked).unwrap();
+        assert!(!pending());
+        let saved = SaveWarningStore::new(directory).snapshot().unwrap();
+        assert_eq!(saved.attempts().len(), 2);
     }
 
     #[test]
