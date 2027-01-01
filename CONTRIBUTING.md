@@ -82,9 +82,19 @@ Windows for the frontend and Rust checks. Omit `-Full` to skip the production bu
 each result and exits nonzero if any check fails. Run commitlint and any live recording
 tests separately.
 
-Pull requests are squash merged. The title becomes the commit message on `main`, so it must follow the commit message format above.
+PR titles must follow the commit message format above for either merge method.
 
 CI, releases, and local builds use the Rust version in `rust-toolchain.toml` and the Bun version in `.bun-version`. To upgrade, change the file in its own pull request and fix any new warnings there. `rustup` picks up the Rust version automatically. Install the matching Bun version yourself.
+
+### Merge method
+
+Use **Squash and merge** by default. Use the PR title as the commit subject on `main`.
+Squash when most commits refine the same change or address review feedback.
+
+Use **Create a merge commit** when the PR contains independently testable steps
+worth keeping on `main`. For example, preserving each step of a workspace migration
+lets `git bisect` identify which step introduced a regression. Size alone is not a
+reason to keep every commit.
 
 ## Branches and pull requests
 

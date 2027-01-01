@@ -48,7 +48,9 @@ without a branch, commit or PR. Save research notes in the ignored `research/` d
    relevant checks and push the verified fix promptly. Report blocked checks or unrelated failures
    instead of bypassing them. Report the PR link, commits and final check results.
 
-Squash-merge only with explicit user approval. A merge does not authorize a release.
+Merge only with explicit user approval. Before requesting approval, recommend a
+[merge method](CONTRIBUTING.md#merge-method) and explain why it fits the PR.
+A merge does not authorize a release.
 
 ## Commit Messages
 
@@ -106,7 +108,7 @@ cargo test --lib
 
 ## Shipping app updates
 
-After squash-merging an app PR into `main`, get explicit user approval before tagging,
+After merging an app PR into `main`, get explicit user approval before tagging,
 starting the Release workflow or publishing the update. Skip docs-only PRs.
 
 1. Include a version bump in that PR (or a follow-up `chore/release-*` PR) in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`.
