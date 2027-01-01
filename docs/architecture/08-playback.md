@@ -32,10 +32,11 @@ A failed read keeps this folder's known rows and selection. With no visible rows
 read suppresses empty-folder and no-match guidance.
 Playback, compare and deletion failures appear separately below the read
 error. Background scans preserve the latest operation failure. Starting another operation
-or activating either Refresh clears that message without retrying the failed operation.
-Header Refresh stays available for retry. A focused Refresh regains focus after loading
-unless the user moved elsewhere. If the toolbar goes away, header Refresh takes its place.
-Search keeps its query and caret. See the
+or activating Refresh clears that message without retrying the failed operation.
+Home has [one Refresh button](../design/specs/home-recordings-refresh.md) in the header,
+aligned with the right edge of Search. It stays in place when management disappears.
+It is disabled during reads or without an output folder. After a read, it regains focus
+only if it had focus and the user did not move elsewhere. Search keeps its query and caret. See the
 [mounted library checks](../../src/components/app/sidebar/SaveNotice.test.ts).
 
 `EntryWarning` shows incomplete video and missing combat data

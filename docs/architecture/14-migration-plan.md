@@ -245,8 +245,8 @@ stale Stop handlers, missing replies, null settings and reload during
 replacement, first-read failure and retry, reload with selection, reconnect, expired reads
 and dismissals, concurrent arrivals and focus handoff during held gestures with simulated
 IPC. They remount the sidebar with synthetic row measurements to check fullscreen anchor
-restoration. Verify the [approved layouts](../design/specs/recording-save-warnings.md) in
-both themes on Windows.
+restoration. Verify [save warnings](../design/specs/recording-save-warnings.md) and the
+[single Home Refresh button](../design/specs/home-recordings-refresh.md) in both themes on Windows.
 [Storage tests](../../crates/floorpov-storage/src/save_warnings/tests.rs) check persisted
 video identity and hold stale warning and quota probes open during publication. These tests
 do not qualify hardware, an actual WebView2 crash, simultaneous live upload, the warning

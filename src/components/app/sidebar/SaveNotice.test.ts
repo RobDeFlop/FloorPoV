@@ -445,44 +445,46 @@ test("Home keeps management outside scrolling rows during initial load, reload a
   const initial = Promise.withResolvers<RecordingInfo[]>();
   rows = initial.promise;
   await mount(true);
-  const recent = document.querySelector<HTMLElement>('[aria-label="Recent recordings"]')!;
+  const { recent, refresh } = libraryControls();
   const library = recent.parentElement!;
-  const buttons = (text: string) => Array.from(library.querySelectorAll("button"))
-    .filter((button) => button.textContent === text);
+  const compare = () => Array.from(library.querySelectorAll("button"))
+    .find((button) => button.textContent === "Compare")!;
   expect(recent.getAttribute("aria-busy")).toBe("true");
   expect(recent.textContent).toBe("");
-  expect(buttons("Refresh").map(({ disabled }) => disabled)).toEqual([true]);
+  expect(refresh().disabled).toBe(true);
   await act(async () => initial.resolve([]));
   expect(recent.textContent).toContain("Start a recording");
-  expect(buttons("Refresh").map(({ disabled }) => disabled)).toEqual([false]);
+  expect(refresh().disabled).toBe(false);
   const saved = (name: string) => ({
     filename: name, file_path: name, created_at: 1, size_bytes: 10, incomplete_video: true,
   });
   rows = [saved("first")];
-  await act(async () => buttons("Refresh")[0].click());
+  await act(async () => refresh().click());
   expect(recent.querySelectorAll("li")).toHaveLength(1);
   expect(recent.tabIndex).toBe(-1);
-  expect(buttons("Refresh")).toHaveLength(2);
-  expect(buttons("Refresh").every((button) => !recent.contains(button))).toBe(true);
+  expect(recent.contains(refresh())).toBe(false);
+  expect(recent.previousElementSibling?.children).toHaveLength(1);
+  expect(recent.previousElementSibling?.querySelector('[aria-label="Select all recordings"]'))
+    .not.toBeNull();
   rows = [saved("first"), saved("second")];
-  await act(async () => buttons("Refresh")[1].click());
+  await act(async () => refresh().click());
   const selectAll = library.querySelector<HTMLInputElement>('[aria-label="Select all recordings"]')!;
   await act(async () => selectAll.click());
-  expect(buttons("Compare")[0].disabled).toBe(false);
-  expect(recent.contains(buttons("Compare")[0])).toBe(false);
+  expect(compare().disabled).toBe(false);
+  expect(recent.contains(compare())).toBe(false);
   const reload = Promise.withResolvers<RecordingInfo[]>();
   rows = reload.promise;
-  await act(async () => buttons("Refresh")[0].click());
-  expect(buttons("Refresh").map(({ disabled }) => disabled)).toEqual([true, true]);
-  expect(buttons("Compare")[0].disabled).toBe(false);
+  await act(async () => refresh().click());
+  expect(refresh().disabled).toBe(true);
+  expect(compare().disabled).toBe(false);
   await act(async () => reload.reject("unavailable"));
   expect(recent.querySelectorAll("li")).toHaveLength(2);
   expect(recent.previousElementSibling?.previousElementSibling?.textContent)
     .toBe("Could not load recordings from the output folder.");
-  expect(buttons("Refresh").map(({ disabled }) => disabled)).toEqual([false, false]);
+  expect(refresh().disabled).toBe(false);
   rows = [saved("first")];
-  await act(async () => buttons("Refresh")[1].click());
-  expect(buttons("Compare")[0].disabled).toBe(true);
+  await act(async () => refresh().click());
+  expect(compare().disabled).toBe(true);
   expect(library.querySelector('[role="status"]')).toBeNull();
 });
 
@@ -524,8 +526,12 @@ function libraryControls() {
   const recent = document.querySelector<HTMLElement>('[aria-label="Recent recordings"]')!;
   const panel = recent.parentElement!;
   const search = panel.querySelector<HTMLInputElement>('input[type="search"]')!;
-  const refresh = () => Array.from(panel.querySelectorAll("button"))
-    .filter((button) => button.textContent === "Refresh");
+  const refresh = () => {
+    const buttons = Array.from(panel.querySelectorAll("button"))
+      .filter((button) => button.textContent === "Refresh");
+    expect(buttons).toHaveLength(1);
+    return buttons[0];
+  };
   const error = () => panel.querySelector('[role="status"]')?.textContent;
   return { recent, search, refresh, error };
 }
@@ -551,10 +557,10 @@ test("failed first read preserves Search and only a successful empty retry shows
   expect(recent.textContent).toBe("");
   expect(recent.tabIndex).toBe(-1);
   expect(error()).toBe(readFailure);
-  expect(refresh()).toHaveLength(1);
+  expect(refresh().disabled).toBe(false);
   const retry = Promise.withResolvers<RecordingInfo[]>();
   rows = retry.promise;
-  const header = refresh()[0];
+  const header = refresh();
   header.focus();
   const reads = libraryReads;
   await act(async () => { header.click(); header.click(); });
@@ -578,7 +584,7 @@ test("failed first read preserves Search and only a successful empty retry shows
   await act(async () => failedReload.reject("offline"));
   expect(error()).toBe(readFailure);
   expect(recent.textContent).toBe("");
-  expect(refresh()).toHaveLength(1);
+  expect(refresh().disabled).toBe(false);
 });
 
 test("expired first read allows retry and an obsolete reply cannot hide the recovered row", async () => {
@@ -591,34 +597,34 @@ test("expired first read allows retry and an obsolete reply cannot hide the reco
   await expire();
   expect(error()).toBe(readFailure);
   expect(recent.textContent).toBe("");
-  expect(refresh()[0].disabled).toBe(false);
+  expect(refresh().disabled).toBe(false);
   rows = [{ filename: "clip", file_path: "clip", created_at: 1, size_bytes: 10, incomplete_video: true }];
-  await act(async () => refresh()[0].click());
+  await act(async () => refresh().click());
   await act(async () => first.resolve([]));
   expect(recent.textContent).toContain("Incomplete video");
-  expect(refresh()).toHaveLength(2);
+  expect(refresh().disabled).toBe(false);
   expect(error()).toBeUndefined();
 });
 
-test("timed-out warning scan keeps rows and restores toolbar focus unless the user moved", async () => {
+test("timed-out warning scan keeps rows and restores header focus unless the user moved", async () => {
   const expire = deadlineClock(LIBRARY_READ_TIMEOUT_MS);
   const saved = { filename: "clip", file_path: "clip", created_at: 1, size_bytes: 10 };
   rows = [saved];
   await act(async () => feed.update("recording", { sessionId: "active" }));
   await mount(true);
   const { recent, refresh, error, search } = libraryControls();
-  const toolbar = refresh()[1];
-  toolbar.focus();
+  const header = refresh();
+  header.focus();
   const held = Promise.withResolvers<RecordingInfo[]>();
   rows = held.promise;
   snapshot = { revision: 2, attempts: [attempt(1)] };
   const reads = libraryReads;
   await act(async () => emit("save-warnings-changed", 2));
   expect(libraryReads).toBe(reads + 1);
-  expect(refresh().every(({ disabled }) => disabled)).toBe(true);
-  toolbar.blur();
+  expect(refresh().disabled).toBe(true);
+  header.blur();
   await expire();
-  expect(document.activeElement === toolbar).toBe(true);
+  expect(document.activeElement === header).toBe(true);
   expect(error()).toBe(readFailure);
   expect(recent.querySelectorAll("li")).toHaveLength(1);
   const retry = Promise.withResolvers<RecordingInfo[]>();
@@ -632,16 +638,16 @@ test("timed-out warning scan keeps rows and restores toolbar focus unless the us
   expect(recent.textContent).toContain("Incomplete video");
   await act(async () => emit("save-warnings-changed", 2));
   expect(libraryReads).toBe(reads + 2);
-  toolbar.focus();
+  header.focus();
   const empty = Promise.withResolvers<RecordingInfo[]>();
   rows = empty.promise;
-  await act(async () => toolbar.click());
-  toolbar.blur();
+  await act(async () => header.click());
+  header.blur();
   await act(async () => empty.resolve([]));
-  expect(refresh()).toHaveLength(1);
-  expect(document.activeElement === refresh()[0]).toBe(true);
-  expect(sendKey(refresh()[0], "keydown", "Enter", true)).toBe(true);
-  expect(sendKey(refresh()[0], "keydown", " ", true)).toBe(true);
+  expect(refresh().disabled).toBe(false);
+  expect(document.activeElement === header).toBe(true);
+  expect(sendKey(refresh(), "keydown", "Enter", true)).toBe(true);
+  expect(sendKey(refresh(), "keydown", " ", true)).toBe(true);
 });
 
 function sendKey(target: Element, type: string, key: string, repeat = false) {
@@ -718,10 +724,10 @@ async function retainedLibrary(count: number) {
     filename: `clip${i}`, file_path: `clip${i}`, created_at: i, size_bytes: 10,
   }));
   rows = saved;
-  await act(async () => refresh()[0].click());
+  await act(async () => refresh().click());
   const failed = Promise.withResolvers<RecordingInfo[]>();
   rows = failed.promise;
-  await act(async () => refresh()[1].click());
+  await act(async () => refresh().click());
   await act(async () => failed.reject("offline"));
   expect(errors()).toEqual([readFailure]);
   await act(async () => panel.querySelector<HTMLInputElement>('[aria-label="Select all recordings"]')!.click());
@@ -750,7 +756,7 @@ test("failed scan and complete then partial deletion report independently and ke
   rows = saved.slice(1);
   await act(async () => emit("combat-log-imported", null));
   expect(errors()).toEqual([partial]);
-  await act(async () => refresh()[1].click());
+  await act(async () => refresh().click());
   expect(errors()).toEqual([]);
   expect(recent.querySelectorAll("li")).toHaveLength(2);
 });
@@ -766,36 +772,35 @@ test("playback and compare failures coexist with read failure, including a failu
   expect(errors()).toEqual([readFailure]);
   const retry = Promise.withResolvers<RecordingInfo[]>();
   rows = retry.promise;
-  await act(async () => refresh()[1].click());
+  await act(async () => refresh().click());
   await act(async () => playback.reject("locked"));
   const failed = "Could not load the selected recording.";
   expect(errors()).toEqual([failed]);
   await act(async () => retry.reject("offline"));
   expect(errors()).toEqual([readFailure, failed]);
   rows = saved;
-  await act(async () => refresh()[0].click());
+  await act(async () => refresh().click());
   expect(errors()).toEqual([]);
 });
 
-test("both Refresh controls suppress held keys after focus returns", async () => {
+test("the single header Refresh suppresses held keys after focus returns", async () => {
   const { refresh, saved } = await retainedLibrary(1);
   rows = saved;
-  expect(refresh()[0].classList.contains("h-7")).toBe(true);
-  expect(refresh()[1].classList.contains("h-6")).toBe(true);
-  for (const action of refresh()) {
-    expect(action.classList.contains("focus-visible:outline-none!")).toBe(true);
-    expect(action.classList.contains("focus-visible:ring-2")).toBe(true);
-    expect(action.classList.contains("focus-visible:ring-white/45")).toBe(true);
-    for (const key of ["Enter", " "]) {
-      action.focus();
-      const before = libraryReads;
-      expect(sendKey(action, "keydown", key)).toBe(false);
-      if (key === " ") sendKey(action, "keyup", key);
-      await act(async () => action.click());
-      expect(document.activeElement === action).toBe(true);
-      expect(sendKey(action, "keydown", key, true)).toBe(true);
-      expect(libraryReads).toBe(before + 1);
-    }
+  const action = refresh();
+  expect(action.classList.contains("h-7")).toBe(true);
+  expect(action.parentElement?.classList.contains("pr-2")).toBe(false);
+  expect(action.classList.contains("focus-visible:outline-none!")).toBe(true);
+  expect(action.classList.contains("focus-visible:ring-2")).toBe(true);
+  expect(action.classList.contains("focus-visible:ring-white/45")).toBe(true);
+  for (const key of ["Enter", " "]) {
+    action.focus();
+    const before = libraryReads;
+    expect(sendKey(action, "keydown", key)).toBe(false);
+    if (key === " ") sendKey(action, "keyup", key);
+    await act(async () => action.click());
+    expect(document.activeElement === action).toBe(true);
+    expect(sendKey(action, "keydown", key, true)).toBe(true);
+    expect(libraryReads).toBe(before + 1);
   }
 });
 
@@ -808,7 +813,7 @@ for (const bulk of [false, true]) {
     snapshot = { revision: 2, attempts: [] };
     await act(async () => { window.dispatchEvent(new window.Event("focus")); });
     expect(libraryReads).toBe(before + 1);
-    expect(refresh().every((action) => action.disabled)).toBe(true);
+    expect(refresh().disabled).toBe(true);
     deleteRecording = async (path) => { if (path !== "clip0") throw new Error("locked"); };
     const remove = bulk ? control("Delete selected")
       : recent.querySelector<HTMLButtonElement>('[aria-label="Delete recording clip0"]')!;
@@ -821,7 +826,7 @@ for (const bulk of [false, true]) {
     expect(recent.querySelector('[aria-label="Delete recording clip0"]')).toBeNull();
     expect(recent.querySelectorAll("button[aria-describedby]")).toHaveLength(2);
     expect(errors()).toEqual(bulk ? ["Deleted 1 recording, but 2 failed to delete."] : []);
-    expect(refresh().every((action) => !action.disabled)).toBe(true);
+    expect(refresh().disabled).toBe(false);
     await act(async () => emit("save-warnings-changed", 2));
     expect(libraryReads).toBe(before + 1);
     rows = [{ ...saved[0], created_at: 4 }, ...verified.slice(1)];
@@ -844,7 +849,7 @@ test("deletion during a timed-out scan allows same-revision recovery and rejects
   await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] button:last-child')!.click());
   await expire();
   expect(errors()).toEqual([readFailure]);
-  expect(refresh()[1].disabled).toBe(false);
+  expect(refresh().disabled).toBe(false);
   rows = saved.slice(1).map((row) => ({ ...row, missing_combat_metadata: true }));
   await act(async () => emit("save-warnings-changed", 2));
   await act(async () => held.resolve(saved));
@@ -857,7 +862,7 @@ test("row entry transforms do not leave a Tab stop when the settled list fits", 
   const resize = observeScrollRegions();
   const { saved, refresh, recent } = await retainedLibrary(3);
   rows = [{ ...saved[0], incomplete_video: true, missing_combat_metadata: true }, ...saved.slice(1)];
-  await act(async () => refresh()[0].click());
+  await act(async () => refresh().click());
   let layoutHeight = 152;
   let translation = 4;
   Object.defineProperties(recent, {

@@ -96,7 +96,6 @@ export function RecordingsList({
   const hasAutoSelectedLatestRef = useRef(false);
   const refreshIconClass = `w-3.5 h-3.5 shrink-0 ${isLoading ? "animate-spin" : ""}`;
   const headerRefresh = useActionFocus(isLoading);
-  const toolbarRefresh = useActionFocus(isLoading, headerRefresh.ref);
   const refresh = () => {
     setOperationError(null);
     void loadRecordings();
@@ -359,7 +358,7 @@ export function RecordingsList({
       animate="animate"
       transition={smoothTransition}
     >
-      <div className="mb-2 flex items-center justify-between gap-2 pr-2">
+      <div className="mb-2 flex items-center justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-medium text-neutral-100">
             <Film className="h-4 w-4 text-neutral-300" />
@@ -422,58 +421,44 @@ export function RecordingsList({
             </span>
           </div>
 
-          <div className="flex items-center gap-1">
-            {selectedRecordingCount > 0 && (
-              <>
-                <button
-                  type="button"
-                  onClick={clearSelection}
-                  disabled={isActionLocked}
-                  className={SELECTION_BUTTON}
-                >
-                  <XCircle className="h-3.5 w-3.5 shrink-0" />
-                  Clear
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleCompareSelectedRecordings();
-                  }}
-                  disabled={isActionLocked || !canEnterCompareMode(selectedRecordingCount)}
-                  title={
-                    canEnterCompareMode(selectedRecordingCount)
-                      ? "Compare the two selected recordings"
-                      : "Select exactly two recordings to compare"
-                  }
-                  className={SELECTION_BUTTON}
-                >
-                  <Columns2 className="h-3.5 w-3.5 shrink-0" />
-                  Compare
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteSelectedRecordings}
-                  disabled={isActionLocked || selectedRecordings.length === 0}
-                  className="inline-flex h-6 items-center gap-1 rounded-sm border border-rose-300/35 bg-rose-500/14 px-2 text-xs font-medium text-rose-100 transition-colors hover:bg-rose-500/22 hover:text-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                  Delete selected
-                </button>
-              </>
-            )}
-            <motion.button
-              type="button"
-              {...toolbarRefresh}
-              onClick={refresh}
-              onKeyDown={preventRepeatedRefresh}
-              disabled={isLoading || !settings.outputFolder}
-              className={`h-6 ${REFRESH_BUTTON}`}
-              {...pressFeedback}
-            >
-              <RefreshCw className={refreshIconClass} />
-              Refresh
-            </motion.button>
-          </div>
+          {selectedRecordingCount > 0 && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={clearSelection}
+                disabled={isActionLocked}
+                className={SELECTION_BUTTON}
+              >
+                <XCircle className="h-3.5 w-3.5 shrink-0" />
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleCompareSelectedRecordings();
+                }}
+                disabled={isActionLocked || !canEnterCompareMode(selectedRecordingCount)}
+                title={
+                  canEnterCompareMode(selectedRecordingCount)
+                    ? "Compare the two selected recordings"
+                    : "Select exactly two recordings to compare"
+                }
+                className={SELECTION_BUTTON}
+              >
+                <Columns2 className="h-3.5 w-3.5 shrink-0" />
+                Compare
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteSelectedRecordings}
+                disabled={isActionLocked || selectedRecordings.length === 0}
+                className="inline-flex h-6 items-center gap-1 rounded-sm border border-rose-300/35 bg-rose-500/14 px-2 text-xs font-medium text-rose-100 transition-colors hover:bg-rose-500/22 hover:text-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                Delete selected
+              </button>
+            </div>
+          )}
         </div>
       )}
 

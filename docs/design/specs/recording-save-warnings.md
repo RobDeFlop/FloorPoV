@@ -6,6 +6,8 @@ Source: [recording-save-warnings.mazok](../../../design/recording-save-warnings.
 
 [First library read](../../../design/recording-save-warnings-first-read.mazok): Screens `hg18wv`, Edge Cases `7nsv9n`, Parts and states `emyat2`. Use this document for failure before any results are available, not a failed save or an empty folder.
 
+[Home recordings refresh](home-recordings-refresh.md) supersedes the Home Refresh requirements and verification below, including toolbar variants, spacing, focus fallback and Tab order. Use one header button aligned with Search. The original frames document the earlier layout. The warning, read, operation, scrolling and sidebar rules still apply.
+
 ## Scope and acceptance
 
 Keep confirmed losses visible after another recording starts, a successful save, a renderer reload and a full app restart. When a video exists, describe the loss on its own **Recent recordings** row on Home. When no video exists, show one persistent list in the main window sidebar. Dismissing the list does not dismiss row warnings, delete files or affect recording.
