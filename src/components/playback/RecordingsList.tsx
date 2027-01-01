@@ -39,6 +39,12 @@ const SELECTION_CHECKBOX =
   "focus-visible:ring-2 focus-visible:ring-emerald-300/60 disabled:cursor-not-allowed disabled:opacity-50";
 const ERROR_STATUS = "mb-2 text-xs text-red-300";
 
+const MODE_COLORS: Record<GameMode, string> = {
+  "mythic-plus": "text-(--mode-key-quiet) group-disabled:text-(--mode-key-lock)",
+  raid: "text-(--mode-raid-quiet) group-disabled:text-(--mode-raid-lock)",
+  pvp: "text-(--mode-pvp-quiet) group-disabled:text-(--mode-pvp-lock)",
+};
+
 function preventRepeatedRefresh(event: React.KeyboardEvent<HTMLButtonElement>) {
   if (event.repeat && (event.key === KeyCode.Enter || event.key === KeyCode.Space)) {
     event.preventDefault();
@@ -47,7 +53,7 @@ function preventRepeatedRefresh(event: React.KeyboardEvent<HTMLButtonElement>) {
 
 function EntryWarning({ id, recording }: { id: string; recording: RecordingInfo }) {
   return (
-    <span id={id} className="mt-1 block pl-[22px] text-xs font-medium leading-4 text-amber-200">
+    <span id={id} className="mt-1 block pl-9 text-xs font-medium leading-4 text-amber-200">
       {recording.incomplete_video && <span className="block">Incomplete video</span>}
       {recording.missing_combat_metadata && (
         <span className="block">Combat events may be missing</span>
@@ -495,6 +501,8 @@ export function RecordingsList({
               const isActiveRecording = activeRecordingPath === recording.file_path;
               const isComparedRecording = isComparedRecordingPath(recording.file_path, compareVideos);
               const displayTitle = getRecordingDisplayTitle(recording, gameModeContext);
+              const mode = gameModeContext ? null : inferRecordingMode(recording);
+              const modeName = mode ? formatEncounterCategory(mode) : null;
               const labelId = `${listId}-recording-${index}`;
               const hasWarning = recording.incomplete_video || recording.missing_combat_metadata;
               const warningId = !gameModeContext && hasWarning ? `${labelId}-warning` : undefined;
@@ -555,17 +563,22 @@ export function RecordingsList({
                       className="flex min-h-[22px] min-w-0 items-center justify-between gap-2 group-disabled:opacity-60"
                     >
                       <span className="min-w-0 flex items-center gap-2">
-                        <HardDrive className="w-3.5 h-3.5 text-neutral-300/80 shrink-0" />
+                        {gameModeContext ? (
+                          <HardDrive className="w-3.5 h-3.5 text-neutral-300/80 shrink-0" />
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className={`w-7 h-4 shrink-0 text-left text-xs leading-4 font-normal ${mode ? MODE_COLORS[mode] : ""}`}
+                          >
+                            {mode === "mythic-plus" ? "M+" : modeName}
+                          </span>
+                        )}
                         <span className="min-w-0">
                           <span className="flex min-w-0 items-center gap-2">
                             <span className="block truncate text-xs text-neutral-200" title={displayTitle}>
                               {displayTitle}
                             </span>
-                            {!gameModeContext && inferRecordingMode(recording) && (
-                              <span className="shrink-0 rounded-full border border-emerald-300/25 bg-emerald-500/10 px-1.5 py-0.5 text-xs uppercase tracking-caps text-emerald-200">
-                                {formatEncounterCategory(inferRecordingMode(recording) ?? undefined)}
-                              </span>
-                            )}
+                            {modeName && <span className="sr-only">{modeName}</span>}
                           </span>
                           <span className="mt-0.5 flex items-center gap-1.5 text-xs text-neutral-400 sm:hidden">
                             <Clock3 className="h-3 w-3" />
