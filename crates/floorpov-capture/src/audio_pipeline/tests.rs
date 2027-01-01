@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn select_loopback_target_for_wow() {
+fn wow_mode_captures_only_the_game_process() {
     assert_eq!(
         select_loopback_target("wow"),
         Ok(LoopbackTarget::WowProcess)
@@ -9,7 +9,7 @@ fn select_loopback_target_for_wow() {
 }
 
 #[test]
-fn select_loopback_target_for_desktop() {
+fn desktop_mode_captures_the_entire_desktop() {
     assert_eq!(
         select_loopback_target("desktop"),
         Ok(LoopbackTarget::Desktop)
@@ -17,7 +17,7 @@ fn select_loopback_target_for_desktop() {
 }
 
 #[test]
-fn select_loopback_target_rejects_unknown_mode() {
+fn rejects_unknown_audio_modes() {
     assert!(select_loopback_target("unknown").is_err());
 }
 

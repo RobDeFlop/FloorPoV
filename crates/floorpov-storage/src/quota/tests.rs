@@ -13,7 +13,7 @@ fn write_library_mp4_fixture(path: &Path, media_bytes: u32) {
 }
 
 #[test]
-fn reserve_recording_output_leaves_existing_mp4_untouched() {
+fn filename_collision_leaves_existing_mp4_untouched() {
     with_library(|folder| {
         let existing_path = folder.join("screen_recording_20260908_151832.mp4");
         fs::write(&existing_path, b"unrelated").unwrap();
@@ -34,7 +34,7 @@ fn reserve_recording_output_leaves_existing_mp4_untouched() {
 
 #[cfg(windows)]
 #[test]
-fn prepare_recording_storage_discards_only_its_reservation_when_quota_refuses_start() {
+fn quota_refusal_discards_only_the_new_reservation() {
     with_library(|folder| {
         let owned = folder.join("owned.mp4");
         write_library_mp4_fixture(&owned, 64);

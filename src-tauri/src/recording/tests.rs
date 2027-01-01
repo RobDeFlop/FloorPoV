@@ -62,7 +62,7 @@ pub(crate) fn write_library_mp4_fixture(path: &Path, media_bytes: u32) {
 
 #[cfg(windows)]
 #[test]
-fn prepare_recording_storage_preserves_old_recordings_when_reservation_fails() {
+fn failed_reservation_preserves_old_recordings() {
     let folder = RecordingTestFolder::new();
     for name in ["older.mp4", "newer.mp4"] {
         let path = folder.path().join(name);

@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkDependencies, checkWorkspace } from "./check-workspace";
+import { checkDependencies, checkWorkspace, readMetadata } from "./check-workspace";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -53,9 +54,9 @@ parser = { package = "floorpov-combat-log", path = "../floorpov-combat-log" }`,
   checkWorkspace(manifest);
 });
 
-const capture = 'floorpov-capture = { path = "../floorpov-capture" }';
-const alias = 'alias = { package = "floorpov-capture", path = "../floorpov-capture" }';
-const optional = 'floorpov-capture = { path = "../floorpov-capture", optional = true }';
+const capture = "floorpov-capture = { path = '../floorpov-capture' }";
+const alias = "alias = { package = 'floorpov-capture', path = '../floorpov-capture' }";
+const optional = "floorpov-capture = { path = '../floorpov-capture', optional = true }";
 for (const [scenario, table, declaration, kind] of [
   ["direct", "dependencies", capture, "normal"],
   ["renamed", "dependencies", alias, "normal"],
@@ -87,11 +88,11 @@ test("checks declarations even when Cargo drops a binary-only provider from the 
   expect(() => checkWorkspace(manifest)).toThrow("floorpov-recording -> floorpov-capture (normal)");
 });
 
-const capturePatch = '[patch.crates-io]\nfloorpov-capture = { path = "floorpov-capture" }';
+const capturePatch = "[patch.crates-io]\nfloorpov-capture = { path = 'floorpov-capture' }";
 
 test("a registry dependency patched to a member uses the resolved package ID", () => {
   const manifest = workspace({
-    "floorpov-recording": '[dependencies]\nfloorpov-capture = "1"',
+    "floorpov-recording": "[dependencies]\nfloorpov-capture = '1'",
     "floorpov-capture": "",
   }, capturePatch);
   expect(() => checkWorkspace(manifest)).toThrow(
@@ -101,7 +102,7 @@ test("a registry dependency patched to a member uses the resolved package ID", (
 
 test("fails closed when Cargo omits a registry patch to a binary-only member", () => {
   const manifest = workspace({
-    "floorpov-recording": '[dependencies]\nfloorpov-capture = "1"',
+    "floorpov-recording": "[dependencies]\nfloorpov-capture = '1'",
     "floorpov-capture": "",
   }, capturePatch);
   makeCaptureBinaryOnly(manifest);
@@ -130,10 +131,10 @@ test("a resolved external alias cannot hide an omitted patch of the same name an
 for (const duplicate of ["edge", "dep_kinds entry"]) {
   test(`a duplicate external ${duplicate} cannot verify an omitted patch`, () => {
     const metadata = readMetadata(omittedPatchWithExternalAlias());
-    const recording = metadata.packages.find(
-      (pkg: { name: string }) => pkg.name === "floorpov-recording",
-    );
-    const node = metadata.resolve.nodes.find((node: { id: string }) => node.id === recording.id);
+    const recording = metadata.packages.find(pkg => pkg.name === "floorpov-recording");
+    assert(recording);
+    const node = metadata.resolve.nodes.find(node => node.id === recording.id);
+    assert(node);
     const [edge] = node.deps;
     if (duplicate === "edge") node.deps.push(structuredClone(edge));
     else edge.dep_kinds.push({ ...edge.dep_kinds[0] });
@@ -159,15 +160,15 @@ floorpov-capture = "1"`,
 
 test("a registry patch to a verified external package can share a member's name", () => {
   checkWorkspace(workspace({
-    "floorpov-recording": '[dependencies]\nalias = { package = "floorpov-capture", version = "2" }',
+    "floorpov-recording": "[dependencies]\nalias = { package = 'floorpov-capture', version = '2' }",
     "floorpov-capture": "",
     external: "",
-  }, '[patch.crates-io]\nfloorpov-capture = { path = "external" }'));
+  }, "[patch.crates-io]\nfloorpov-capture = { path = 'external' }"));
 });
 
 test("an external dependency with a member's name has a different package identity", () => {
   checkWorkspace(workspace({
-    "floorpov-recording": '[dependencies]\nfloorpov-capture = { path = "../external" }',
+    "floorpov-recording": "[dependencies]\nfloorpov-capture = { path = '../external' }",
     "floorpov-capture": "",
     external: "",
   }));
@@ -184,56 +185,51 @@ test("a broken manifest fails the check", () => {
   expect(() => checkWorkspace(manifest)).toThrow("cargo metadata failed");
 });
 
-function readMetadata(manifest: string) {
-  const result = Bun.spawnSync([
-    "cargo", "metadata", "--format-version", "1", "--all-features", "--locked",
-    "--manifest-path", manifest,
-  ]);
-  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
-  return JSON.parse(result.stdout.toString());
-}
-
 test("an unnamed registry declaration cannot hide an omitted binary-only patch", () => {
   const manifest = workspace({
-    FloorPoV: '[dependencies]\nfloorpov-capture = "1"',
+    FloorPoV: "[dependencies]\nfloorpov-capture = '1'",
     "floorpov-capture": "",
   }, capturePatch);
   makeCaptureBinaryOnly(manifest);
   const metadata = readMetadata(manifest);
-  const app = metadata.packages.find((pkg: { name: string }) => pkg.name === "FloorPoV");
+  const app = metadata.packages.find(pkg => pkg.name === "FloorPoV");
+  assert(app);
   const [dep] = app.dependencies;
-  delete dep.name;
+  Reflect.deleteProperty(dep, "name");
   expect(() => checkDependencies(metadata)).toThrow("Invalid dependency name");
   for (const name of ["", " ", 42]) {
-    dep.name = name;
+    Reflect.set(dep, "name", name);
     expect(() => checkDependencies(metadata)).toThrow("Invalid dependency name");
   }
 });
 
 test("malformed edge names, package IDs, kinds or targets cannot verify a registry patch", () => {
   const metadata = readMetadata(workspace({
-    FloorPoV: '[dependencies]\nfloorpov-capture = "2"',
+    FloorPoV: "[dependencies]\nfloorpov-capture = '2'",
     "floorpov-capture": "",
     external: "",
-  }, '[patch.crates-io]\nfloorpov-capture = { path = "external" }'));
-  const app = metadata.packages.find((pkg: { name: string }) => pkg.name === "FloorPoV");
-  const node = metadata.resolve.nodes.find((node: { id: string }) => node.id === app.id);
+  }, "[patch.crates-io]\nfloorpov-capture = { path = 'external' }"));
+  const app = metadata.packages.find(pkg => pkg.name === "FloorPoV");
+  assert(app);
+  const node = metadata.resolve.nodes.find(node => node.id === app.id);
+  assert(node);
   const [edge] = node.deps;
-  const provider = metadata.packages.find((pkg: { id: string }) => pkg.id === edge.pkg);
+  const provider = metadata.packages.find(pkg => pkg.id === edge.pkg);
+  assert(provider);
   const [dep] = app.dependencies;
   const [resolved] = edge.dep_kinds;
   const alias = edge.name;
-  delete edge.name;
+  Reflect.deleteProperty(edge, "name");
   expect(() => checkDependencies(metadata)).toThrow("Invalid resolved dependency name");
   edge.name = alias;
   for (const [field, invalid] of [["kind", "other"], ["target", undefined]] as const) {
-    dep[field] = invalid;
+    Reflect.set(dep, field, invalid);
     expect(() => checkDependencies(metadata)).toThrow(`Invalid dependency ${field}`);
-    resolved[field] = invalid;
+    Reflect.set(resolved, field, invalid);
     expect(() => checkDependencies(metadata)).toThrow(`Invalid dependency ${field}`);
     dep[field] = resolved[field] = null;
   }
-  delete provider.name;
+  Reflect.deleteProperty(provider, "name");
   expect(() => checkDependencies(metadata)).toThrow("Invalid package name");
   provider.name = dep.name;
   provider.id = edge.pkg = "";
@@ -245,6 +241,6 @@ test("incomplete and ambiguous Cargo metadata fail closed", () => {
   const [pkg] = metadata.packages;
   expect(() => checkDependencies({ ...metadata, packages: [] })).toThrow("Missing workspace package");
   expect(() => checkDependencies({ ...metadata, packages: [pkg, pkg] })).toThrow("Duplicate package ID");
-  delete pkg.dependencies;
+  Reflect.deleteProperty(pkg, "dependencies");
   expect(() => checkDependencies(metadata)).toThrow("Missing dependencies");
 });

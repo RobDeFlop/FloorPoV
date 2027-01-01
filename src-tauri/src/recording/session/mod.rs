@@ -107,8 +107,8 @@ enum Event<'a> {
 pub(super) type StartResult = Result<RecordingStartedPayload, String>;
 
 pub(super) struct SavedVideo {
-    pub publication: storage::PublishedRecording,
-    pub flags: EntryWarnings,
+    pub(super) publication: storage::PublishedRecording,
+    pub(super) flags: EntryWarnings,
     metadata_error: Option<String>,
 }
 
@@ -351,7 +351,7 @@ impl Session {
 }
 
 pub(super) struct Admission {
-    pub session_id: Option<String>,
+    session_id: Option<String>,
     stop: Stop,
     cleanup: Option<watch::Receiver<bool>>,
     completion: watch::Sender<Option<Result<(), RecordingSaveError>>>,

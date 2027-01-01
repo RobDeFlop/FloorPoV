@@ -1,5 +1,5 @@
 use super::*;
-use crate::fight_selection_key;
+use crate::{fight_selection_key, BATCH_SIZE};
 use serde_json::json;
 
 const START: &str = "7/17/2026 18:16:18.128  ENCOUNTER_START,42,Queen,16,20,1";
@@ -80,6 +80,28 @@ fn raw_starts_count_ends_and_eof_keep_batch_membership_and_byte_progress() {
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].title, "Queen");
     assert_eq!(groups[0].activities[0].status, "kill");
+    assert_eq!(groups[0].activities[1].status, "incomplete");
+    assert_eq!(keys["activity-0"], [fight_selection_key(&fight("first"))]);
+    assert_eq!(keys["activity-1"], [fight_selection_key(&fight("second"))]);
+}
+
+#[test]
+fn a_new_start_flushes_the_previous_pull_before_opening_the_next_one() {
+    let log = format!("{START}\n{START}");
+    let mut pulls = ["first", "second"].into_iter();
+    let scan = read_scan_batches(
+        log.as_bytes(),
+        &AtomicBool::new(false),
+        |lines| {
+            assert_eq!(lines, [START]);
+            Ok(vec![fight(pulls.next().unwrap())])
+        },
+        |_| panic!("neither a start nor EOF reports progress"),
+    )
+    .unwrap();
+    let (groups, keys) = scan.finish();
+    assert_eq!(groups[0].activities.len(), 2);
+    assert_eq!(groups[0].activities[0].status, "incomplete");
     assert_eq!(groups[0].activities[1].status, "incomplete");
     assert_eq!(keys["activity-0"], [fight_selection_key(&fight("first"))]);
     assert_eq!(keys["activity-1"], [fight_selection_key(&fight("second"))]);

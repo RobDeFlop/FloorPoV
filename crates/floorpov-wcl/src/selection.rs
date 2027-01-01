@@ -188,19 +188,7 @@ impl RawActivityTracker {
     }
 
     fn finish(mut self) -> Vec<RawActivity> {
-        if let Some(open_activity) = self.open_activity.take() {
-            self.activities.push(RawActivity {
-                id: open_activity.id,
-                kind: open_activity.kind,
-                title: open_activity.title,
-                status: "incomplete".to_string(),
-                difficulty: open_activity.difficulty,
-                key_level: open_activity.key_level,
-                pvp_format: open_activity.pvp_format,
-                started_at: open_activity.started_at,
-                ended_at: None,
-            });
-        }
+        self.close_open_activity("incomplete", None);
         self.activities
     }
 

@@ -349,13 +349,17 @@ impl RecordingState {
         self.changed();
     }
 
+    fn active_session_mut(&mut self) -> Option<&mut Active> {
+        self.controller.as_mut()?.active.as_mut()
+    }
+
     fn stop_at(&mut self, at: Instant) {
         if let Some(tx) = self.take_stop_at(at) {
             if let Err(error) = tx.try_send(()) {
                 tracing::debug!(%error, "Capture already ended at Stop");
             }
         }
-        if let Some(active) = self.controller.as_mut().and_then(|c| c.active.as_mut()) {
+        if let Some(active) = self.active_session_mut() {
             active.status = None;
         }
     }
@@ -397,14 +401,15 @@ impl RecordingState {
     }
 
     pub(super) fn player_status(&mut self, status: Option<String>) {
-        if let Some(active) = self.controller.as_mut().and_then(|c| c.active.as_mut()) {
-            active.status = status.filter(|_| !self.is_stopping);
+        let status = status.filter(|_| !self.is_stopping);
+        if let Some(active) = self.active_session_mut() {
+            active.status = status;
             self.changed();
         }
     }
 
     pub(super) fn capture_ended(&mut self) {
-        if let Some(active) = self.controller.as_mut().and_then(|c| c.active.as_mut()) {
+        if let Some(active) = self.active_session_mut() {
             active.status = None;
             let id = active.id;
             self.input(Input::CaptureEnded(id));
@@ -534,7 +539,7 @@ impl RecordingState {
                 if self.is_stopping {
                     return;
                 }
-                if let Some(active) = self.controller.as_mut().and_then(|c| c.active.as_mut()) {
+                if let Some(active) = self.active_session_mut() {
                     if active.origin == Origin::Manual
                         || (eligible_source && active.origin == Origin::Automatic(mode))
                     {

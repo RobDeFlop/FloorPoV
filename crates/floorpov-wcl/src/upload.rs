@@ -145,7 +145,7 @@ impl FileUpload<'_> {
         let mut processed_lines = 0u64;
         let mut report: Option<ReportSegments> = None;
         let check = || check_cancelled(self.cancel_flag);
-        read_batches(reader, self.cancel_flag, |lines, show_line_count| {
+        let process = |_: &mut (), lines: &[String], progress_bytes: Option<u64>| {
             check()?;
             batch_number += 1;
             parser.parse_lines(lines, self.region)?;
@@ -198,7 +198,7 @@ impl FileUpload<'_> {
                 );
             }
             processed_lines += lines.len() as u64;
-            if show_line_count {
+            if progress_bytes.is_some() {
                 let percent = if total_lines == 0 {
                     90
                 } else {
@@ -212,7 +212,8 @@ impl FileUpload<'_> {
                 );
             }
             Ok(())
-        })?;
+        };
+        read_batches(reader, self.cancel_flag, &mut (), |_, _| {}, process)?;
         let report = report.ok_or_else(|| {
             UploadError::Message("No fights found in combat log. Nothing was uploaded.".to_string())
         })?;
@@ -224,31 +225,37 @@ impl FileUpload<'_> {
     }
 }
 
-// Only a size limit or end marker triggers line-count progress, not a start marker or EOF.
-fn read_batches(
+// Observe starts only after flushing the previous batch. Only ends and size limits report progress.
+pub(super) fn read_batches<T>(
     mut reader: impl BufRead,
     cancel_flag: &AtomicBool,
-    mut process: impl FnMut(&[String], bool) -> Result<(), UploadError>,
+    state: &mut T,
+    mut observe: impl FnMut(&mut T, &str),
+    mut process: impl FnMut(&mut T, &[String], Option<u64>) -> Result<(), UploadError>,
 ) -> Result<(), UploadError> {
     let mut batch = Vec::with_capacity(BATCH_SIZE);
     let mut line = String::new();
+    let mut processed_bytes = 0u64;
     loop {
         check_cancelled(cancel_flag)?;
         line.clear();
-        if reader.read_line(&mut line)? == 0 {
+        let bytes_read = reader.read_line(&mut line)?;
+        if bytes_read == 0 {
             if !batch.is_empty() {
-                process(&batch, false)?;
+                process(state, &batch, None)?;
             }
             return Ok(());
         }
+        processed_bytes = processed_bytes.saturating_add(bytes_read as u64);
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if starts_activity_boundary(trimmed) && !batch.is_empty() {
-            process(&batch, false)?;
+            process(state, &batch, None)?;
             batch.clear();
         }
+        observe(state, trimmed);
         batch.push(trimmed.to_string());
         if ends_activity_boundary(trimmed) || batch.len() >= BATCH_SIZE {
-            process(&batch, true)?;
+            process(state, &batch, Some(processed_bytes))?;
             batch.clear();
         }
     }

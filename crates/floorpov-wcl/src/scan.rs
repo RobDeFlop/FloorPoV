@@ -9,8 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::{
-    check_cancelled, ends_activity_boundary, starts_activity_boundary, ActivityScan, ParserFight,
-    UploadError, WclActivityGroup, BATCH_SIZE,
+    check_cancelled, upload::read_batches, ActivityScan, ParserFight, UploadError, WclActivityGroup,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -243,45 +242,28 @@ fn next_scan_id() -> String {
 }
 
 fn read_scan_batches(
-    mut reader: impl BufRead,
+    reader: impl BufRead,
     cancel_flag: &AtomicBool,
     mut parse_batch: impl FnMut(&[String]) -> Result<Vec<ParserFight>, UploadError>,
     mut report_progress: impl FnMut(u64),
 ) -> Result<ActivityScan, UploadError> {
-    let mut flush = |batch: &mut Vec<String>, scan: &mut ActivityScan| -> Result<(), UploadError> {
-        if !batch.is_empty() {
+    let mut scan = ActivityScan::default();
+    read_batches(
+        reader,
+        cancel_flag,
+        &mut scan,
+        ActivityScan::observe_line,
+        |scan, batch, progress_bytes| {
             let fights = parse_batch(batch)?;
             check_cancelled(cancel_flag)?;
             scan.record_batch(fights);
-            batch.clear();
-        }
-        Ok(())
-    };
-    let mut line = String::new();
-    let mut batch = Vec::with_capacity(BATCH_SIZE);
-    let mut processed_bytes = 0u64;
-    let mut scan = ActivityScan::default();
-
-    loop {
-        check_cancelled(cancel_flag)?;
-        line.clear();
-        let bytes_read = reader.read_line(&mut line)?;
-        if bytes_read == 0 {
-            flush(&mut batch, &mut scan)?;
-            return Ok(scan);
-        }
-        processed_bytes = processed_bytes.saturating_add(bytes_read as u64);
-        let trimmed_line = line.trim_end_matches(['\r', '\n']);
-        if starts_activity_boundary(trimmed_line) {
-            flush(&mut batch, &mut scan)?;
-        }
-        scan.observe_line(trimmed_line);
-        batch.push(trimmed_line.to_string());
-        if ends_activity_boundary(trimmed_line) || batch.len() >= BATCH_SIZE {
-            flush(&mut batch, &mut scan)?;
-            report_progress(processed_bytes);
-        }
-    }
+            if let Some(bytes) = progress_bytes {
+                report_progress(bytes);
+            }
+            Ok(())
+        },
+    )?;
+    Ok(scan)
 }
 
 #[cfg(test)]

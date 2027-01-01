@@ -137,13 +137,17 @@ export function checkDependencies(metadata: CargoMetadata): void {
   }
 }
 
-export function checkWorkspace(manifest: string): void {
+export function readMetadata(manifest: string): CargoMetadata {
   const result = Bun.spawnSync([
     "cargo", "metadata", "--format-version", "1", "--all-features", "--locked",
     "--manifest-path", manifest,
   ]);
   assert(result.exitCode === 0, `cargo metadata failed: ${result.stderr.toString().trim()}`);
-  checkDependencies(JSON.parse(result.stdout.toString()));
+  return JSON.parse(result.stdout.toString());
+}
+
+export function checkWorkspace(manifest: string): void {
+  checkDependencies(readMetadata(manifest));
 }
 
 if (import.meta.main) {

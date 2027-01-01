@@ -10,17 +10,17 @@ use tauri_plugin_store::StoreExt;
 
 #[derive(Clone)]
 pub(super) struct Capture {
-    pub settings: RecordingSettings,
-    pub folder: String,
-    pub max_bytes: u64,
+    pub(super) settings: RecordingSettings,
+    pub(super) folder: String,
+    pub(super) max_bytes: u64,
 }
 
 #[derive(Clone)]
 pub(super) struct Applied {
-    pub revision: u64,
-    pub policy: Settings,
-    pub wow_folder: String,
-    pub capture: Capture,
+    pub(super) revision: u64,
+    pub(super) policy: Settings,
+    pub(super) wow_folder: String,
+    pub(super) capture: Capture,
 }
 
 #[derive(Deserialize)]
@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_preserves_explicit_choices_after_the_one_time_update_migration() {
+    fn explicit_choices_survive_after_the_one_time_update_migration() {
         let folder = "C:/Videos/FloorPoV";
         let previous = json!({"outputFolder":"C:/Videos/Floorpov", "enableAutoUpdate":false, "captureSource":"window"});
         let migrated = bootstrap(previous, false, folder.into());
