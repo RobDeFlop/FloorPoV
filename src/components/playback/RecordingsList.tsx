@@ -1,32 +1,43 @@
-import { invoke } from '@tauri-apps/api/core';
-import { Clock3, Columns2, Film, HardDrive, RefreshCw, Trash2, XCircle } from 'lucide-react';
-import { motion } from 'motion/react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useRecording } from '../../contexts/RecordingContext';
+import { invoke } from "@tauri-apps/api/core";
+import { Clock3, Columns2, Film, HardDrive, RefreshCw, Trash2, XCircle } from "lucide-react";
+import { motion } from "motion/react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useRecording } from "../../contexts/RecordingContext";
 import { useSaveNotices } from "../../contexts/SaveNoticeContext";
-import { useSettings } from '../../contexts/SettingsContext';
-import { useVideo } from '../../contexts/VideoContext';
-import { useRecordingsList } from '../../hooks/useRecordingsList';
+import { useSettings } from "../../contexts/SettingsContext";
+import { useVideo } from "../../contexts/VideoContext";
+import { useRecordingsList } from "../../hooks/useRecordingsList";
 import { useActionFocus } from "../../hooks/useActionFocus";
 import { KeyCode } from "../../types/key-code";
 import { useScrollTabIndex } from "../../hooks/useScrollTabIndex";
-import { useClearStalePlayback } from '../../hooks/useClearStalePlayback';
-import { getListItemMotion, panelVariants, pressFeedback, smoothTransition } from '../../lib/motion';
-import { RecordingInfo } from '../../types/recording';
-import { type GameMode } from '../../types/ui';
-import { formatBytes, formatDate, formatEncounterCategory } from '../../utils/format';
+import { useClearStalePlayback } from "../../hooks/useClearStalePlayback";
+import { getListItemMotion, panelVariants, pressFeedback, smoothTransition } from "../../lib/motion";
+import { RecordingInfo } from "../../types/recording";
+import { type GameMode } from "../../types/ui";
+import { formatBytes, formatDate, formatEncounterCategory } from "../../utils/format";
 import {
   getRecordingDisplayTitle,
   inferRecordingMode,
   isRecordingInGameMode,
-} from '../../utils/recording-title';
-import { canEnterCompareMode, isComparedRecordingPath } from '../../utils/compare-playback';
-import { toPlaybackSource } from '../../utils/recording-playback';
-import { filterRecordingsBySearchQuery } from '../../utils/recording-search';
-import { DeleteConfirmDialog } from '../ui/DeleteConfirmDialog';
-import { FormField } from '../ui/FormField';
-import { Input } from '../ui/Input';
-import { useRecordingSelection } from './useRecordingSelection';
+} from "../../utils/recording-title";
+import { canEnterCompareMode, isComparedRecordingPath } from "../../utils/compare-playback";
+import { toPlaybackSource } from "../../utils/recording-playback";
+import { filterRecordingsBySearchQuery } from "../../utils/recording-search";
+import { DeleteConfirmDialog } from "../ui/DeleteConfirmDialog";
+import { FormField } from "../ui/FormField";
+import { Input } from "../ui/Input";
+import { useRecordingSelection } from "./useRecordingSelection";
+
+const NEUTRAL_BUTTON =
+  "inline-flex items-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs " +
+  "text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 " +
+  "focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50";
+const REFRESH_BUTTON = `${NEUTRAL_BUTTON} min-w-20 justify-center focus-visible:outline-none!`;
+const SELECTION_BUTTON = `${NEUTRAL_BUTTON} h-6 focus-visible:outline-none`;
+const SELECTION_CHECKBOX =
+  "h-3.5 w-3.5 rounded-sm border-white/30 bg-black/30 accent-emerald-300 focus-visible:outline-none " +
+  "focus-visible:ring-2 focus-visible:ring-emerald-300/60 disabled:cursor-not-allowed disabled:opacity-50";
+const ERROR_STATUS = "mb-2 text-xs text-red-300";
 
 function preventRepeatedRefresh(event: React.KeyboardEvent<HTMLButtonElement>) {
   if (event.repeat && (event.key === KeyCode.Enter || event.key === KeyCode.Space)) {
@@ -71,7 +82,7 @@ export function RecordingsList({
   const { isRecording, loadPlaybackMetadata } = useRecording();
   const warningRevision = useSaveNotices()?.snapshot?.revision;
   const { recordings, isLoading, error: listError, loadRecordings, removeDeleted } =
-    useRecordingsList(warningRevision);
+    useRecordingsList({ revision: warningRevision });
   useClearStalePlayback(recordings, !isLoading && !listError);
   const [searchQuery, setSearchQuery] = useState("");
   const [loadingRecordingPath, setLoadingRecordingPath] = useState<string | null>(null);
@@ -83,6 +94,7 @@ export function RecordingsList({
   const rowsRef = useRef<HTMLUListElement>(null);
   const tabIndex = useScrollTabIndex(recordingsContainerRef, rowsRef);
   const hasAutoSelectedLatestRef = useRef(false);
+  const refreshIconClass = `w-3.5 h-3.5 shrink-0 ${isLoading ? "animate-spin" : ""}`;
   const headerRefresh = useActionFocus(isLoading);
   const toolbarRefresh = useActionFocus(isLoading, headerRefresh.ref);
   const refresh = () => {
@@ -125,8 +137,8 @@ export function RecordingsList({
       await loadPlaybackMetadata(recording.file_path);
       onRecordingActivate?.(recording);
     } catch (loadError) {
-      console.error('Failed to load recording:', loadError);
-      setOperationError('Could not load the selected recording.');
+      console.error("Failed to load recording:", loadError);
+      setOperationError("Could not load the selected recording.");
     } finally {
       setLoadingRecordingPath(null);
     }
@@ -244,8 +256,8 @@ export function RecordingsList({
         },
       );
     } catch (compareError) {
-      console.error('Failed to start compare mode:', compareError);
-      setOperationError('Could not load the selected recordings for compare.');
+      console.error("Failed to start compare mode:", compareError);
+      setOperationError("Could not load the selected recordings for compare.");
     } finally {
       setLoadingRecordingPath(null);
     }
@@ -284,7 +296,7 @@ export function RecordingsList({
 
     try {
       const deletionResults = await Promise.allSettled(
-        recordingsToDelete.map((recording) => invoke('delete_recording', { filePath: recording.file_path })),
+        recordingsToDelete.map((recording) => invoke("delete_recording", { filePath: recording.file_path })),
       );
 
       const deletedPaths = new Set<string>();
@@ -296,13 +308,13 @@ export function RecordingsList({
           return;
         }
 
-        if (result.status === 'fulfilled') {
+        if (result.status === "fulfilled") {
           deletedPaths.add(recordingPath);
           return;
         }
 
         failedDeletePaths.push(recordingPath);
-        console.error('Failed to delete recording:', result.reason);
+        console.error("Failed to delete recording:", result.reason);
       });
 
       if (deletedPaths.size > 0) {
@@ -315,15 +327,15 @@ export function RecordingsList({
         const deletedCount = deletedPaths.size;
         setOperationError(
           failedDeletePaths.length === recordingsToDelete.length
-            ? 'Could not delete the selected recordings.'
-            : `Deleted ${deletedCount} recording${deletedCount === 1 ? '' : 's'}, but ${failedDeletePaths.length} failed to delete.`,
+            ? "Could not delete the selected recordings."
+            : `Deleted ${deletedCount} recording${deletedCount === 1 ? "" : "s"}, but ${failedDeletePaths.length} failed to delete.`,
         );
       }
 
       setPendingDeleteRecordings([]);
     } catch (err) {
-      console.error('Failed to delete recordings:', err);
-      setOperationError('Could not delete the selected recordings.');
+      console.error("Failed to delete recordings:", err);
+      setOperationError("Could not delete the selected recordings.");
     } finally {
       setDeletingRecordingPaths([]);
     }
@@ -351,7 +363,7 @@ export function RecordingsList({
         <div>
           <h2 className="flex items-center gap-2 text-sm font-medium text-neutral-100">
             <Film className="h-4 w-4 text-neutral-300" />
-            {title ?? 'Recordings'}
+            {title ?? "Recordings"}
           </h2>
           {description && (
             <p className="mt-1 text-xs text-neutral-400">{description}</p>
@@ -363,10 +375,10 @@ export function RecordingsList({
           onClick={refresh}
           onKeyDown={preventRepeatedRefresh}
           disabled={isLoading || !settings.outputFolder}
-          className="inline-flex h-7 min-w-20 items-center justify-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none! focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
+          className={`h-7 ${REFRESH_BUTTON}`}
           {...pressFeedback}
         >
-          <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isLoading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={refreshIconClass} />
           Refresh
         </motion.button>
       </div>
@@ -384,8 +396,8 @@ export function RecordingsList({
         </FormField>
       )}
 
-      {listError && <p className="mb-2 text-xs text-red-300" role="status">{listError}</p>}
-      {operationError && <p className="mb-2 text-xs text-red-300" role="status">{operationError}</p>}
+      {listError && <p className={ERROR_STATUS} role="status">{listError}</p>}
+      {operationError && <p className={ERROR_STATUS} role="status">{operationError}</p>}
 
       {showManagementActions && filteredRecordings.length > 0 && (
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-1.5">
@@ -401,12 +413,12 @@ export function RecordingsList({
                 }}
                 onChange={visibleSelectedCount === filteredRecordings.length ? clearSelection : selectAll}
                 disabled={isActionLocked || filteredRecordings.length === 0}
-                className="h-3.5 w-3.5 rounded-sm border-white/30 bg-black/30 accent-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60 disabled:cursor-not-allowed disabled:opacity-50"
+                className={SELECTION_CHECKBOX}
                 aria-label={selectedRecordingCount === filteredRecordings.length ? "Deselect all recordings" : "Select all recordings"}
               />
             </label>
             <span className="text-xs text-neutral-400">
-              {selectedRecordingCount > 0 ? `${selectedRecordingCount} selected` : ''}
+              {selectedRecordingCount > 0 ? `${selectedRecordingCount} selected` : ""}
             </span>
           </div>
 
@@ -417,7 +429,7 @@ export function RecordingsList({
                   type="button"
                   onClick={clearSelection}
                   disabled={isActionLocked}
-                  className="inline-flex h-6 items-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
+                  className={SELECTION_BUTTON}
                 >
                   <XCircle className="h-3.5 w-3.5 shrink-0" />
                   Clear
@@ -433,7 +445,7 @@ export function RecordingsList({
                       ? "Compare the two selected recordings"
                       : "Select exactly two recordings to compare"
                   }
-                  className="inline-flex h-6 items-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
+                  className={SELECTION_BUTTON}
                 >
                   <Columns2 className="h-3.5 w-3.5 shrink-0" />
                   Compare
@@ -455,10 +467,10 @@ export function RecordingsList({
               onClick={refresh}
               onKeyDown={preventRepeatedRefresh}
               disabled={isLoading || !settings.outputFolder}
-              className="inline-flex h-6 min-w-20 items-center justify-center gap-1 rounded-sm border border-white/20 bg-black/20 px-2 text-xs text-neutral-200 transition-colors hover:bg-white/10 hover:text-neutral-100 focus-visible:outline-none! focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed disabled:opacity-50"
+              className={`h-6 ${REFRESH_BUTTON}`}
               {...pressFeedback}
             >
-              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={refreshIconClass} />
               Refresh
             </motion.button>
           </div>
@@ -507,10 +519,10 @@ export function RecordingsList({
                   key={`${recording.filename}-${recording.created_at}`}
                   className={`grid w-full ${showManagementActions ? "grid-cols-[auto_minmax(0,1fr)_auto]" : "grid-cols-1"} items-center gap-1 rounded-sm border text-left transition-colors hover:bg-white/5 ${
                     isLoadedRecording || isActiveRecording || isComparedRecording
-                      ? 'border-emerald-300/45 bg-emerald-500/16 hover:border-emerald-300/55'
+                      ? "border-emerald-300/45 bg-emerald-500/16 hover:border-emerald-300/55"
                       : isSelectedRecording
-                          ? 'border-emerald-300/35 bg-emerald-500/10 hover:border-emerald-300/45'
-                      : 'border-white/10 bg-black/20 hover:border-white/25'
+                          ? "border-emerald-300/35 bg-emerald-500/10 hover:border-emerald-300/45"
+                      : "border-white/10 bg-black/20 hover:border-white/25"
                   }`}
                   {...getListItemMotion(index)}
                 >
@@ -523,7 +535,7 @@ export function RecordingsList({
                         onMouseDown={(event) => handleSelectionControlMouseDown(event, recording.file_path)}
                         onClick={handleSelectionControlClick}
                         disabled={isActionLocked}
-                        className="h-3.5 w-3.5 rounded-sm border-white/30 bg-black/30 accent-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60 disabled:cursor-not-allowed disabled:opacity-50"
+                        className={SELECTION_CHECKBOX}
                         aria-label={`Select recording ${displayTitle}`}
                       />
                     </label>
@@ -548,7 +560,7 @@ export function RecordingsList({
                     aria-describedby={warningId}
                     aria-current={
                       isLoadedRecording || isActiveRecording || isComparedRecording
-                        ? 'true'
+                        ? "true"
                         : undefined
                     }
                     className="group min-w-0 w-full rounded-sm px-2.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:cursor-not-allowed"
@@ -592,7 +604,7 @@ export function RecordingsList({
                       title="Delete recording"
                       aria-label={`Delete recording ${recording.filename}`}
                     >
-                      <Trash2 className={`h-3.5 w-3.5 ${deletingRecordingPathSet.has(recording.file_path) ? 'animate-pulse' : ''}`} />
+                      <Trash2 className={`h-3.5 w-3.5 ${deletingRecordingPathSet.has(recording.file_path) ? "animate-pulse" : ""}`} />
                     </button>
                   )}
                 </motion.li>
@@ -607,7 +619,7 @@ export function RecordingsList({
           titleId="delete-recording-title"
           descriptionId="delete-recording-description"
           fallbackFocusRef={recordingsContainerRef}
-          title={isBulkDelete ? 'Delete recordings?' : 'Delete recording?'}
+          title={isBulkDelete ? "Delete recordings?" : "Delete recording?"}
           description={
             isBulkDelete ? (
               <>
@@ -624,7 +636,7 @@ export function RecordingsList({
             )
           }
           isDeleting={isDeletingRecordings}
-          confirmLabel={isBulkDelete ? 'Delete selected' : 'Delete'}
+          confirmLabel={isBulkDelete ? "Delete selected" : "Delete"}
           onConfirm={confirmDeleteRecording}
           onCancel={cancelDeleteRecording}
         />

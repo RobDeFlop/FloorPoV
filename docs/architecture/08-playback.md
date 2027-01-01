@@ -6,6 +6,10 @@ not its subdirectories, for lowercase `.mp4` entries. It returns rows in ascendi
 creation order. A bad sidecar logs a warning but does not hide the video. A visible
 recording is not necessarily [eligible for cleanup](09-storage.md).
 
+Home and [game mode pages](../../src/components/gamemodes/GameModePage.tsx) refresh on
+`recording-stopped` and `combat-log-imported`. Only Home subscribes to `save-warnings-changed`
+and reconciles [save warning revisions](09-storage.md#save-warnings).
+
 The library waits up to 15 seconds for event subscriptions before scanning. A failed or
 expired subscription does not count as a read failure. Refresh retries missing subscriptions
 without waiting for them. The hook releases late listeners and ignores replies from obsolete

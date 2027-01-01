@@ -118,7 +118,8 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     }
     void subscribe<RecordingSnapshot>("recording-snapshot", ({ payload }) => {
       applySnapshot(payload);
-    }).then(reconcile);
+    });
+    void reconcile();
     void subscribe<CombatEvent>("combat-event", ({ payload }) => {
       if (hasAcceptedMedia(latest.current)) addEvent(convertCombatEvent(payload));
     });

@@ -38,8 +38,9 @@ See [player notice priority](08-playback.md) and the [player tests](../../src/co
 
 The controller publishes `recording-snapshot` with process-local recording and settings revisions, session ID,
 phase, origin, mode, media dimensions, path and elapsed time, pending mode, grace remaining,
-watcher status, startup error and live warning. The webview subscribes before reading
-`get_recording_snapshot`, ignores old revisions and reconciles missed updates once a second.
+watcher status, startup error and live warning. The webview starts subscribing before calling
+`get_recording_snapshot` but does not wait for registration. It ignores old revisions and
+reconciles missed updates once a second even if registration never finishes.
 It never infers a save from a timeout. [Session-tagged and legacy events](../../src-tauri/src/recording/session/events.rs)
 remain for compatibility. Neither copy drives the controller. The library still refreshes on
 `recording-stopped`. [Save notices](09-storage.md#save-warnings) use a separate persistent revision

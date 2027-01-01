@@ -24,7 +24,13 @@ interface FolderReads {
   warningsChanged: (revision: number) => void;
 }
 
-export function useRecordingsList(warningRevision?: number): UseRecordingsListResult {
+interface SaveWarnings {
+  revision: number | undefined;
+}
+
+export function useRecordingsList(saveWarnings?: SaveWarnings): UseRecordingsListResult {
+  const watchWarnings = saveWarnings !== undefined;
+  const warningRevision = saveWarnings?.revision;
   const { settings: { outputFolder } } = useSettings();
   const [folder, setFolder] = useState(outputFolder);
   const [recordings, setRecordings] = useState<RecordingInfo[]>([]);
@@ -120,13 +126,16 @@ export function useRecordingsList(warningRevision?: number): UseRecordingsListRe
     }
 
     function connect() {
-      return Promise.all([
+      const pending = [
         subscribe("recording-stopped", scan),
         subscribe("combat-log-imported", scan),
-        subscribe<number | null>("save-warnings-changed", (revision) => {
+      ];
+      if (watchWarnings) {
+        pending.push(subscribe<number | null>("save-warnings-changed", (revision) => {
           if (revision !== null) warningsChanged(revision);
-        }),
-      ]);
+        }));
+      }
+      return Promise.all(pending);
     }
 
     reads.current = {
@@ -153,7 +162,7 @@ export function useRecordingsList(warningRevision?: number): UseRecordingsListRe
       reads.current = null;
       for (const cancel of subscriptions.values()) cancel();
     };
-  }, [outputFolder]);
+  }, [outputFolder, watchWarnings]);
 
   // A reconnect can uncover a change whose native event never reached this view.
   useEffect(() => {

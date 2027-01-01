@@ -15,8 +15,8 @@ let restoreGlobals: () => void;
 let list: UseRecordingsListResult;
 let setFolder: (folder: string) => Promise<unknown>;
 
-function Library() {
-  list = useRecordingsList();
+function Library({ home, revision }: { home: boolean; revision?: number }) {
+  list = useRecordingsList(home ? { revision } : undefined);
   const { updateSettings } = useSettings();
   setFolder = (outputFolder) => updateSettings({ ...DEFAULT_SETTINGS, outputFolder, markerHotkey: "none" });
   return null;
@@ -49,9 +49,16 @@ afterEach(async () => {
   }
 });
 
+async function renderLibrary(home: boolean, revision?: number) {
+  await act(async () => root.render(createElement(SettingsProvider, null,
+    createElement(Library, { home, revision }),
+  )));
+}
+
 async function mountLibrary(
   load: (folderPath: string) => Promise<RecordingInfo[]>,
   eventIPC?: (command: string, args: { event: string; eventId: number }) => unknown,
+  home = true,
 ) {
   mockIPC((command, args) => {
     switch (command) {
@@ -67,12 +74,38 @@ async function mountLibrary(
       default: throw new Error(`Unexpected command: ${command}`);
     }
   }, { shouldMockEvents: !eventIPC });
-  await act(async () => root.render(createElement(SettingsProvider, null, createElement(Library))));
+  await renderLibrary(home);
 }
 
 function recording(file_path: string): RecordingInfo {
   return { file_path, filename: file_path, created_at: 1, size_bytes: 10 };
 }
+
+test("Home watches warnings before the first snapshot and reconciles missed revisions", async () => {
+  let scans = 0;
+  await mountLibrary(async () => [recording(`${++scans}.mp4`)]);
+  expect(scans).toBe(1);
+  await act(async () => emit("save-warnings-changed", 5));
+  expect(scans).toBe(2);
+  await renderLibrary(true, 5);
+  expect(scans).toBe(2);
+  await renderLibrary(true, 6);
+  expect(scans).toBe(3);
+});
+
+test("game mode ignores warnings but refreshes on stop, import and manual reads", async () => {
+  let scans = 0;
+  await mountLibrary(async () => [recording(`${++scans}.mp4`)], undefined, false);
+  expect(scans).toBe(1);
+  await act(async () => emit("save-warnings-changed", 5));
+  expect(scans).toBe(1);
+  await act(async () => emit("recording-stopped"));
+  expect(scans).toBe(2);
+  await act(async () => emit("combat-log-imported"));
+  expect(scans).toBe(3);
+  await act(async () => list.loadRecordings());
+  expect(scans).toBe(4);
+});
 
 test("a recording-stopped refresh wins over the older list response", async () => {
   const old = Promise.withResolvers<RecordingInfo[]>();

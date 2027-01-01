@@ -68,13 +68,15 @@ interface SessionCommands {
   missStart?: boolean;
   stop?: () => Promise<string> | string;
   read?: () => unknown;
+  snapshotListener?: Promise<number>;
+  unlistenSnapshot?: (id: number) => void;
   readMetadata?: (path: string) => unknown;
   feed?: ReturnType<typeof recordingFeed>;
 }
 
 async function mountSession({
   settings, start, stop, read, readMetadata, missStart, feed = recordingFeed(), onSidebarRender,
-  listWindows, gestures,
+  listWindows, gestures, snapshotListener, unlistenSnapshot,
 }: SessionCommands = {}) {
   const sessionIds: string[] = [];
   const stopIds: string[] = [];
@@ -90,6 +92,13 @@ async function mountSession({
         : settingsBootstrap(command, args, { enableDirectGpuCapture: true, ...settings });
       case "commit_recording_settings": return 1;
       case "gpu_capture_cleanup_pending": return false;
+      case "plugin:event|listen":
+        return (args as { event: string }).event === "recording-snapshot" ? snapshotListener : 1;
+      case "plugin:event|unlisten": {
+        const { event, eventId } = args as { event: string; eventId: number };
+        if (event === "recording-snapshot") unlistenSnapshot?.(eventId);
+        return;
+      }
       case "get_recording_snapshot": return read ? read() : feed.read();
       case "get_recording_metadata": return readMetadata?.((args as { filePath: string }).filePath);
       case "update_manual_marker_name": markerEdits.push(args); return;
@@ -113,7 +122,7 @@ async function mountSession({
         return;
       default: return settingsBootstrap(command, args);
     }
-  }, { shouldMockEvents: true });
+  }, { shouldMockEvents: !snapshotListener });
   await act(async () => fixture.root.render(createElement(VideoProvider, null,
     createElement(SettingsProvider, null, createElement(MarkerProvider, null,
       createElement(LoadedSession, { onSidebarRender, gestures, readMetadata }),
@@ -327,6 +336,37 @@ test("saving without accepted media keeps marker edits on the selected playback 
   expect(reads).toEqual([selected, selected]);
   expect(sessionIds).toEqual([]);
   expect(stopIds).toEqual([]);
+});
+
+test("a never-settling snapshot listener cannot block initial or periodic reads", async () => {
+  const clock = completionClock();
+  const idle = recordingFeed().read();
+  let reads = 0;
+  const { sessionIds, stopIds, unexpected } = await mountSession({
+    snapshotListener: new Promise(() => {}),
+    read: () => ++reads === 1
+      ? { ...idle, revision: 1, sessionId: "native", phase: "starting" }
+      : { ...idle, revision: 2 },
+  });
+  expect(recording.isStarting).toBe(true);
+  await clock.tick();
+  expect(recording.isStarting).toBe(false);
+  expect(reads).toBe(2);
+  expect(sessionIds).toEqual([]);
+  expect(stopIds).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test("a snapshot listener registered after unmount is released", async () => {
+  const listener = Promise.withResolvers<number>();
+  const released: number[] = [];
+  await mountSession({
+    snapshotListener: listener.promise,
+    unlistenSnapshot: (id) => released.push(id),
+  });
+  await act(async () => fixture.root.render(null));
+  await act(async () => listener.resolve(42));
+  expect(released).toEqual([42]);
 });
 
 test("initial snapshot alone reattaches to a native pending start and scopes cancellation", async () => {
