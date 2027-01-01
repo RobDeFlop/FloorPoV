@@ -1,0 +1,226 @@
+{
+  "crates/floorpov-capture/src/diagnostics/fixture.rs": {
+    "extraRows": 10,
+    "wideRows": 1
+  },
+  "crates/floorpov-capture/src/ffmpeg.rs": {
+    "extraRows": 0,
+    "wideRows": 2
+  },
+  "crates/floorpov-capture/src/probe.rs": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "crates/floorpov-capture/src/recorder.rs": {
+    "extraRows": 7,
+    "wideRows": 1
+  },
+  "crates/floorpov-capture/src/recorder/clocked.rs": {
+    "extraRows": 211,
+    "wideRows": 1
+  },
+  "crates/floorpov-capture/src/segment_runner.rs": {
+    "extraRows": 243,
+    "wideRows": 1
+  },
+  "crates/floorpov-recording/tests/decisions.rs": {
+    "extraRows": 38,
+    "wideRows": 0
+  },
+  "crates/floorpov-storage/src/metadata.rs": {
+    "extraRows": 2,
+    "wideRows": 0
+  },
+  "scripts/fetch-ffmpeg.ps1": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "scripts/fetch-node-runtime.ps1": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src-tauri/src/combat_log/import.rs": {
+    "extraRows": 277,
+    "wideRows": 0
+  },
+  "src-tauri/src/combat_log/metadata.rs": {
+    "extraRows": 64,
+    "wideRows": 0
+  },
+  "src-tauri/src/combat_log/tests.rs": {
+    "extraRows": 857,
+    "wideRows": 0
+  },
+  "src-tauri/src/combat_log/watch.rs": {
+    "extraRows": 263,
+    "wideRows": 0
+  },
+  "src-tauri/src/recording/controller.rs": {
+    "extraRows": 106,
+    "wideRows": 0
+  },
+  "src-tauri/src/recording/controller/tests.rs": {
+    "extraRows": 647,
+    "wideRows": 0
+  },
+  "src-tauri/src/recording/segments.rs": {
+    "extraRows": 623,
+    "wideRows": 0
+  },
+  "src-tauri/src/recording/session/diagnostics/tests.rs": {
+    "extraRows": 353,
+    "wideRows": 0
+  },
+  "src-tauri/src/recording/session/mod.rs": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src-tauri/src/recording/session/windows/tests.rs": {
+    "extraRows": 44,
+    "wideRows": 0
+  },
+  "src-tauri/src/recording/session/windows/tests/qualification.rs": {
+    "extraRows": 565,
+    "wideRows": 0
+  },
+  "src-tauri/src/recording/session/windows/tests/qualification/clocked_window.rs": {
+    "extraRows": 463,
+    "wideRows": 0
+  },
+  "src-tauri/src/recording/session/windows/tests/qualification/controlled_stop.rs": {
+    "extraRows": 1,
+    "wideRows": 0
+  },
+  "src-tauri/src/wcl_upload/core.rs": {
+    "extraRows": 703,
+    "wideRows": 0
+  },
+  "src-tauri/tests/fixtures/recorder.rs": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/app/HomePage.tsx": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/app/Layout.tsx": {
+    "extraRows": 0,
+    "wideRows": 8
+  },
+  "src/components/app/PageHeader.tsx": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/app/QuitUnsavedNoticesDialog.tsx": {
+    "extraRows": 0,
+    "wideRows": 3
+  },
+  "src/components/app/Sidebar.tsx": {
+    "extraRows": 0,
+    "wideRows": 5
+  },
+  "src/components/app/TitleBar.tsx": {
+    "extraRows": 0,
+    "wideRows": 3
+  },
+  "src/components/app/sidebar/SaveNotice.test.ts": {
+    "extraRows": 283,
+    "wideRows": 0
+  },
+  "src/components/app/sidebar/SaveNotice.tsx": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/debug/CombatLogDebug.tsx": {
+    "extraRows": 32,
+    "wideRows": 6
+  },
+  "src/components/events/GameEvents.tsx": {
+    "extraRows": 0,
+    "wideRows": 2
+  },
+  "src/components/events/NoteEditorDialog.tsx": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/events/PlaybackEventList.tsx": {
+    "extraRows": 0,
+    "wideRows": 7
+  },
+  "src/components/gamemodes/GameModePage.tsx": {
+    "extraRows": 18,
+    "wideRows": 10
+  },
+  "src/components/gamemodes/GameModeRecordingsBrowser.tsx": {
+    "extraRows": 0,
+    "wideRows": 7
+  },
+  "src/components/playback/CompareVideoPlayer.tsx": {
+    "extraRows": 0,
+    "wideRows": 6
+  },
+  "src/components/playback/ControlIconButton.tsx": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/playback/ExportAnalysisReportButton.tsx": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/playback/ImportCombatLogControl.tsx": {
+    "extraRows": 0,
+    "wideRows": 3
+  },
+  "src/components/playback/RecordingsList.tsx": {
+    "extraRows": 44,
+    "wideRows": 4
+  },
+  "src/components/playback/VideoPlayer.tsx": {
+    "extraRows": 694,
+    "wideRows": 15
+  },
+  "src/components/settings/ReadOnlyPathField.tsx": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/settings/Settings.test.ts": {
+    "extraRows": 305,
+    "wideRows": 1
+  },
+  "src/components/settings/Settings.tsx": {
+    "extraRows": 672,
+    "wideRows": 6
+  },
+  "src/components/settings/SettingsSelect.tsx": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/ui/AnimatedTooltip.tsx": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/ui/Button.tsx": {
+    "extraRows": 0,
+    "wideRows": 3
+  },
+  "src/components/ui/DeleteConfirmDialog.tsx": {
+    "extraRows": 0,
+    "wideRows": 2
+  },
+  "src/components/ui/Input.tsx": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/ui/TabControls.tsx": {
+    "extraRows": 0,
+    "wideRows": 1
+  },
+  "src/components/warcraftlogs/WarcraftLogsUploadPage.tsx": {
+    "extraRows": 625,
+    "wideRows": 2
+  },
+  "src/contexts/RecordingContext.test.ts": {
+    "extraRows": 75,
+    "wideRows": 0
+  }
+}

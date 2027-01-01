@@ -13,7 +13,37 @@ commit conventions and merging.
 
 [The local gate](../../scripts/gate.ps1) runs the frontend and Rust checks after dependency
 installation. Use `bun run check -Full` for both, including the frontend build. The gate
-does not run commitlint or opt-in hardware tests.
+also runs Cargo check in Rust modes. It does not run commitlint or opt-in hardware tests.
+
+For quick feedback use `bun run check -Changed` (optionally with `-Since <commit>`).
+Changes confined to `src/` and `tests/` select frontend checks. Changes confined
+to `src-tauri/` and `crates/` select Rust checks. Other combinations run the full gate.
+For Rust changes the gate checks the packages that own the changed paths. If a
+path has no known owner, it checks the workspace. Select a package explicitly with
+`bun run check -Backend -Package FloorPoV`. This does not test downstream consumers.
+
+Use `-Backend -Test <name>` (optionally with `-Package`) or
+`-Frontend -FrontendTest <file>` for focused tests. Source budgets and available
+workspace dependency checks still run. A filter that runs no tests fails.
+Run `bun run check -Full` before review to include consumers and the build.
+
+[Source budgets](../../scripts/source-budget.ts) apply to the CLI and CI. New files
+have a 600-line budget. Lines exceeding 150 characters count separately, excluding
+Rust documentation table rows. Existing [allowances](../../scripts/source-budget.json)
+record excess lines and wide lines per path. Use `bun scripts/source-budget.ts --tighten`
+after reducing existing exceptions. Do not increase allowances to pass a check.
+CI compares the allowances with the base commit once the baseline exists. It rejects
+new entries and increases to either count. Use `--file <path>` for one source file.
+Missing or uncovered paths fail. For editor integrations, `--edited <path>` skips
+uncovered paths. [Tests](../../scripts/source-budget.test.ts) cover the limits,
+baseline changes, single-file checks and merge markers.
+
+The optional [editor hook](../../.pi/extensions/quality.ts) calls the same checker
+after edits. The [review tool](../../.pi/tools/review-tools.ts) runs the gate on
+a [copy](../../.pi/tools/review-snapshot.ts) of the working files. The copy protects
+the checkout from build output, not from untrusted code. The CLI and CI run without
+the editor. [Hook tests](../../scripts/quality-hook.test.ts) and
+[copy tests](../../scripts/review-snapshot.test.ts) run under Bun.
 
 Every gate mode, CI and release packaging run the [workspace check](../../scripts/check-workspace.ts).
 It reads locked Cargo metadata with all features and no platform filter. Even `-Frontend`

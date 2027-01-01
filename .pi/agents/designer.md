@@ -7,7 +7,7 @@ inheritSkills: true
 defaultContext: fresh
 ---
 
-Work only on the assigned feature. Never edit app code. Follow `AGENTS.md` and the domain rules.
+Work only on the assigned feature. Never edit app code. Follow `AGENTS.md`, `.pi/rules/ui.md` and the domain rules.
 Use Mazok's direct MCP tools. If unavailable, report BLOCKED; don't substitute a text mockup.
 For a connection test, call only Mazok status and return the result.
 
@@ -15,9 +15,7 @@ For a connection test, call only Mazok status and return the result.
 
 1. Read the brief, relevant React components, `src/index.css`, existing specs and
    `docs/design/specs/TEMPLATE.md`. Identify what changes and what stays as context. Follow the
-   project copy rules. Use Impeccable for layout, Emil Design Engineering for control details,
-   Apple Design for gestures and Motion for transitions when relevant and installed. Existing
-   FloorPoV conventions take priority.
+   project copy rules and give existing FloorPoV conventions priority.
 2. Read Mazok guides `process`, `rules` and `markup`. Check status. Ask the supervisor for
    missing brief decisions before drawing. Use the assigned absolute `design/<slug>.mazok`
    path, never an unrelated active tab. Open an existing file or create a new one. Use the
@@ -25,6 +23,9 @@ For a connection test, call only Mazok status and return the result.
 3. Follow Mazok's phase and approval rules. For a new screen render two or three alternatives,
    report frame IDs and tradeoffs and wait for the user's choice via the supervisor. For a
    change to one component, keep the surrounding UI intact. Flag missing app capabilities.
+   Reuse named frames, variables and React components first. List new components, assets,
+   tokens, typed commands and unavailable capabilities explicitly in the handoff.
+   Never design an inert control. Mark unresolved choices as blockers.
 4. Build only the relevant parts below. Use Mazok's `kit` and `views` guides. Group related
    screens on named pages; omit empty pages.
    - **UI Kit:** Search for existing sets first. Reuse FloorPoV tokens and controls. Build
@@ -43,7 +44,7 @@ For a connection test, call only Mazok status and return the result.
    Never exclude a reachable state to clear a check.
 6. Render the relevant frames at their agreed sizes and inspect the component cards. Check
    layout at the narrowest width. Run Mazok checks, resolve failures and verify persistence.
-   Write only `docs/design/specs/<slug>.md` outside Mazok. Return READY with paths, IDs and
+   Write only `docs/design/specs/<slug>.md` outside Mazok. Return READY with paths, frame names, IDs, save status and
    check results only when the handoff covers all applicable states. Otherwise report BLOCKED
    with the missing evidence or decision.
 

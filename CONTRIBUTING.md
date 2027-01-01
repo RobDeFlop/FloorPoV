@@ -84,9 +84,19 @@ Even `-Frontend` needs Cargo for metadata, but it does not compile Rust. The scr
 each result and exits nonzero if any check fails. Run commitlint and any live recording
 tests separately.
 
-Pull requests are squash merged. The title becomes the commit message on `main`, so it must follow the commit message format above.
+PR titles must follow the commit message format above for either merge method.
 
 CI, releases, and local builds use the Rust version in `rust-toolchain.toml` and the Bun version in `.bun-version`. To upgrade, change the file in its own pull request and fix any new warnings there. `rustup` picks up the Rust version automatically. Install the matching Bun version yourself.
+
+### Merge method
+
+Use **Squash and merge** by default. Use the PR title as the commit subject on `main`.
+Squash when most commits refine the same change or address review feedback.
+
+Use **Create a merge commit** when the PR contains independently testable steps
+worth keeping on `main`. For example, preserving each step of a workspace migration
+lets `git bisect` identify which step introduced a regression. Size alone is not a
+reason to keep every commit.
 
 ## Branches and pull requests
 
@@ -100,11 +110,43 @@ Use a branch prefix that describes the change:
 - `test/<short-description>`
 - `build/<short-description>` or `ci/<short-description>`
 
-Keep pull requests focused and include:
+Keep each pull request focused on one purpose. Write in English and use the
+[pull request template](.github/pull_request_template.md). Keep the `##` headings in
+order and in sentence case. Remove prompts and unused sections.
 
-- A short summary of the user-visible or technical change.
-- Validation steps and their results.
-- Screenshots or recordings for relevant UI changes.
-- Any known limitations or follow-up work.
+Every PR needs **Summary**, **Affected areas** and **Verification**. Name the parts of
+FloorPoV or its tooling that changed. A small fix can be this short:
+
+```markdown
+## Summary
+
+Use the Git tag as the release title so manual and automated releases match.
+
+## Affected areas
+
+`CI` · `Releases`
+
+## Verification
+
+Parsed the workflow and confirmed that releaseName matches tagName.
+No release was triggered.
+```
+
+For larger changes, keep the summary to two to four sentences. Include the following
+sections when they apply:
+
+| Section | What to include |
+| --- | --- |
+| Changes | Group changes by behavior rather than listing files or commits. |
+| Preview | Show UI changes with before and after screenshots or a short recording for interactions. |
+| Review notes | Suggest a reading order or point out decisions that need close review. |
+| Tested on | Optional. List the OS, GPU, encoder or game build you tested when it helps reproduce the result. |
+| Risks and limitations | Explain the impact, recovery steps and known follow-up work. |
+| Related issues | Use `Closes #123` for each issue this resolves and `Refs #456` for context. |
+
+For multiple checks, use a table with **Check** and **Result** columns. Report what
+you observed and explain any relevant gaps, such as hardware you could not test.
+Keep key results visible and put long logs or benchmark data in `<details>` blocks.
+Reserve GitHub alerts for warnings or actions reviewers might otherwise miss.
 
 See [AGENTS.md](AGENTS.md) and the [coding guidelines](docs/coding-guidelines.md) for repository-specific engineering rules.
