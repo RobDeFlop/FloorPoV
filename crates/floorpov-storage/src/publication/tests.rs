@@ -4,6 +4,10 @@ use std::fs;
 
 const VIDEO: &[u8] = b"\0\0\0\x08ftyp\0\0\0\x08moov\0\0\0\x09mdatx";
 
+fn pinned_identity(recording: &PublishedRecording) -> RecordingFileIdentity {
+    file::recording_file_identity(&recording.proof.as_ref().unwrap().pin).unwrap()
+}
+
 fn publish(folder: &Path) -> PublishedRecording {
     let (path, reservation, _) =
         quota::prepare_recording_storage(folder, "screen", "20260908_151832", u64::MAX, 0).unwrap();
@@ -12,7 +16,7 @@ fn publish(folder: &Path) -> PublishedRecording {
     let (_, staged_id) = file::open_recording_source(&staged).unwrap();
     assert_ne!(staged_id, reservation);
     let recording = publish_recording(&staged, Path::new(&path), reservation).unwrap();
-    assert_eq!(recording.proof.as_ref().unwrap().identity, staged_id);
+    assert_eq!(pinned_identity(&recording), staged_id);
     recording
 }
 
@@ -129,14 +133,74 @@ fn excludes_equal_length_overwrites_before_the_stamp_is_written() {
 }
 
 #[test]
+fn a_locked_destination_keeps_the_staged_pin_for_warning_retries_only() {
+    with_library(|folder| {
+        let (path, reservation, _) =
+            quota::prepare_recording_storage(folder, "screen", "now", u64::MAX, 0).unwrap();
+        let path = PathBuf::from(path);
+        let staged = folder.join("finalized.mp4");
+        fs::write(&staged, VIDEO).unwrap();
+        let proof = PublicationProof::capture(&staged).unwrap();
+        let released = file::replace_reservation(&staged, &path, reservation).unwrap();
+        let lock = File::open(&path).unwrap();
+        lock.lock().unwrap();
+        let proof = proof.check_destination(&path, released).unwrap();
+        assert!(!proof.can_discard);
+        let recording = PublishedRecording {
+            path: path.clone(),
+            proof: Some(proof),
+        };
+        let release = std::iter::once_with(|| {
+            assert!(fs::write(&path, b"replacement").is_err());
+            drop(lock);
+            0
+        });
+        let version = recording.verify_warning(|| {}, release).unwrap();
+        let video = File::open(path).unwrap();
+        let expected = VideoVersion::digest(&video).unwrap();
+        assert_eq!(version, VideoVersion::verify(&video, expected).unwrap());
+    });
+}
+
+#[test]
+fn retries_a_busy_handoff_without_adopting_replacements() {
+    for change in ["unchanged", "replace", "overwrite"] {
+        with_library(|folder| {
+            let recording = publish(folder);
+            let path = recording.path().to_owned();
+            let mut media = fs::read(&path).unwrap();
+            let writer = std::cell::Cell::new(None);
+            let after_release = || {
+                writer.set(Some(OpenOptions::new().write(true).open(&path).unwrap()));
+            };
+            let retry = std::iter::once_with(|| {
+                drop(writer.take().unwrap());
+                if change == "replace" {
+                    fs::rename(&path, folder.join("original.mp4")).unwrap();
+                    fs::write(&path, &media).unwrap();
+                } else if change == "overwrite" {
+                    media[VIDEO.len() - 1] = b'y';
+                    fs::write(&path, &media).unwrap();
+                }
+                0
+            });
+            let result = recording.verify_warning(after_release, retry);
+            assert!(writer.take().is_none());
+            assert_eq!(result.is_ok(), change == "unchanged");
+            assert_eq!(fs::read(path).unwrap(), media);
+        });
+    }
+}
+
+#[test]
 fn rejects_a_different_stamped_video_written_during_the_warning_handoff() {
     with_library(|folder| {
         let recording = publish(folder);
-        let identity = recording.proof.as_ref().unwrap().identity;
+        let identity = pinned_identity(&recording);
         let path = recording.path().to_owned();
         let mut replacement = fs::read(&path).unwrap();
         replacement[VIDEO.len() - 1] = b'y';
-        let result = recording.warning_version_after_release(|| {
+        let overwrite = || {
             let modified = path.metadata().unwrap().modified().unwrap();
             fs::write(&path, &replacement).unwrap();
             OpenOptions::new()
@@ -146,7 +210,9 @@ fn rejects_a_different_stamped_video_written_during_the_warning_handoff() {
                 .set_modified(modified)
                 .unwrap();
             assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
-        });
+        };
+        let retries = std::iter::once_with(|| panic!("A digest mismatch must not retry"));
+        let result = recording.verify_warning(overwrite, retries);
         assert_eq!(result.unwrap_err().to_string(), "Published video changed");
         assert_eq!(file::open_recording_source(&path).unwrap().1, identity);
         assert!(owned_recording_metadata(&path).unwrap().is_some());
@@ -197,6 +263,7 @@ fn blocks_in_place_overwrite_with_another_stamped_video() {
 fn keeps_the_same_file_after_loss_of_ownership() {
     with_library(|folder| {
         let mut recording = publish(folder);
+        let identity = pinned_identity(&recording);
         // Bypass only the write exclusion to exercise the deleting handle's marker check.
         let reader = File::open(recording.path()).unwrap();
         recording.proof.as_mut().unwrap().pin = reader;
@@ -206,7 +273,7 @@ fn keeps_the_same_file_after_loss_of_ownership() {
             .is_none());
         assert_eq!(
             file::open_recording_source(recording.path()).unwrap().1,
-            recording.proof.as_ref().unwrap().identity
+            identity
         );
         expect_retained(recording);
     });

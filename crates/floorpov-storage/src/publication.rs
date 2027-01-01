@@ -10,9 +10,38 @@ use std::fs::{File, OpenOptions};
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 #[cfg(windows)]
-use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_GENERIC_READ, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+use windows_sys::Win32::{
+    Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION},
+    Storage::FileSystem::{
+        DELETE, FILE_GENERIC_READ, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    },
 };
+
+#[cfg(windows)]
+fn is_contention(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error().map(|code| code as u32),
+        Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+    )
+}
+
+#[cfg(windows)]
+fn retry_contention<T>(
+    delays_ms: &mut impl Iterator<Item = u64>,
+    mut operation: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    loop {
+        match operation() {
+            Err(error) if is_contention(&error) => {
+                let Some(delay) = delays_ms.next() else {
+                    return Err(error);
+                };
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+}
 
 /// A successful publication can lack evidence. It is still a playable save.
 pub struct PublishedRecording {
@@ -25,7 +54,6 @@ pub struct PublishedRecording {
 struct PublicationProof {
     // Never close the stamp writer and assume a second handle saw the same bytes.
     pin: File,
-    identity: RecordingFileIdentity,
     can_discard: bool,
 }
 
@@ -56,14 +84,13 @@ impl PublicationProof {
             tracing::warn!(%error, "Cannot stamp recording for automatic deletion");
         }
         Ok(Self {
-            identity: file::recording_file_identity(&pin)?,
             pin,
             can_discard: stamp.is_ok(),
         })
     }
 
     fn verify(&self, identity: RecordingFileIdentity) -> io::Result<()> {
-        if identity != self.identity {
+        if identity != file::recording_file_identity(&self.pin)? {
             return Err(io::Error::other("Published recording was replaced"));
         }
         Ok(())
@@ -82,6 +109,22 @@ impl PublicationProof {
         self.verify(file::recording_file_identity(&video)?)?;
         Ok(video)
     }
+
+    fn check_destination(mut self, destination: &Path, released: bool) -> io::Result<Self> {
+        // MoveFileW takes a name. Only the staged pin can establish the expected ID.
+        if let Err(error) = self.verify_path(destination) {
+            if !is_contention(&error) {
+                return Err(error);
+            }
+            tracing::warn!(%error, "Disabled discard after contention checking the published recording");
+            self.can_discard = false;
+        }
+        if !released || destination.extension().is_none_or(|ext| ext != "mp4") {
+            tracing::warn!("Disabled discard without matching MP4 reservation");
+            self.can_discard = false;
+        }
+        Ok(self)
+    }
 }
 
 pub fn publish_recording(
@@ -99,15 +142,7 @@ pub fn publish_recording(
     );
     #[cfg(windows)]
     let proof = proof
-        .and_then(|mut proof| {
-            // MoveFileW takes a name. Never adopt the identity of a racing replacement.
-            proof.verify_path(destination)?;
-            if !released || destination.extension().is_none_or(|ext| ext != "mp4") {
-                tracing::warn!("Disabled discard without matching MP4 reservation");
-                proof.can_discard = false;
-            }
-            Ok(proof)
-        })
+        .and_then(|proof| proof.check_destination(destination, released))
         .map_err(|error| {
             tracing::warn!(%error, "Saved recording without verified publication evidence");
         })
@@ -149,27 +184,32 @@ impl PublishedRecording {
     /// the next recording must not wait for these content checks.
     pub fn into_warning_version(self) -> io::Result<VideoVersion> {
         #[cfg(windows)]
-        return self.warning_version_after_release(|| {});
+        return self.verify_warning(|| {}, [25, 50, 100, 200, 400, 800].into_iter());
         #[cfg(not(windows))]
         Err(io::ErrorKind::Unsupported.into())
     }
 
     #[cfg(windows)]
-    fn warning_version_after_release(
+    fn verify_warning(
         self,
         after_release: impl FnOnce(),
+        mut delays_ms: impl Iterator<Item = u64>,
     ) -> io::Result<VideoVersion> {
         let proof = self
             .proof
             .ok_or_else(|| io::Error::other("Missing publication evidence"))?;
-        let expected = VideoVersion::digest(&proof.pin)?;
+        // Share one retry budget across the handoff. Never restart from a path or
+        // compute a new expected digest after releasing the staged pin.
+        let expected = retry_contention(&mut delays_ms, || VideoVersion::digest(&proof.pin))?;
         // Keep the ID live while Windows finalizes the writer's modification time.
         // The bridge shares writes, so identity alone cannot verify this handoff.
-        let bridge = proof.verify_path(&self.path)?;
+        let bridge = retry_contention(&mut delays_ms, || proof.verify_path(&self.path))?;
         drop(proof);
         after_release();
-        let video = file::pin_recording_source(&bridge, &self.path)?;
-        VideoVersion::verify(&video, expected)
+        let video = retry_contention(&mut delays_ms, || {
+            file::pin_recording_source(&bridge, &self.path)
+        })?;
+        retry_contention(&mut delays_ms, || VideoVersion::verify(&video, expected))
     }
 
     /// Consume only after policy requests discard for this complete recording.

@@ -36,9 +36,19 @@ On Windows, the worker hashes the entire pinned video with SHA-256. Closing the 
 writer can finalize the modification time. Storage keeps the file ID live across that
 handoff and checks the identity and full digest again on a reader that denies writes
 and replacement. These two reads cost time on large recordings but catch another stamped
-video written in place during the handoff. If the file cannot be pinned or verified, or
-the platform lacks support, the method returns an error. Do not guess from the path or
-report a missing video instead.
+video written in place during the handoff.
+
+If a Windows sharing or lock violation interrupts the destination check, storage disables
+discard but keeps the original staged handle for the warning worker. Only that worker waits
+and retries. The checks share six retries with delays from 25 to 800 ms, doubling each time.
+A failed hash can require another full read. Each retry keeps the current handle and, after
+closing the writer, the original digest. See the [handoff tests](../../crates/floorpov-storage/src/publication/tests.rs).
+
+An [existing writer](../../crates/floorpov-storage/src/save_warnings/tests.rs) can prevent
+both staged opens. Without a pin, storage cannot safely retry by name. Missing proof,
+a replacement, a digest mismatch, an unsupported platform or exhausted retries leave the
+save result unchanged. The [worker](../../src-tauri/src/recording/warnings.rs) logs the
+failure and continues without adding a row warning or a missing-video notice.
 
 `record_entry` accumulates `incomplete_video` and `missing_combat_metadata` independently.
 [Library scans](../../src-tauri/src/settings.rs) expose both booleans. The worker seeds the

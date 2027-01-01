@@ -201,6 +201,48 @@ mod tests {
     use super::*;
     use crate::recording::tests::RecordingTestFolder;
 
+    #[cfg(windows)]
+    #[test]
+    fn persistent_video_lock_does_not_block_the_next_warning_or_report_missing_video() {
+        use crate::recording::tests::write_library_mp4_fixture;
+        use floorpov_storage::{publish_recording, quota::prepare_recording_storage};
+
+        let folder = RecordingTestFolder::new();
+        let publish = |name| {
+            let (path, reservation, _) =
+                prepare_recording_storage(folder.path(), "video", name, u64::MAX, 0).unwrap();
+            let staged = folder.path().join("stage.mp4");
+            write_library_mp4_fixture(&staged, 512);
+            publish_recording(&staged, Path::new(&path), reservation).unwrap()
+        };
+        let first = publish("first");
+        let next = publish("next");
+        let next_path = next.path().to_owned();
+        let lock = std::fs::File::open(first.path()).unwrap();
+        lock.lock().unwrap();
+        let warnings = Warnings::new(&folder.path().join("private"), |_| {});
+        let flags = EntryWarnings {
+            incomplete_video: true,
+            missing_combat_metadata: true,
+        };
+        warnings.entry(first, flags);
+        warnings.entry(next, flags);
+        let saved = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), warnings.snapshot())
+                .await
+                .unwrap()
+                .unwrap()
+        });
+        assert_eq!(saved.revision(), 1);
+        assert_eq!(saved.attempts().len(), 0);
+        assert_eq!(
+            saved
+                .warnings_for(&std::fs::File::open(next_path).unwrap())
+                .unwrap(),
+            flags
+        );
+    }
+
     #[test]
     fn retry_reuses_the_queued_loss_and_failed_dismissal_cannot_clear_a_new_arrival() {
         let folder = RecordingTestFolder::new();
