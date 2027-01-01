@@ -102,12 +102,17 @@ Keep each pull request focused on one purpose. Write in English and use the
 [pull request template](.github/pull_request_template.md). Keep the `##` headings in
 order and in sentence case. Remove prompts and unused sections.
 
-Only **Summary** and **Verification** are required for every change. A small fix can be this short:
+Every PR needs **Summary**, **Affected areas** and **Verification**. Name the parts of
+FloorPoV or its tooling that changed. A small fix can be this short:
 
 ```markdown
 ## Summary
 
 Use the Git tag as the release title so manual and automated releases match.
+
+## Affected areas
+
+`CI` · `Releases`
 
 ## Verification
 
@@ -123,6 +128,7 @@ sections when they apply:
 | Changes | Group changes by behavior rather than listing files or commits. |
 | Preview | Show UI changes with before and after screenshots or a short recording for interactions. |
 | Review notes | Suggest a reading order or point out decisions that need close review. |
+| Tested on | Optional. List the OS, GPU, encoder or game build you tested when it helps reproduce the result. |
 | Risks and limitations | Explain the impact, recovery steps and known follow-up work. |
 | Related issues | Use `Closes #123` for each issue this resolves and `Refs #456` for context. |
 

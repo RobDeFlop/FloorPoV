@@ -1,8 +1,12 @@
-<!-- Keep Summary and Verification. Remove unused sections and these prompts. -->
+<!-- Keep Summary, Affected areas and Verification. Remove unused sections and these prompts. -->
 
 ## Summary
 
 <!-- What problem does this solve, and what changes for users or contributors? -->
+
+## Affected areas
+
+<!-- Name the parts of FloorPoV or its tooling that changed. -->
 
 ## Changes
 
@@ -15,6 +19,10 @@
 ## Review notes
 
 <!-- Where should reviewers start? Which decisions need attention? -->
+
+## Tested on
+
+<!-- Optional: include relevant environment details from actual tests, such as OS, GPU or encoder. -->
 
 ## Verification
 
